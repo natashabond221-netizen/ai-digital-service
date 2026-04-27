@@ -1,0 +1,25 @@
+fastapi
+uvicorn
+pydantic
+pydantic-settings
+python-dotenv
+python-multipart
+
+# LLM layer
+litellm
+openai
+
+# Persistence (planned)
+sqlalchemy
+psycopg2-binary
+
+# Multi-agent runtime (planned)
+crewai
+langchain
+
+# PDF generation
+jinja2
+reportlab
+
+# HTTP
+aiohttp
