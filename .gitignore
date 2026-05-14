@@ -39,3 +39,6 @@ slide_*.png
 
 # Claude Code — keep settings.json (project-shared), ignore local overrides
 .claude/settings.local.json
+
+# SQL-сессии IDE (VSCode SQLTools / DBeaver)
+*.session.sql

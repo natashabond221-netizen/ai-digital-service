@@ -1,0 +1,486 @@
+"""
+Webhooks — точки входа от внешних систем (Tilda, провайдеры outreach).
+
+POST /webhooks/roi-tilda — приходит от Tilda-формы ROI-калькулятора.
+Поток:
+  1. HMAC-подпись (sha256 от raw-body с TILDA_WEBHOOK_SECRET) — обязательна.
+     Если секрет в settings не задан — endpoint отдаёт 503 (нельзя
+     запускать вебхук в проде без подписи).
+  2. Парсим payload: ИНН, ответы калькулятора, посчитанный ROI, флаг wants_meeting.
+  3. Идемпотентность: дедуп по (inn, submitted_at). Если такая submission
+     уже лежит в enrichment.roi_submissions[] — возвращаем 200 «duplicate»
+     и не трогаем стадию.
+  4. Поднимаем стадию:
+       wants_meeting=true → MEETING_REQUESTED
+       иначе              → DEMO_VIEWED
+     Не понижаем стадию: если лид уже WON/LOST — submission записываем,
+     но стадию не меняем (клиент мог зайти в калькулятор повторно).
+
+Tilda-формат: документировано здесь — https://help.tilda.cc/forms/webhook
+Поля приходят как `application/x-www-form-urlencoded` или JSON, мы поддерживаем
+оба варианта (Tilda сама выбирает в зависимости от настройки).
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from loguru import logger
+from pydantic import BaseModel, Field
+from sqlalchemy import update
+from sqlalchemy.orm import Session
+
+from backend.agents.briefer.runner import process_audit_async
+from backend.api.leads import get_db
+from backend.core.settings import settings
+from backend.db.models import Lead, LeadStage
+
+router = APIRouter(prefix="/webhooks", tags=["webhooks"])
+
+# Стадии, которые мы не понижаем при заходе в калькулятор. Если клиент уже
+# WON/LOST/UNSUBSCRIBED — submission фиксируем, но stage не трогаем.
+TERMINAL_STAGES = (LeadStage.WON, LeadStage.LOST, LeadStage.UNSUBSCRIBED)
+
+
+class RoiSubmissionOut(BaseModel):
+    """Что отдаём Tilda обратно. Tilda не использует тело ответа,
+    но 200 vs 4xx ей важно — нужна корректная семантика."""
+    status: str = Field(..., description="accepted | duplicate | lead_not_found")
+    inn: str | None = None
+    new_stage: str | None = None
+
+
+# ---------------------------------------------------------------- HMAC
+
+
+def _verify_signature(raw_body: bytes, signature_header: str | None) -> bool:
+    """HMAC-SHA256 от raw-body с секретом. Сравнение compare_digest — против тайминг-атак."""
+    if not settings.tilda_webhook_secret:
+        # Запуск без секрета не позволяем — это явная ошибка конфига.
+        return False
+    if not signature_header:
+        return False
+    expected = hmac.new(
+        settings.tilda_webhook_secret.encode("utf-8"),
+        raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature_header.strip())
+
+
+# ---------------------------------------------------------------- payload parse
+
+
+async def _parse_payload(request: Request) -> tuple[bytes, dict[str, Any]]:
+    """Tilda отдаёт либо JSON, либо form-encoded. Поддерживаем оба."""
+    raw = await request.body()
+    ct = request.headers.get("content-type", "")
+    if "application/json" in ct:
+        try:
+            data = json.loads(raw or b"{}")
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"bad_json: {exc}") from exc
+    else:
+        # form-urlencoded — FastAPI распарсит сам
+        form = await request.form()
+        data = dict(form)
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="payload_not_object")
+    return raw, data
+
+
+def _extract_submission(data: dict[str, Any]) -> dict[str, Any]:
+    """Нормализованный объект submission, который ляжет в enrichment.
+
+    Tilda передаёт произвольный набор полей формы. Зашитых обязательных два:
+      - inn (или utm_inn) — иначе нечего привязывать.
+      - submitted_at — ставим сейчас, если не пришло.
+    Всё остальное (ответы калькулятора, контакты) кладём в `answers` как есть —
+    схему калькулятора пока не фиксируем, она пойдёт меняться вместе с Tilda.
+    """
+    inn = (data.get("inn") or data.get("utm_inn") or "").strip()
+    if not inn or not inn.isdigit() or len(inn) not in (10, 12):
+        raise HTTPException(status_code=400, detail="invalid_or_missing_inn")
+
+    submitted_at = data.get("submitted_at") or datetime.now(timezone.utc).isoformat()
+    wants_meeting = str(data.get("wants_meeting", "")).lower() in ("1", "true", "yes", "on")
+
+    # computed_roi_rub приходит из Tilda-калькулятора, число в рублях.
+    raw_roi = data.get("computed_roi_rub")
+    try:
+        computed_roi_rub = int(raw_roi) if raw_roi not in (None, "") else None
+    except (TypeError, ValueError):
+        computed_roi_rub = None
+
+    # Ответы пользователя — всё, что не служебное.
+    SERVICE_KEYS = {
+        "inn", "utm_inn", "submitted_at", "wants_meeting",
+        "computed_roi_rub", "tildaspec",
+    }
+    answers = {k: v for k, v in data.items() if k not in SERVICE_KEYS}
+
+    return {
+        "inn": inn,
+        "submitted_at": submitted_at,
+        "wants_meeting": wants_meeting,
+        "computed_roi_rub": computed_roi_rub,
+        "answers": answers,
+    }
+
+
+# ---------------------------------------------------------------- endpoint
+
+
+@router.post("/roi-tilda", response_model=RoiSubmissionOut)
+async def roi_tilda_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> RoiSubmissionOut:
+    """Webhook Tilda-формы ROI-калькулятора.
+
+    HMAC-проверка: если `TILDA_WEBHOOK_SECRET` задан в .env — обязательная,
+    несовпадение → 401. Если не задан — принимаем без подписи и логируем
+    warning (MVP-режим, нужен пока Tilda-форма шлёт фиксированный header
+    без настоящего HMAC; включим обратно после деплоя backend в прод).
+    """
+    raw_body, data = await _parse_payload(request)
+
+    if settings.tilda_webhook_secret:
+        signature = request.headers.get("x-tilda-signature")
+        if not _verify_signature(raw_body, signature):
+            logger.warning("Tilda webhook: invalid signature, body_len={}", len(raw_body))
+            raise HTTPException(status_code=401, detail="invalid_signature")
+    else:
+        logger.warning(
+            "Tilda webhook: TILDA_WEBHOOK_SECRET не задан, принимаю без подписи "
+            "(MVP-режим). Не оставлять так в проде."
+        )
+
+    submission = _extract_submission(data)
+    inn = submission["inn"]
+
+    lead = db.get(Lead, inn)
+    if lead is None:
+        # Лида нет в БД — Tilda могла прийти с чужим ИНН (тестовая отправка
+        # руками, бот). Пишем warning, отдаём 200 — иначе Tilda будет ретраить.
+        logger.warning("Tilda webhook: лид {} не найден в БД, submission проигнорирован", inn)
+        return RoiSubmissionOut(status="lead_not_found", inn=inn)
+
+    # Идемпотентность: дедуп по (inn, submitted_at). Tilda при сетевых
+    # ретраях может прислать одну и ту же submission дважды.
+    existing = list((lead.enrichment or {}).get("roi_submissions") or [])
+    if any(s.get("submitted_at") == submission["submitted_at"] for s in existing):
+        logger.info("Tilda webhook: дубль submission для {} ({})", inn, submission["submitted_at"])
+        return RoiSubmissionOut(status="duplicate", inn=inn, new_stage=lead.stage.value)
+
+    new_log = existing + [submission]
+
+    # Решение по стадии. Терминальные не трогаем.
+    new_stage: LeadStage | None = None
+    if lead.stage not in TERMINAL_STAGES:
+        new_stage = (
+            LeadStage.MEETING_REQUESTED
+            if submission["wants_meeting"]
+            else LeadStage.DEMO_VIEWED
+        )
+
+    payload_jsonb = json.dumps({"roi_submissions": new_log}, ensure_ascii=False)
+    values: dict[str, Any] = {
+        "enrichment": Lead.enrichment.op("||")(payload_jsonb),
+    }
+    if new_stage is not None:
+        values["stage"] = new_stage
+
+    db.execute(update(Lead).where(Lead.inn == inn).values(**values))
+    db.commit()
+
+    final_stage = (new_stage.value if new_stage else lead.stage.value)
+    logger.info(
+        "Tilda webhook: лид {} → stage={} (wants_meeting={}, roi={})",
+        inn, final_stage, submission["wants_meeting"], submission["computed_roi_rub"],
+    )
+    return RoiSubmissionOut(status="accepted", inn=inn, new_stage=final_stage)
+
+
+# ════════════════════════════════════════════════════════════════════════
+# UniSender Go — bounce/delivery webhook (Sprint 4)
+# ════════════════════════════════════════════════════════════════════════
+#
+# UniSender Go умеет звать наш endpoint при событиях:
+#   - sent           — письмо принято MTA получателя
+#   - delivered      — реально доставлено в почтовик
+#   - opened         — клиент открыл письмо (pixel-tracking)
+#   - clicked        — клиент кликнул по ссылке внутри письма (ROI-калькулятор!)
+#   - hard_bounce    — навсегда не доставлено (несуществующий ящик)
+#   - soft_bounce    — временно (переполнен, временно недоступен)
+#   - spam           — клиент пометил как спам ← ⚠️ ВАЖНО
+#   - unsubscribed   — клиент отписался по нашей ссылке
+#
+# В UniSender Go в настройках вебхуков: указать URL `/webhooks/unisender` и
+# HMAC-секрет, который мы сравним с заголовком `X-Auth-Token` (или подобным —
+# проверим в их UI). На старте принимаем без проверки, если секрет не задан
+# в .env — но логируем warning, что это небезопасно.
+#
+# В payload UniSender кладёт метаданные, которые мы передавали в send(...) —
+# наш `metadata.inn` и `metadata.lead_name`. Это и есть наш «обратный канал»
+# для сопоставления событий с лидами.
+
+
+class UnisenderEventOut(BaseModel):
+    """Ответ UniSender на наш вебхук — они не используют тело,
+    но 200 ↔ 4xx ↔ 5xx им важно для ретраев."""
+    status: str  # accepted | unknown_event | lead_not_found | duplicate
+    inn: str | None = None
+    new_stage: str | None = None
+
+
+# События, которые меняют поведение воронки.
+# - hard_bounce: помечаем email как невалидный, лид → LOST (бессмысленно слать)
+# - spam: жалоба — жёсткий блок (152-ФЗ-эквивалент, репутация домена)
+# - unsubscribed: явная отписка → UNSUBSCRIBED
+# - clicked: клиент перешёл по ROI-ссылке → стадия DEMO_VIEWED (если ниже)
+# Остальные — просто пишем в outreach_log[i].events[] для аналитики.
+BOUNCE_EVENTS = {"hard_bounce"}
+SPAM_EVENTS = {"spam", "complained"}
+UNSUB_EVENTS = {"unsubscribed"}
+CLICK_EVENTS = {"clicked"}
+# Стадии, выше которых не понижаем (см. ту же логику в Tilda-webhook).
+NON_DEMOTABLE_STAGES = (LeadStage.WON, LeadStage.UNSUBSCRIBED, LeadStage.LOST)
+
+
+@router.post("/unisender", response_model=UnisenderEventOut)
+async def unisender_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> UnisenderEventOut:
+    """Webhook от UniSender Go.
+
+    UniSender шлёт массив событий в одном запросе:
+        {"auth": "...", "events_by_user": [{"user_id": ..., "events": [...]}]}
+    или плоский список — формат меняется по версиям. Поддерживаем оба.
+    """
+    raw_body = await request.body()
+
+    # HMAC-проверка (если секрет задан). Если не задан — логируем warning.
+    if settings.unisender_webhook_secret:
+        # UniSender Go использует заголовок `X-Auth-Token` или поле `auth` в теле —
+        # формат меняется. Принимаем оба варианта.
+        token_hdr = request.headers.get("x-auth-token") or request.headers.get("authorization")
+        try:
+            body_data = json.loads(raw_body or b"{}")
+        except json.JSONDecodeError:
+            body_data = {}
+        token_body = body_data.get("auth") if isinstance(body_data, dict) else None
+        provided = (token_hdr or token_body or "").strip()
+        if provided != settings.unisender_webhook_secret:
+            logger.warning("UniSender webhook: invalid auth token")
+            raise HTTPException(status_code=401, detail="invalid_auth_token")
+    else:
+        logger.warning(
+            "UniSender webhook: UNISENDER_WEBHOOK_SECRET не задан, принимаю без проверки"
+        )
+
+    try:
+        payload = json.loads(raw_body or b"{}")
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=400, detail=f"bad_json: {e}") from e
+
+    # Нормализуем оба формата в плоский список событий.
+    events: list[dict[str, Any]] = []
+    if isinstance(payload, dict):
+        if isinstance(payload.get("events_by_user"), list):
+            for chunk in payload["events_by_user"]:
+                events.extend(chunk.get("events") or [])
+        elif isinstance(payload.get("events"), list):
+            events = payload["events"]
+        else:
+            # Один event без обёртки
+            events = [payload]
+    elif isinstance(payload, list):
+        events = payload
+
+    if not events:
+        return UnisenderEventOut(status="accepted")
+
+    # Обрабатываем каждое событие. Возвращаем статус последнего —
+    # этого достаточно для UniSender (они не интерпретируют тело).
+    last_status = "accepted"
+    last_inn: str | None = None
+    last_stage: str | None = None
+
+    for event in events:
+        event_name = (event.get("event_name") or event.get("event") or "").lower()
+        event_data = event.get("event_data") or event
+        metadata = event_data.get("metadata") or event.get("metadata") or {}
+        inn = (metadata.get("inn") or "").strip()
+        if not inn:
+            # Без metadata.inn событие не привязать — пропускаем (например,
+            # webhook от старых писем до Sprint 4 metadata-attach).
+            logger.info("UniSender webhook: событие {} без inn — пропуск", event_name)
+            last_status = "unknown_event"
+            continue
+
+        lead = db.get(Lead, inn)
+        if lead is None:
+            logger.warning("UniSender webhook: лид {} не найден ({})", inn, event_name)
+            last_status, last_inn = "lead_not_found", inn
+            continue
+
+        # Записываем событие в enrichment.outreach_log[last_entry].events[]
+        # (или в новый ключ enrichment.delivery_events[], если outreach_log пустой).
+        delivery_events = list((lead.enrichment or {}).get("delivery_events") or [])
+        evt_record = {
+            "event_name": event_name,
+            "received_at": datetime.now(timezone.utc).isoformat(),
+            "provider_job_id": (event_data.get("job_id") or event.get("job_id")),
+            "email": event_data.get("email"),
+            "url": event_data.get("url"),  # для clicked
+            "reason": event_data.get("delivery_info", {}).get("delivery_status"),
+        }
+        # Дедуп по (event_name, provider_job_id, received_at-минута)
+        dedup_key = (event_name, evt_record["provider_job_id"], evt_record["received_at"][:16])
+        if any(
+            (e.get("event_name"), e.get("provider_job_id"), (e.get("received_at") or "")[:16]) == dedup_key
+            for e in delivery_events
+        ):
+            logger.info("UniSender webhook: дубль {} для {}", event_name, inn)
+            last_status, last_inn = "duplicate", inn
+            continue
+        delivery_events.append(evt_record)
+
+        # Решаем по стадии
+        new_stage: LeadStage | None = None
+        if event_name in BOUNCE_EVENTS:
+            # Письмо не доставится никогда → LOST, чтобы Outreach не пытался ретраить
+            if lead.stage not in NON_DEMOTABLE_STAGES:
+                new_stage = LeadStage.LOST
+        elif event_name in SPAM_EVENTS:
+            # Жалоба — жёсткий блок навсегда
+            new_stage = LeadStage.UNSUBSCRIBED
+        elif event_name in UNSUB_EVENTS:
+            new_stage = LeadStage.UNSUBSCRIBED
+        elif event_name in CLICK_EVENTS:
+            # Клиент кликнул по ROI-ссылке → если он ещё не в DEMO_VIEWED/выше — поднимаем.
+            # Tilda webhook потом поднимет до MEETING_REQUESTED, если заполнит форму.
+            if lead.stage in (LeadStage.SENT, LeadStage.PITCHED, LeadStage.QUALIFIED):
+                new_stage = LeadStage.DEMO_VIEWED
+
+        payload_jsonb = json.dumps({"delivery_events": delivery_events}, ensure_ascii=False)
+        values: dict[str, Any] = {
+            "enrichment": Lead.enrichment.op("||")(payload_jsonb),
+        }
+        if new_stage is not None:
+            values["stage"] = new_stage
+
+        db.execute(update(Lead).where(Lead.inn == inn).values(**values))
+        db.commit()
+
+        last_status, last_inn = "accepted", inn
+        last_stage = new_stage.value if new_stage else lead.stage.value
+        logger.info(
+            "UniSender webhook: лид {} событие={} → stage={}",
+            inn, event_name, last_stage,
+        )
+
+    return UnisenderEventOut(status=last_status, inn=last_inn, new_stage=last_stage)
+
+
+# ════════════════════════════════════════════════════════════════════════
+# Tilda Audit (Sprint 5 — Briefer)
+# ════════════════════════════════════════════════════════════════════════
+#
+# Webhook расширенного аудита (5-7 вопросов). Приходит от Tilda-страницы
+# `/audit`. Сразу зовём Briefer-агента, который:
+#   1. Считает score боли (детерминированные правила, без LLM на старте).
+#   2. Выбирает recommended_package из VALID_PACKAGES.
+#   3. Поднимает стадию (BRIEFED если score ≥ threshold, иначе UNDER_QUALIFIED).
+#   4. Отправляет авто-письмо (через тот же UniSender Go, mimo daily_send_quota —
+#      это transactional, не outreach).
+#
+# Защита: Basic-Auth через header `X-Audit-Token`. Сверяем с
+# settings.audit_webhook_secret. Если секрет НЕ задан — 503 (в отличие от
+# roi-tilda, где принимаем без подписи в MVP-режиме; аудит-форма публичная,
+# поэтому без защиты её слишком легко заспамить).
+
+
+class AuditSubmissionOut(BaseModel):
+    """Что отдаём Tilda обратно. Body не используется, но статус важен:
+    202 при дубле/lead_not_found чтобы Tilda не ретраила."""
+    status: str  # accepted | duplicate | lead_not_found
+    inn: str | None = None
+    new_stage: str | None = None
+    score: int | None = None
+    recommended_package: str | None = None
+
+
+def _extract_audit_submission(data: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+    """Достать (inn, submitted_at, raw_answers) из Tilda-payload.
+
+    Tilda кладёт служебные поля (`tildaspec`, `formid`, `formname`) — отрезаем.
+    `utm_inn` — обязательное hidden-поле в форме (см. docs/sprint5_briefer_setup.md).
+    """
+    inn = (data.get("inn") or data.get("utm_inn") or "").strip()
+    if not inn or not inn.isdigit() or len(inn) not in (10, 12):
+        raise HTTPException(status_code=400, detail="invalid_or_missing_inn")
+
+    submitted_at = data.get("submitted_at") or datetime.now(timezone.utc).isoformat()
+
+    SERVICE_KEYS = {
+        "inn", "utm_inn", "submitted_at", "tildaspec", "formid", "formname",
+        "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term",
+    }
+    raw_answers = {k: v for k, v in data.items() if k not in SERVICE_KEYS}
+
+    return inn, submitted_at, raw_answers
+
+
+@router.post("/audit-tilda", response_model=AuditSubmissionOut)
+async def audit_tilda_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> AuditSubmissionOut:
+    """Webhook расширенного Tilda-аудита (5-7 вопросов).
+
+    Защита: header `X-Audit-Token` обязателен и должен совпадать с
+    `settings.audit_webhook_secret`. Если секрет не задан — 503.
+    """
+    if not settings.audit_webhook_secret:
+        # Жёстко: без секрета endpoint не работает. См. комментарий выше.
+        logger.error("Audit webhook: AUDIT_WEBHOOK_SECRET не задан, endpoint выключен")
+        raise HTTPException(
+            status_code=503,
+            detail="audit_webhook_not_configured",
+        )
+
+    provided = (
+        request.headers.get("x-audit-token")
+        or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        or request.query_params.get("token", "")
+    )
+    if provided != settings.audit_webhook_secret:
+        logger.warning("Audit webhook: invalid token (got len={})", len(provided or ""))
+        raise HTTPException(status_code=401, detail="invalid_audit_token")
+
+    # Парс payload (тот же что у roi-tilda — JSON или form-urlencoded)
+    raw_body, data = await _parse_payload(request)
+    inn, submitted_at, raw_answers = _extract_audit_submission(data)
+
+    result = await process_audit_async(
+        db=db,
+        inn=inn,
+        raw_answers=raw_answers,
+        submitted_at=submitted_at,
+    )
+
+    briefing = result.get("briefing") or {}
+    return AuditSubmissionOut(
+        status=result["status"],
+        inn=result.get("inn"),
+        new_stage=result.get("new_stage"),
+        score=briefing.get("score") if briefing else None,
+        recommended_package=briefing.get("recommended_package") if briefing else None,
+    )

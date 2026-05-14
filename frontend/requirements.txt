@@ -1,0 +1,5 @@
+# Streamlit Inbox — отдельный venv от backend, чтобы Streamlit не тянулся в Docker-образ API.
+# Install: pip install -r frontend/requirements.txt
+streamlit>=1.36
+httpx
+pandas

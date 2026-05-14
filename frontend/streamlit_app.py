@@ -1,0 +1,857 @@
+"""
+Streamlit Inbox — однопользовательский интерфейс для воронки AI-SDR.
+
+Принцип архитектуры (см. CLAUDE.md / feedback_thin_ui):
+ТОНКИЙ КЛИЕНТ. Никакой бизнес-логики, SQL, обращений к LLM или DaData.
+Streamlit делает только HTTP к FastAPI.
+
+Запуск:
+    streamlit run frontend/streamlit_app.py
+По умолчанию ходит в http://127.0.0.1:8001 (на 8000 у пользователя другой
+проект). Изменить через переменную окружения AIDS_API_BASE.
+"""
+from __future__ import annotations
+
+import os
+from collections import defaultdict
+from typing import Any
+
+import httpx
+import pandas as pd
+import streamlit as st
+
+API_BASE = os.environ.get("AIDS_API_BASE", "http://127.0.0.1:8001")
+TIMEOUT_S = 15.0
+
+LEAD_STAGES = (
+    "discovered", "rejected_by_icp", "enriched", "qualified",
+    "pitched", "approved", "sent", "replied_warm", "replied_hot",
+    "demo_viewed", "meeting_requested", "briefed", "under_qualified",
+    "pending_review", "won", "lost", "unsubscribed",
+)
+
+# ────────────────────────────────────────────────────────────── HTTP helpers
+
+@st.cache_data(ttl=15)
+def _api_get(path: str, params: dict | None = None) -> Any:
+    with httpx.Client(timeout=TIMEOUT_S) as client:
+        r = client.get(f"{API_BASE}{path}", params=params or {})
+        r.raise_for_status()
+        return r.json()
+
+
+def _api_post(path: str, json_body: dict, timeout: float | None = None) -> Any:
+    """POST не кэшируем. Для regenerate нужен большой timeout (LLM думает 30-60 сек)."""
+    with httpx.Client(timeout=timeout or TIMEOUT_S) as client:
+        r = client.post(f"{API_BASE}{path}", json=json_body)
+        r.raise_for_status()
+        return r.json()
+
+
+def _api_put(path: str, json_body: dict) -> Any:
+    """PUT — для сохранения отредактированного pitch."""
+    with httpx.Client(timeout=TIMEOUT_S) as client:
+        r = client.put(f"{API_BASE}{path}", json=json_body)
+        r.raise_for_status()
+        return r.json()
+
+
+def _api_alive() -> bool:
+    try:
+        with httpx.Client(timeout=3.0) as client:
+            r = client.get(f"{API_BASE}/health")
+            return r.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+# ────────────────────────────────────────────────────────────── views
+
+def render_health_warning() -> None:
+    if not _api_alive():
+        st.error(
+            f"❌ Backend не отвечает на {API_BASE}/health. "
+            "Запусти его командой:\n\n"
+            "`source .venv/bin/activate && uvicorn backend.main:app --port 8001`"
+        )
+        st.stop()
+
+
+def render_inbox() -> None:
+    """Главная вкладка: список лидов + детали по выбранному."""
+    st.subheader("📋 Воронка лидов")
+
+    # ─── фильтры (sidebar) ───
+    with st.sidebar:
+        st.header("Фильтры")
+        # Быстрый пресет по стадии воронки. Удобно для дневной работы.
+        quick_view = st.radio(
+            "Быстрый просмотр",
+            options=[
+                "Все", "Активные ответы", "Готовые к отправке",
+                "Отправленные", "Только черновики",
+                "Briefed (горячие)", "Under-qualified",
+            ],
+            index=0,
+            help="«Активные ответы» = клиенты, которые что-то нам прислали "
+                 "(REPLIED_HOT/WARM, DEMO_VIEWED, MEETING_REQUESTED). "
+                 "«Готовые» = qualified + сгенерирован pitch, не отправлен. "
+                 "«Только черновики» = есть pitch + был отредактирован руками. "
+                 "«Briefed» = прошёл Tilda-аудит, score ≥ порога — готов к КП. "
+                 "«Under-qualified» = прошёл аудит, но боли мало — на 6 мес. в отложенный.",
+        )
+        stage_filter = st.selectbox(
+            "Стадия",
+            options=["(любая)"] + list(LEAD_STAGES),
+            index=0,
+            disabled=(quick_view != "Все"),
+        )
+        okved_filter = st.text_input(
+            "Префикс ОКВЭД", value="",
+            placeholder="например 73.11",
+        )
+        min_score = st.slider(
+            "min score (главный фильтр)",
+            min_value=0, max_value=200, value=0, step=5,
+            help="Скрывает лидов со score ниже выбранного. Threshold qualified=30.",
+        )
+        is_reseller_only = st.checkbox("Только потенциальные реселлеры")
+
+        # Квота email-канала. Считаем только email-отправки за UTC-сутки,
+        # manual-отправки сюда не попадают (как и в outreach/runner). Это
+        # информационный блок — кнопку «Отметить отправлено» не блокирует,
+        # потому что она шлёт через manual-канал и квоту не тратит.
+        try:
+            quota_info = _api_get("/leads/_email-quota")
+            q_daily = quota_info.get("daily_quota", 0)
+            q_sent = quota_info.get("sent_today", 0)
+            q_remaining = quota_info.get("remaining", 0)
+            if q_daily > 0:
+                st.divider()
+                if q_remaining == 0:
+                    st.error(
+                        f"📧 Сегодня отправлено: {q_sent}/{q_daily} — "
+                        f"квота исчерпана"
+                    )
+                elif q_remaining <= max(1, q_daily // 5):
+                    st.warning(f"📧 Сегодня отправлено: {q_sent}/{q_daily}")
+                else:
+                    st.info(f"📧 Сегодня отправлено: {q_sent}/{q_daily}")
+        except httpx.HTTPError:
+            pass
+
+        st.caption(f"API: `{API_BASE}`")
+
+    params: dict[str, Any] = {"limit": 500, "min_score": min_score}
+    # quick_view стадии задают конкретный stage-фильтр (если не «Все»)
+    active_replies_stages = {
+        "replied_hot", "replied_warm", "demo_viewed", "meeting_requested",
+    }
+    if quick_view == "Готовые к отправке":
+        params["stage"] = "qualified"
+    elif quick_view == "Отправленные":
+        params["stage"] = "sent"
+    elif quick_view == "Только черновики":
+        params["stage"] = "pitched"
+    elif quick_view == "Активные ответы":
+        # Backend принимает один stage за запрос — мультистадийный фильтр
+        # делаем пост-фильтрацией ниже. Запрос идёт без stage-параметра.
+        pass
+    elif quick_view == "Briefed (горячие)":
+        params["stage"] = "briefed"
+    elif quick_view == "Under-qualified":
+        params["stage"] = "under_qualified"
+    elif stage_filter != "(любая)":
+        params["stage"] = stage_filter
+    if okved_filter.strip():
+        params["okved"] = okved_filter.strip()
+    if is_reseller_only:
+        params["is_potential_reseller"] = "true"
+
+    data = _api_get("/leads", params=params)
+    items = data.get("items", [])
+    if quick_view == "Активные ответы":
+        items = [it for it in items if it["stage"] in active_replies_stages]
+
+    # ─── метрики критерия остановки (см. feedback_build_principles.md) ───
+    st.markdown("### Воронка по стадиям")
+    stage_counts: dict[str, int] = defaultdict(int)
+    for it in items:
+        stage_counts[it["stage"]] += 1
+
+    cols = st.columns(6)
+    cols[0].metric("Всего", data.get("total", 0))
+    cols[1].metric("ENRICHED", stage_counts.get("enriched", 0))
+    cols[2].metric("QUALIFIED", stage_counts.get("qualified", 0))
+    cols[3].metric("SENT", stage_counts.get("sent", 0))
+    cols[4].metric("DEMO_VIEWED", stage_counts.get("demo_viewed", 0))
+    cols[5].metric("MEETING", stage_counts.get("meeting_requested", 0))
+
+    # Воронка ответов — что прилетело обратно от клиентов. Полезно потому,
+    # что в основной таблице эти лиды легко теряются среди 200+ ENRICHED.
+    st.markdown("#### Воронка ответов")
+    rcols = st.columns(6)
+    rcols[0].metric("🔥 HOT", stage_counts.get("replied_hot", 0))
+    rcols[1].metric("🟡 WARM", stage_counts.get("replied_warm", 0))
+    rcols[2].metric("🧮 DEMO", stage_counts.get("demo_viewed", 0))
+    rcols[3].metric("🤝 MEETING", stage_counts.get("meeting_requested", 0))
+    rcols[4].metric("🩺 BRIEFED", stage_counts.get("briefed", 0))
+    rcols[5].metric("🏆 WON", stage_counts.get("won", 0))
+
+    # Быстрый список «кто к нам уже отвечал» — кнопка сразу открывает карточку
+    # лида. Альтернатива клику по строке таблицы (которую легко промахнуть
+    # на 200+ строках). Показываем только лидов с реальной активностью.
+    active_replies_stages_for_quick = {
+        "replied_hot", "replied_warm", "demo_viewed", "meeting_requested", "won",
+    }
+    active_items = [
+        it for it in items if it["stage"] in active_replies_stages_for_quick
+    ]
+    if active_items:
+        st.markdown("**Активные ответы — открыть карточку:**")
+        # Группируем по 3 в ряд
+        for i in range(0, len(active_items), 3):
+            row_cols = st.columns(3)
+            for j, it in enumerate(active_items[i : i + 3]):
+                stage_emoji = {
+                    "replied_hot": "🔥", "replied_warm": "🟡",
+                    "demo_viewed": "🧮", "meeting_requested": "🤝",
+                    "won": "🏆",
+                }.get(it["stage"], "•")
+                with row_cols[j]:
+                    label = (
+                        f"{stage_emoji} {it['name'][:40]} "
+                        f"({it['stage']})"
+                    )
+                    if st.button(
+                        label, key=f"open_quick_{it['inn']}",
+                        use_container_width=True,
+                    ):
+                        st.session_state["selected_inn"] = it["inn"]
+                        st.rerun()
+
+    # Реальные числа stop-criteria. Принцип:
+    # 100 outreach без перехода → менять оффер.
+    # Метрики считаются по items текущего фильтра — не глобально, потому что
+    # пользователю важно «что в моей текущей сегментации происходит».
+    sent_total = stage_counts.get("sent", 0)
+    demo_total = (
+        stage_counts.get("demo_viewed", 0)
+        + stage_counts.get("meeting_requested", 0)
+        + stage_counts.get("won", 0)
+    )
+    meet_total = (
+        stage_counts.get("meeting_requested", 0)
+        + stage_counts.get("won", 0)
+    )
+    won_total = stage_counts.get("won", 0)
+
+    st.markdown("#### Критерии остановки")
+    sc_cols = st.columns(4)
+    sc_cols[0].metric(
+        "100 outreach → переходов",
+        f"{demo_total}/{sent_total}",
+        help="Если 100+ отправок и нет демо — оффер слабый, не код",
+        delta=("⚠️ менять оффер" if sent_total >= 100 and demo_total == 0 else None),
+        delta_color="inverse",
+    )
+    sc_cols[1].metric(
+        "20 переходов → 'обсудим'",
+        f"{meet_total}/{demo_total}",
+        help="20+ просмотров калькулятора без 'обсудим' → проблема в форме/калькуляторе",
+        delta=("⚠️ форма" if demo_total >= 20 and meet_total == 0 else None),
+        delta_color="inverse",
+    )
+    sc_cols[2].metric(
+        "10 'обсудим' → сделки",
+        f"{won_total}/{meet_total}",
+        help="10+ обсуждений без сделки → проблема в ROI/демо",
+        delta=("⚠️ ROI/демо" if meet_total >= 10 and won_total == 0 else None),
+        delta_color="inverse",
+    )
+    pending_count = stage_counts.get("pending_review", 0)
+    sc_cols[3].metric(
+        "Требуют внимания",
+        pending_count,
+        help="Лиды в PENDING_REVIEW — Replies-агент не уверен, ждёт подтверждения",
+    )
+
+    if not items:
+        st.info("По текущим фильтрам ничего не найдено.")
+        return
+
+    # ─── таблица лидов ───
+    df = pd.DataFrame(items)
+    show_cols = [
+        "inn", "name", "stage", "fio_director", "phone", "email",
+        "okved_main", "score", "max_possible_score", "updated_at",
+        "weights_version", "is_potential_reseller", "revenue_rub", "employees",
+    ]
+    df_view = df[[c for c in show_cols if c in df.columns]].copy()
+    # Сортировка: свежие действия сверху (updated_at desc), при равенстве — score.
+    # Раньше было только по score — лиды с реальной активностью (replied_hot
+    # и т.п.) терялись на дне, потому что score у них обычный.
+    if "updated_at" in df_view.columns:
+        df_view = df_view.sort_values(
+            ["updated_at", "score"], ascending=[False, False]
+        )
+    else:
+        df_view = df_view.sort_values("score", ascending=False)
+
+    st.markdown("### Лиды")
+    selected = st.dataframe(
+        df_view,
+        use_container_width=True,
+        hide_index=True,
+        on_select="rerun",
+        selection_mode="single-row",
+    )
+
+    sel_rows = selected.selection.get("rows", []) if hasattr(selected, "selection") else []
+
+    # Сохраняем выбранный ИНН в session_state, чтобы он переживал st.rerun()
+    # после Сохранить/Перегенерировать/Отправить. Иначе Streamlit сбрасывает
+    # selection в st.dataframe и пользователь теряет лид, который только
+    # что правил.
+    inns_in_view = set(df_view["inn"].tolist())
+    if sel_rows:
+        # Новый клик — берём из таблицы и фиксируем в state.
+        active_inn = df_view.iloc[sel_rows[0]]["inn"]
+        st.session_state["selected_inn"] = active_inn
+    elif st.session_state.get("selected_inn") in inns_in_view:
+        # Selection сбросилась после rerun, но ИНН в state ещё в текущей
+        # выдаче — продолжаем показывать его детали.
+        active_inn = st.session_state["selected_inn"]
+    else:
+        # Либо ничего не выбрано, либо state-ИНН выпал из фильтра (поменяли
+        # quick_view или min_score).
+        if st.session_state.get("selected_inn"):
+            del st.session_state["selected_inn"]
+        st.caption("👆 Выбери строку, чтобы увидеть «Почему?» / pitch / digital-следы.")
+        return
+
+    active_name = df_view[df_view["inn"] == active_inn]["name"].iloc[0]
+
+    # Якорь, чтобы можно было скроллнуть страницу к карточке после клика.
+    # Streamlit пока не умеет нативно scroll-to, но HTML-якорь работает,
+    # если открывать ссылку с #lead-details.
+    st.markdown('<div id="lead-details"></div>', unsafe_allow_html=True)
+
+    # Заметная шапка-сводка по выбранному лиду — чтобы при клике сразу было
+    # видно, кого открыли (без скролла к expander'ам).
+    selected_row = next(
+        (it for it in items if it["inn"] == active_inn), None
+    )
+    if selected_row:
+        stage_emoji = {
+            "replied_hot": "🔥", "replied_warm": "🟡", "demo_viewed": "🧮",
+            "meeting_requested": "🤝", "won": "🏆", "lost": "👋",
+            "unsubscribed": "🚫", "pending_review": "🔔",
+            "sent": "📤", "pitched": "📩", "qualified": "✅",
+            "briefed": "🩺", "under_qualified": "⏸️",
+        }.get(selected_row["stage"], "•")
+        st.success(
+            f"**{stage_emoji} {selected_row['name']}** — "
+            f"`ИНН {selected_row['inn']}` · стадия **{selected_row['stage']}** · "
+            f"директор: {selected_row.get('fio_director') or '—'} · "
+            f"телефон: {selected_row.get('phone') or '—'} · "
+            f"email: {selected_row.get('email') or '—'}"
+        )
+
+        # ── Briefing summary (Sprint 5) ──────────────────────────────────
+        # Если Briefer уже отработал по этому лиду — показываем одну строку
+        # «Рекомендовано: X. Основная боль: Y» прямо в шапке, чтобы не
+        # листать карточку перед звонком. Тянем enrichment через
+        # /digital-footprint (он уже кэшируется st.cache_data TTL=15).
+        try:
+            footprint = _api_get(f"/leads/{selected_row['inn']}/digital-footprint")
+            briefer_verdict = (footprint.get("enrichment") or {}).get("briefer_verdict")
+        except httpx.HTTPError:
+            briefer_verdict = None
+        if briefer_verdict:
+            score = briefer_verdict.get("score")
+            urgency = briefer_verdict.get("urgency", "low")
+            urgency_emoji = {"high": "🔴", "medium": "🟠", "low": "🟢"}.get(urgency, "•")
+            summary = briefer_verdict.get("briefing_summary", "")
+            key_pains = briefer_verdict.get("key_pains") or []
+            pains_inline = " · ".join(key_pains[:3]) if key_pains else "—"
+            st.info(
+                f"🩺 **Briefer:** {summary} · {urgency_emoji} urgency={urgency} · score={score}/10\n\n"
+                f"Боли: {pains_inline}"
+            )
+
+    # Кнопка для явного «отпустить» лид — иначе он залипает между сменами фильтра.
+    # Заголовок имени рендерим здесь, а в render_lead_details он отключён,
+    # чтобы не дублировался.
+    col_title, col_close = st.columns([5, 1])
+    with col_title:
+        st.markdown(f"### {active_name} — `{active_inn}`")
+    with col_close:
+        if st.button("❌ Закрыть", key="close_details", use_container_width=True):
+            del st.session_state["selected_inn"]
+            st.rerun()
+
+    render_lead_details(active_inn, active_name, show_title=False)
+
+
+def render_lead_details(inn: str, name: str, show_title: bool = True) -> None:
+    """3 expander: «Почему?», pitch, сырые digital-следы.
+
+    show_title=False — родительский render_inbox уже отрисовал заголовок
+    с кнопкой «❌ Закрыть» и не хочет дубля.
+    """
+    if show_title:
+        st.markdown(f"### {name} — `{inn}`")
+
+    # ─── контактная карточка (всегда сверху) ───
+    # Тянем общий список с теми же params, что и render_inbox — st.cache_data
+    # отдаст из кэша, отдельный эндпоинт ради 3 полей не делаем.
+    try:
+        all_items = _api_get(
+            "/leads", params={"limit": 500, "min_score": 0}
+        ).get("items", [])
+        row = next((it for it in all_items if it["inn"] == inn), None)
+    except httpx.HTTPError:
+        row = None
+
+    if row:
+        cols = st.columns(3)
+        cols[0].metric("Руководитель", row.get("fio_director") or "—")
+        cols[1].metric("Телефон", row.get("phone") or "—")
+        cols[2].metric("Email", row.get("email") or "—")
+
+    with st.expander("🔍 Почему такой score? (breakdown)", expanded=True):
+        try:
+            br = _api_get(f"/leads/{inn}/score-breakdown")
+        except httpx.HTTPError as e:
+            st.error(f"Не удалось получить breakdown: {e}")
+            return
+
+        st.metric(
+            "Score",
+            f"{br['score']} / {br['max_possible']}",
+            delta=f"weights_version={br['weights_version']}",
+        )
+
+        applied = br.get("applied", [])
+        missed = br.get("missed", [])
+
+        col_a, col_b = st.columns(2)
+        with col_a:
+            st.markdown(f"**Сработавшие сигналы ({len(applied)})**")
+            if applied:
+                st.dataframe(
+                    pd.DataFrame(applied)[["label", "weight", "category"]],
+                    hide_index=True, use_container_width=True,
+                )
+            else:
+                st.caption("— ни одного")
+        with col_b:
+            st.markdown(f"**Пропущенные ({len(missed)}, итого {br['missed_total']})**")
+            if missed:
+                st.dataframe(
+                    pd.DataFrame(missed)[["label", "weight", "category"]],
+                    hide_index=True, use_container_width=True,
+                )
+
+    with st.expander("📩 Pitch (черновик / готов к отправке)", expanded=True):
+        try:
+            p = _api_get(f"/leads/{inn}/pitch")
+        except httpx.HTTPError as e:
+            st.error(f"Не удалось получить pitch: {e}")
+            return
+
+        verdict = p.get("pain_verdict")
+        if verdict is None:
+            st.warning(
+                "Pain-Mapper по этому лиду ещё не отрабатывал. Запусти:\n\n"
+                f"`python -m backend.agents.pain_mapper.runner {inn}`"
+            )
+        else:
+            stage = p.get("stage")
+            cols = st.columns(4)
+            cols[0].metric("Qualified", "✅ да" if verdict.get("is_qualified") else "❌ нет")
+            cols[1].metric("Пакет", verdict.get("package") or "—")
+            cols[2].metric("Score", verdict.get("score_at_verdict", "—"))
+            # Показываем статус черновика: «✏️ Черновик» / «📤 Отправлен»
+            if stage == "sent":
+                cols[3].metric("Статус", "📤 Отправлен")
+            elif verdict.get("subject_edited") or verdict.get("body_edited"):
+                cols[3].metric("Статус", "✏️ Отредактирован")
+            else:
+                cols[3].metric("Статус", "🤖 Сгенерирован")
+
+            if verdict.get("error"):
+                st.error(f"LLM-ошибка: {verdict['error']}")
+            if verdict.get("pain"):
+                st.markdown(f"**Боль:** {verdict['pain']}")
+            if verdict.get("rationale"):
+                st.caption(f"_Rationale:_ {verdict['rationale']}")
+
+            # ── Выбор варианта (v4) ─────────────────────────────────────
+            # Pain-Mapper v4 возвращает список variants: vacancy_focus /
+            # pain_focus / soft_pitch. Для лидов на старой версии (v3 и
+            # ниже) variants отсутствует — fallback на pitch_subject/body.
+            variants = verdict.get("variants") or []
+            angle_label = {
+                "vacancy_focus": "💼 Вакансии (расширение команды)",
+                "pain_focus": "🎯 Боль отрасли",
+                "soft_pitch": "🍃 Мягкий тон",
+            }
+            selected_subject = None
+            selected_body = None
+            if variants:
+                opt_keys = [v.get("angle") for v in variants if v.get("angle")]
+                # Если уже было редактирование — фиксируем выбор на 0-м варианте
+                # (это и есть исходник для edited-версии).
+                default_idx = 0
+                chosen_idx = st.radio(
+                    "Угол атаки",
+                    options=list(range(len(opt_keys))),
+                    format_func=lambda i: angle_label.get(opt_keys[i], opt_keys[i]),
+                    index=default_idx,
+                    horizontal=True,
+                    key=f"pitch_angle_{inn}",
+                )
+                chosen = variants[chosen_idx]
+                selected_subject = chosen.get("subject", "")
+                selected_body = chosen.get("body", "")
+
+            # Редактируемые поля. Приоритет:
+            # edited-версия (если человек уже правил) → выбранный вариант → старый pitch.
+            current_subject = (
+                verdict.get("subject_edited")
+                or selected_subject
+                or verdict.get("pitch_subject")
+                or ""
+            )
+            current_body = (
+                verdict.get("body_edited")
+                or selected_body
+                or verdict.get("pitch_body")
+                or ""
+            )
+
+            edited_subject = st.text_input(
+                "Тема", value=current_subject, max_chars=200,
+                key=f"pitch_subject_{inn}_{chosen_idx if variants else 0}",
+            )
+            edited_body = st.text_area(
+                "Текст письма", value=current_body, height=220, max_chars=4000,
+                key=f"pitch_body_{inn}_{chosen_idx if variants else 0}",
+            )
+
+            # Кнопки действий. Disabled, если ничего не сгенерировано или уже отправлено.
+            already_sent = stage == "sent"
+            col_save, col_regen, col_send = st.columns([1, 1, 1])
+            with col_save:
+                if st.button(
+                    "💾 Сохранить черновик",
+                    key=f"save_{inn}",
+                    disabled=already_sent or not edited_subject.strip() or not edited_body.strip(),
+                    use_container_width=True,
+                ):
+                    try:
+                        _api_put(
+                            f"/leads/{inn}/pitch",
+                            {"subject": edited_subject, "body": edited_body},
+                        )
+                        st.cache_data.clear()
+                        st.success("Черновик сохранён")
+                        st.rerun()
+                    except httpx.HTTPError as e:
+                        st.error(f"Не удалось сохранить: {e}")
+            with col_regen:
+                if st.button(
+                    "🔄 Перегенерировать",
+                    key=f"regen_{inn}",
+                    disabled=already_sent,
+                    help="Зовёт Pain-Mapper заново (~$0.01). Сбросит выбор варианта, "
+                         "edited-версия НЕ затирается.",
+                    use_container_width=True,
+                ):
+                    try:
+                        with st.spinner("Pain-Mapper генерирует 3 новых варианта… (до 60 сек)"):
+                            # 90 сек — Pain-Mapper зовёт OpenRouter (DeepSeek/Gemini)
+                            # с цепочкой fallback'ов; одна модель может думать 30-50 сек.
+                            _api_post(f"/leads/{inn}/pitch/regenerate", {}, timeout=90.0)
+                        st.cache_data.clear()
+                        st.success("Сгенерированы новые варианты")
+                        st.rerun()
+                    except httpx.HTTPError as e:
+                        st.error(f"Не удалось перегенерировать: {e}")
+            with col_send:
+                if st.button(
+                    "📤 Отметить «отправлено»",
+                    key=f"send_{inn}",
+                    disabled=already_sent,
+                    type="primary",
+                    use_container_width=True,
+                ):
+                    try:
+                        _api_post(
+                            f"/leads/{inn}/pitch/send", {"channel": "manual"},
+                        )
+                        st.cache_data.clear()
+                        st.success("Помечено как отправленное")
+                        st.rerun()
+                    except httpx.HTTPError as e:
+                        st.error(f"Не удалось отметить: {e}")
+
+            # Метки времени под строкой кнопок
+            if already_sent:
+                sent_at = verdict.get("sent_at", "")
+                st.caption(f"📤 Отправлено: {sent_at[:19]}")
+            elif verdict.get("human_edited_at"):
+                st.caption(f"✏️ Отредактировано: {verdict['human_edited_at'][:19]}")
+
+            st.caption(
+                f"verdict_at={verdict.get('verdict_at', '')[:19]} · "
+                f"pain_mapper={verdict.get('pain_mapper_version')}"
+            )
+
+    # ─── Таймлайн событий: outreach + replies ───
+    with st.expander("📨 Таймлайн (outreach + ответы)", expanded=True):
+        try:
+            d = _api_get(f"/leads/{inn}/digital-footprint")
+            enr = d.get("enrichment", {})
+        except httpx.HTTPError as e:
+            st.error(f"Не удалось получить enrichment: {e}")
+            return
+        _render_timeline(enr)
+
+    with st.expander("🛰 Digital-следы (Researcher)", expanded=False):
+        st.json(enr if "enr" in dir() else {})
+
+
+def _render_timeline(enrichment: dict[str, Any]) -> None:
+    """Объединённый таймлайн: outreach_log + replies + roi_submissions + stage_overrides.
+
+    Сортируем по времени, у каждого события свой иконка-маркер. Помогает
+    одним взглядом понять «что было с лидом за последнюю неделю».
+    """
+    events: list[tuple[str, str, str]] = []  # (ts, icon+title, details)
+
+    for entry in enrichment.get("outreach_log") or []:
+        ts = entry.get("sent_at", "")
+        status = entry.get("status", "")
+        icon = {"sent": "📤", "retry": "⏳", "permanent_failure": "❌"}.get(status, "•")
+        title = f"{icon} Outreach [{entry.get('channel')}] — {status}"
+        details = (
+            f"attempt {entry.get('attempt_no')}, "
+            f"subject={entry.get('subject', '')[:60]}"
+            + (f" ({entry.get('error')})" if entry.get('error') else "")
+        )
+        events.append((ts, title, details))
+
+    for r in enrichment.get("replies") or []:
+        ts = r.get("received_at", "")
+        cls = r.get("final_class", "?")
+        icon = {"REPLIED_HOT": "🔥", "REPLIED_WARM": "🟡", "LOST": "👋",
+                "UNSUBSCRIBED": "🚫", "PENDING_REVIEW": "🔔"}.get(cls, "💬")
+        title = f"{icon} Ответ — {cls}"
+        details = (
+            f"reason={r.get('reason_code')}, conf={r.get('confidence', 0):.2f}, "
+            f"summary={r.get('summary_ru', '')[:120]}"
+        )
+        if r.get("critic_used"):
+            details += f" · критик={'✅' if r.get('critic_confirmed') else '❌'}"
+        events.append((ts, title, details))
+
+    for sub in enrichment.get("roi_submissions") or []:
+        ts = sub.get("submitted_at", "")
+        title = "🧮 ROI-калькулятор"
+        details = (
+            f"wants_meeting={sub.get('wants_meeting')}, "
+            f"computed_roi_rub={sub.get('computed_roi_rub')}"
+        )
+        events.append((ts, title, details))
+
+    for ov in enrichment.get("stage_overrides") or []:
+        ts = ov.get("at", "")
+        title = f"✋ Ручной перевод: {ov.get('from_stage')} → {ov.get('to_stage')}"
+        details = ov.get("note") or "(без примечания)"
+        events.append((ts, title, details))
+
+    if not events:
+        st.caption("Пока ничего не происходило.")
+        return
+
+    events.sort(key=lambda e: e[0], reverse=True)
+    for ts, title, details in events:
+        st.markdown(f"**{ts[:19]}** · {title}")
+        st.caption(details)
+
+
+def render_pending_review() -> None:
+    """Вкладка «🔔 Требует внимания» — Replies-агент пометил ответ как PENDING_REVIEW.
+
+    Менеджер открывает карточку, читает текст ответа, выбирает стадию руками.
+    """
+    st.subheader("🔔 Лиды, требующие подтверждения")
+    st.caption(
+        "Replies-агент вернул PENDING_REVIEW: либо confidence < 0.8, "
+        "либо агент-критик отклонил автоматический UNSUBSCRIBED. "
+        "Подтвердите вручную, чтобы лид пошёл дальше."
+    )
+
+    try:
+        data = _api_get("/leads", params={"stage": "pending_review", "limit": 200, "min_score": 0})
+    except httpx.HTTPError as e:
+        st.error(f"Не удалось получить лидов: {e}")
+        return
+
+    items = data.get("items", [])
+    if not items:
+        st.success("✅ Нет лидов, ожидающих подтверждения.")
+        return
+
+    st.metric("Ждут подтверждения", len(items))
+
+    for it in items:
+        inn = it["inn"]
+        with st.container(border=True):
+            st.markdown(f"### {it['name']} — `{inn}`")
+            cols = st.columns([2, 1, 1])
+            cols[0].metric("Стадия", it["stage"])
+            cols[1].metric("Score", f"{it['score']}/{it['max_possible_score']}")
+            cols[2].metric("ОКВЭД", it.get("okved_main") or "—")
+
+            try:
+                d = _api_get(f"/leads/{inn}/digital-footprint")
+                replies = (d.get("enrichment") or {}).get("replies") or []
+            except httpx.HTTPError:
+                replies = []
+
+            last_reply = next((r for r in reversed(replies) if r.get("final_class") == "PENDING_REVIEW"), None)
+            if last_reply:
+                st.markdown(f"**Текст ответа клиента:**")
+                st.info(last_reply.get("text", "(пусто)"))
+                st.caption(
+                    f"Изначально классификатор предложил: "
+                    f"`{last_reply.get('reason_code')}` · "
+                    f"confidence={last_reply.get('confidence', 0):.2f} · "
+                    f"summary: {last_reply.get('summary_ru', '')}"
+                )
+                if last_reply.get("critic_used"):
+                    cr = "подтвердил" if last_reply.get("critic_confirmed") else "отклонил"
+                    st.caption(f"Агент-критик {cr} автоматический UNSUBSCRIBED.")
+
+            # Кнопки решения
+            st.markdown("**Подтвердить стадию:**")
+            decision_cols = st.columns(5)
+            decisions = [
+                ("🔥 HOT", "replied_hot"),
+                ("🟡 WARM", "replied_warm"),
+                ("👋 LOST", "lost"),
+                ("🚫 UNSUB", "unsubscribed"),
+                ("🏆 WON", "won"),
+            ]
+            for i, (label, target_stage) in enumerate(decisions):
+                with decision_cols[i]:
+                    if st.button(label, key=f"override_{inn}_{target_stage}", use_container_width=True):
+                        try:
+                            _api_post(
+                                f"/leads/{inn}/stage",
+                                {"new_stage": target_stage, "note": "manual override from PENDING_REVIEW"},
+                            )
+                            st.cache_data.clear()
+                            st.success(f"Лид → {target_stage}")
+                            st.rerun()
+                        except httpx.HTTPError as e:
+                            st.error(f"Не удалось: {e}")
+
+
+def render_weights_tuner() -> None:
+    """Тюнинг весов на лету. POST /leads/_scoring-preview."""
+    st.subheader("⚖️ Тюнинг весов (превью, в БД не пишется)")
+
+    try:
+        signals_payload = _api_get("/leads/_signals")
+    except httpx.HTTPError as e:
+        st.error(f"Не получил сигналы: {e}")
+        return
+
+    signals = signals_payload["signals"]
+    st.caption(
+        f"Активная конфигурация: `{signals_payload['weights_version']}`. "
+        "Слайдеры ниже — превью; чтобы зафиксировать новую версию, надо "
+        "добавить `SIGNALS_V3` в `scoring_config.py`."
+    )
+
+    # ─── слайдеры весов ───
+    st.markdown("#### Веса по сигналам")
+    overrides: dict[str, int] = {}
+    by_cat: dict[str, list[dict]] = defaultdict(list)
+    for s in signals:
+        by_cat[s["category"]].append(s)
+
+    for category, group in by_cat.items():
+        st.markdown(f"**{category}**")
+        cols = st.columns(min(len(group), 3))
+        for i, s in enumerate(group):
+            with cols[i % 3]:
+                new_val = st.slider(
+                    s["label"],
+                    min_value=0, max_value=50,
+                    value=int(s["weight"]),
+                    step=1, key=f"w_{s['key']}",
+                )
+                overrides[s["key"]] = new_val
+
+    top_n = st.number_input("Сколько лидов показать", 5, 200, 30)
+
+    if st.button("Применить и пересчитать", type="primary"):
+        try:
+            preview = _api_post(
+                "/leads/_scoring-preview",
+                {"weights_override": overrides, "top_n": int(top_n)},
+            )
+        except httpx.HTTPError as e:
+            st.error(f"Preview упал: {e}")
+            return
+
+        items = preview.get("items", [])
+        if not items:
+            st.warning("Нет ENRICHED-лидов для пересчёта.")
+            return
+
+        df = pd.DataFrame(items)
+        df = df[["inn", "name", "okved_main", "score_current", "score_preview", "delta"]]
+
+        st.markdown(f"#### Топ-{len(df)} лидов с новыми весами")
+        st.dataframe(
+            df,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "delta": st.column_config.NumberColumn(
+                    "Δ score", format="%+d", help="preview - current",
+                ),
+            },
+        )
+
+        weights_changed = {
+            k: v for k, v in preview.get("weights_used", {}).items()
+            if v != next((s["weight"] for s in signals if s["key"] == k), v)
+        }
+        if weights_changed:
+            st.caption(f"Изменены веса: {weights_changed}")
+
+
+# ────────────────────────────────────────────────────────────── main
+
+st.set_page_config(page_title="AI-SDR Inbox", page_icon="📋", layout="wide")
+st.title("AI Digital Service — Inbox")
+
+render_health_warning()
+
+tab_inbox, tab_review, tab_weights = st.tabs(
+    ["📋 Inbox", "🔔 Требует внимания", "⚖️ Веса"]
+)
+with tab_inbox:
+    render_inbox()
+with tab_review:
+    render_pending_review()
+with tab_weights:
+    render_weights_tuner()

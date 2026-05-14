@@ -1,5 +1,6 @@
+# Web framework
 fastapi
-uvicorn
+uvicorn[standard]
 pydantic
 pydantic-settings
 python-dotenv
@@ -7,19 +8,30 @@ python-multipart
 
 # LLM layer
 litellm
-openai
 
-# Persistence (planned)
+# Multi-agent orchestration
+langgraph
+
+# Persistence
 sqlalchemy
 psycopg2-binary
+alembic
 
-# Multi-agent runtime (planned)
-crewai
-langchain
+# Vector store
+qdrant-client
 
 # PDF generation
 jinja2
-reportlab
+# WeasyPrint (Sprint 6, SoW-Architect): HTML/CSS → PDF.
+# Системные либы (pango, cairo, harfbuzz) ставятся в Dockerfile.
+# На macOS-dev: `brew install pango cairo libffi`.
+weasyprint
 
-# HTTP
-aiohttp
+# Config (Sprint 6: pricing.yaml для SoW-Architect)
+pyyaml
+
+# HTTP / async
+httpx
+
+# Logging
+loguru

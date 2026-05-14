@@ -1,21 +1,39 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.api.leads import router as leads_router
+from backend.api.sow import router as sow_router
+from backend.api.webhooks import router as webhooks_router
+from backend.core.settings import settings
+
 app = FastAPI(title="AI Digital Service API")
 
-# Настройка CORS
+# CORS: allowlist из Settings + regex для всех *.tilda.ws / *.tilda.cc
+# (Tilda публикует страницы на поддоменах вида project-xxx.tilda.ws).
+# Никогда не выставлять "*" вместе с allow_credentials=True — браузер
+# молча проигнорирует и запросы будут падать без понятной причины.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.cors_allowed_origins,
+    allow_origin_regex=r"https://.*\.tilda\.(ws|cc)",
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    # X-Tilda-Signature — header из ROI-калькулятора (MVP HMAC-метка).
+    # X-Audit-Token — header из Briefer-аудита (Basic-Auth, см. /webhooks/audit-tilda).
+    allow_headers=["Authorization", "Content-Type", "X-Tilda-Signature", "X-Audit-Token"],
 )
+
+
+app.include_router(leads_router)
+app.include_router(sow_router)
+app.include_router(webhooks_router)
+
 
 @app.get("/")
 async def root():
     return {"message": "AI Digital Service API is running", "status": "ok"}
 
+
 @app.get("/health")
 async def health_check():
-    return {"status": "healthy"}
+    return {"status": "healthy", "environment": settings.environment}

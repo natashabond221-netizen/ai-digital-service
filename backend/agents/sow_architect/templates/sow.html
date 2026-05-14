@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>ТЗ — {{ draft.meta.company }}</title>
+  <link rel="stylesheet" href="sow.css">
+</head>
+<body>
+
+{#
+  Контракт шаблона: на вход передаётся `draft` — Pydantic SowDraft.model_dump().
+  Ничего больше из контекста не используем: всё, что нужно для PDF, должно
+  быть внутри SowDraft (включая meta, pricing.disclaimer, sla, etc.).
+  Это намеренно: версионируемый snapshot ТЗ — единственный источник правды.
+#}
+
+{# ─── footer-note: ставим один раз, @bottom-center подберёт через `string()` ─── #}
+<div style="string-set: footer-note '{% if draft.requires_human_review %}INTERNAL DRAFT — НЕ ОТПРАВЛЯТЬ КЛИЕНТУ · confidence {{ '%.2f' | format(draft.computed_confidence_score) }}{% else %}{{ draft.meta.company }} · ИНН {{ draft.meta.inn }} · {{ draft.meta.date.strftime('%d.%m.%Y') if draft.meta.date.strftime is defined else draft.meta.date[:10] }}{% endif %}'"></div>
+
+
+{# ════════════════════════════════════════════════════════════════
+   Обложка
+   ════════════════════════════════════════════════════════════════ #}
+<div class="cover">
+
+  <div class="wordmark">AI Digital Service</div>
+
+  <div class="title">
+    <div class="doc-type">Техническое задание · Scope of Work</div>
+    <h1>{{ draft.pricing.package_name }}</h1>
+    <p class="muted no-justify">для {{ draft.meta.company }}</p>
+
+    {% if draft.requires_human_review %}
+    <div class="internal-draft">
+      INTERNAL DRAFT — НЕ ОТПРАВЛЯТЬ КЛИЕНТУ
+      <span class="score">
+        Confidence: {{ '%.2f' | format(draft.computed_confidence_score) }}
+        {% if draft.force_review_reason %} · причина: {{ draft.force_review_reason }}{% endif %}
+      </span>
+    </div>
+    {% endif %}
+  </div>
+
+  <dl class="meta">
+    <dt>Заказчик:</dt><dd>{{ draft.meta.company }}</dd>
+    <dt>ИНН:</dt><dd>{{ draft.meta.inn }}</dd>
+    {% if draft.meta.fio_director %}
+    <dt>Руководитель:</dt><dd>{{ draft.meta.fio_director }}</dd>
+    {% endif %}
+    <dt>Дата:</dt><dd>{{ draft.meta.date.strftime('%d.%m.%Y') if draft.meta.date.strftime is defined else draft.meta.date[:10] }}</dd>
+    <dt>Версия документа:</dt><dd>v{{ draft.version_number }}</dd>
+    <dt>Версия методологии:</dt><dd>SoW {{ draft.meta.prompt_version }}</dd>
+  </dl>
+
+  <div class="footer-cover">
+    Подготовлено: {{ sender_name }} ({{ sender_role }}).
+    Документ действителен в течение 14 календарных дней с указанной даты.
+  </div>
+
+</div>
+
+
+{# ════════════════════════════════════════════════════════════════
+   1. Резюме
+   ════════════════════════════════════════════════════════════════ #}
+<section class="section">
+  <h2>1. Резюме</h2>
+  <div class="summary-box">
+    {{ draft.summary }}
+  </div>
+</section>
+
+
+{# ════════════════════════════════════════════════════════════════
+   2. Архитектура решения
+
+   TODO (Sprint 7+): добавить визуальную диаграмму графа агентов
+   (Mermaid → PNG через Kroki/Playwright pre-render). Сейчас —
+   текстовое описание. Технические клиенты особенно ценят схему,
+   но для v1 текстового представления достаточно.
+   ════════════════════════════════════════════════════════════════ #}
+<section class="section">
+  <h2>2. Архитектура решения</h2>
+  <p>
+    Решение строится как мультиагентная система (Multi-Agent System) на базе
+    LangGraph: каждый агент решает узкую задачу, обмениваясь состоянием
+    через граф. Внешние интеграции (CRM, ЭДО, мессенджеры) обёрнуты в
+    MCP-инструменты, что позволяет заменять провайдеров без правок логики
+    самих агентов.
+  </p>
+
+  {% for agent in draft.solution_architecture %}
+  <div class="agent-card">
+    <h3>{{ loop.index }}. {{ agent.name }}</h3>
+    <div class="role">{{ agent.role }}</div>
+
+    <div class="agent-meta">
+      <div class="col">
+        <h4>Входные данные</h4>
+        <ul>
+          {% for x in agent.inputs %}<li>{{ x }}</li>{% endfor %}
+        </ul>
+      </div>
+      <div class="col">
+        <h4>Результаты</h4>
+        <ul>
+          {% for x in agent.outputs %}<li>{{ x }}</li>{% endfor %}
+        </ul>
+      </div>
+      <div class="col">
+        <h4>Инструменты</h4>
+        {% if agent.tools %}
+        <ul>
+          {% for x in agent.tools %}<li>{{ x }}</li>{% endfor %}
+        </ul>
+        {% else %}
+        <span class="muted">Стандартные MCP-серверы.</span>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</section>
+
+
+{# ════════════════════════════════════════════════════════════════
+   3. Дорожная карта
+   ════════════════════════════════════════════════════════════════ #}
+<section class="section">
+  <h2>3. Дорожная карта</h2>
+
+  <table class="data roadmap">
+    <thead>
+      <tr>
+        <th style="width: 8mm;">№</th>
+        <th>Этап</th>
+        <th class="numeric" style="width: 18mm;">Срок</th>
+        <th style="width: 38mm;">Зависимости</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for stage in draft.stages %}
+      <tr>
+        <td>{{ loop.index }}</td>
+        <td>
+          <strong>{{ stage.name }}</strong>
+          {% if stage.deliverables %}
+          <ul class="deliverables">
+            {% for d in stage.deliverables %}<li>{{ d }}</li>{% endfor %}
+          </ul>
+          {% endif %}
+        </td>
+        <td class="weeks">{{ stage.duration_weeks }} нед.</td>
+        <td class="muted">
+          {% if stage.deps %}{{ stage.deps | join(', ') }}{% else %}—{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <p class="muted no-justify">
+    Общая трудоёмкость: <strong>{{ draft.stages | sum(attribute='duration_weeks') }} недель</strong>
+    с момента подписания договора и предоставления Заказчиком необходимых
+    доступов.
+  </p>
+</section>
+
+
+{# ════════════════════════════════════════════════════════════════
+   4. Интеграции (если есть)
+   ════════════════════════════════════════════════════════════════ #}
+{% if draft.pricing.addons %}
+<section class="section">
+  <h2>4. Дополнительные интеграции</h2>
+  <p>
+    Перечисленные ниже интеграции дополнительны к базовой архитектуре пакета
+    и включаются в стоимость отдельной строкой (см. раздел «Стоимость»).
+  </p>
+
+  {% for addon in draft.pricing.addons %}
+  <div class="agent-card">
+    <h3>{{ addon.name }}</h3>
+    <p>{{ addon.description }}</p>
+    <p class="muted"><strong>Обоснование:</strong> {{ addon.rationale }}</p>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+
+{# ════════════════════════════════════════════════════════════════
+   5. Стоимость — с новой страницы
+   ════════════════════════════════════════════════════════════════ #}
+<section class="section page-break">
+  <h2>5. Стоимость</h2>
+
+  <table class="data">
+    <thead>
+      <tr>
+        <th>Позиция</th>
+        <th class="numeric">Стоимость, ₽</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Базовый пакет: {{ draft.pricing.package_name }}</strong></td>
+        <td class="numeric">{{ '{:,}'.format(draft.pricing.base_price_rub).replace(',', ' ') }}</td>
+      </tr>
+      {% for addon in draft.pricing.addons %}
+      <tr>
+        <td>+ {{ addon.name }}</td>
+        <td class="numeric">{{ '{:,}'.format(addon.price_rub).replace(',', ' ') }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <div class="pricing-total">
+    <span class="label">Итого:</span>
+    <span class="value">{{ '{:,}'.format(draft.pricing.total_rub).replace(',', ' ') }} ₽</span>
+  </div>
+
+  <div class="payment-schedule">
+    <h3>График платежей</h3>
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Этап</th>
+          <th class="numeric" style="width: 18mm;">Доля</th>
+          <th class="numeric" style="width: 32mm;">Сумма, ₽</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in draft.pricing.payment_schedule %}
+        <tr>
+          <td>{{ p.stage }}</td>
+          <td class="numeric">{{ p.pct }}%</td>
+          <td class="numeric">{{ '{:,}'.format(p.amount_rub).replace(',', ' ') }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="disclaimer">
+    {{ draft.pricing.disclaimer }}
+    <br><br>
+    <span class="muted">Версия прайс-листа: {{ draft.pricing.pricing_config_version }}.</span>
+    {% if public_offer_url %}
+    <br>
+    <span class="muted">
+      Условия сотрудничества и порядок оплаты — публичная оферта:
+      <a href="{{ public_offer_url }}">{{ public_offer_url }}</a>
+    </span>
+    {% endif %}
+  </div>
+</section>
+
+
+{# ════════════════════════════════════════════════════════════════
+   6. SLA — с новой страницы
+   ════════════════════════════════════════════════════════════════ #}
+<section class="section page-break">
+  <h2>6. Уровень обслуживания (SLA)</h2>
+
+  <p>
+    После приёмки решения Исполнитель обеспечивает следующие параметры
+    сопровождения:
+  </p>
+
+  <div class="sla-grid">
+    <div class="cell">
+      <span class="label">Реакция на P1-инцидент</span>
+      <span class="value">{{ draft.sla.response_h }} ч</span>
+    </div>
+    <div class="cell">
+      <span class="label">Восстановление</span>
+      <span class="value">{{ draft.sla.incidents_h }} ч</span>
+    </div>
+    <div class="cell">
+      <span class="label">Доступность</span>
+      <span class="value">{{ '%.1f' | format(draft.sla.uptime_pct) }}%</span>
+    </div>
+  </div>
+
+  <p class="muted no-justify" style="margin-top: 1em;">
+    Параметры SLA применяются в рабочие часы (Пн-Пт, 09:00–18:00 МСК).
+    Расширенный режим круглосуточной поддержки выносится в дополнительное
+    соглашение.
+  </p>
+</section>
+
+
+{# ════════════════════════════════════════════════════════════════
+   7. Допущения и Не входит в проект
+   ════════════════════════════════════════════════════════════════ #}
+<section class="section">
+  <h2>7. Допущения и границы проекта</h2>
+
+  <div class="two-col">
+    <div class="col">
+      <h3>Допущения</h3>
+      {% if draft.assumptions %}
+      <ul>
+        {% for x in draft.assumptions %}<li>{{ x }}</li>{% endfor %}
+      </ul>
+      {% else %}
+      <p class="muted">Допущения формулируются на этапе уточняющего интервью.</p>
+      {% endif %}
+    </div>
+
+    <div class="col">
+      <h3>Не входит в проект</h3>
+      {% if draft.out_of_scope %}
+      <ul>
+        {% for x in draft.out_of_scope %}<li>{{ x }}</li>{% endfor %}
+      </ul>
+      {% else %}
+      <p class="muted">Границы проекта согласовываются при подписании договора.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+
+{# ════════════════════════════════════════════════════════════════
+   8. Следующие шаги
+   ════════════════════════════════════════════════════════════════ #}
+<section class="section">
+  <h2>8. Следующие шаги</h2>
+  <ol>
+    {% for step in draft.next_steps %}
+    <li>{{ step }}</li>
+    {% endfor %}
+  </ol>
+</section>
+
+
+{# ════════════════════════════════════════════════════════════════
+   9. Подпись — с новой страницы
+   ════════════════════════════════════════════════════════════════ #}
+<section class="section page-break">
+  <h2>9. Подписи сторон</h2>
+
+  <p class="muted">
+    Настоящее техническое задание является приложением к договору на
+    разработку программного обеспечения и подписывается уполномоченными
+    представителями сторон. Подписание подтверждает согласование объёма
+    работ, стоимости и сроков на момент подписания.
+  </p>
+
+  <div class="signature">
+    <div class="sig-col">
+      <div class="muted">Заказчик</div>
+      <div class="sig-line">
+        <div class="sig-name">{{ draft.meta.company }}</div>
+        {% if draft.meta.fio_director %}
+        <div class="sig-role">{{ draft.meta.fio_director }}</div>
+        {% endif %}
+        <div class="sig-stamp">М.П.</div>
+      </div>
+    </div>
+
+    <div class="sig-col">
+      <div class="muted">Исполнитель</div>
+      <div class="sig-line">
+        <div class="sig-name">{{ sender_name }}</div>
+        <div class="sig-role">{{ sender_role }}</div>
+        <div class="sig-stamp">М.П.</div>
+      </div>
+    </div>
+  </div>
+
+  <p class="muted" style="margin-top: 30mm; font-size: 8.5pt;">
+    Документ сгенерирован автоматически системой AI Digital Service
+    {{ draft.created_at.strftime('%d.%m.%Y %H:%M') if draft.created_at.strftime is defined else draft.created_at[:16] }} UTC ·
+    SoW {{ draft.meta.prompt_version }} / validator {{ draft.meta.validator_version }} ·
+    v{{ draft.version_number }}.
+  </p>
+</section>
+
+</body>
+</html>

@@ -1,40 +1,64 @@
 """
-LLMRouter (Hybrid Brain) поверх LiteLLM.
+LLMRouter — выбор провайдера + цепочки fallback'ов.
 
-Логика выбора модели:
-- задача (task_type) маппится на цепочку моделей (primary + fallbacks)
-- LiteLLM сам пробует primary, при неудаче переключается на fallbacks
-- если в окружении заданы YANDEX_API_KEY и YANDEX_FOLDER_ID, YandexGPT
-  ставится первым в цепочках analyst/fast (приоритет для 152-ФЗ)
-- если задан ANTHROPIC_API_KEY, Claude вызывается напрямую (без OpenRouter)
-- иначе используется OpenRouter (требует OPENROUTER_API_KEY)
+Логика:
+- task_type → MODEL_CHAINS[task_type] (primary + fallbacks)
+- Для openrouter/* идём напрямую через httpx (litellm в текущей версии
+  не передаёт OpenRouter-обязательные HTTP-Referer / X-Title — Cloudflare
+  перед OpenRouter режет такие запросы 401 «No cookie auth credentials found»).
+- Для прочих (anthropic/*, yandex/*) — оставляем litellm, у него для них
+  работает корректно.
+- Сами идём по цепочке: ошибка одного провайдера → пробуем следующего.
 
-Публичный интерфейс сохранён: `router.complete(prompt, task_type, ...)`.
+Публичный интерфейс:
+- `acomplete(...)` — async, основной (FastAPI, LangGraph)
+- `complete(...)` — sync-обёртка для скриптов
 """
-import os
-from dotenv import load_dotenv
-import litellm
+from __future__ import annotations
 
-load_dotenv()
+import asyncio
+from typing import Any
+
+import httpx
+import litellm
+from loguru import logger
+
+from backend.core.settings import settings
 
 litellm.drop_params = True
 litellm.set_verbose = False
 
+OPENROUTER_BASE = "https://openrouter.ai/api/v1"
+# OpenRouter требует эти headers для идентификации приложения; без них
+# Cloudflare возвращает 401 "No cookie auth credentials found".
+OPENROUTER_HEADERS = {
+    "HTTP-Referer": "http://localhost",
+    "X-Title": "AI Digital Service",
+}
+# Дефолт для большинства задач (короткие реплики, классификация). Длинные
+# структурированные ответы (SoW-Architect) звать с явным timeout_s=90.
+HTTP_TIMEOUT_S = 30.0
+
 
 def _build_chains() -> dict[str, list[str]]:
-    has_yandex = bool(os.getenv("YANDEX_API_KEY") and os.getenv("YANDEX_FOLDER_ID"))
-    has_anthropic_direct = bool(os.getenv("ANTHROPIC_API_KEY"))
+    claude_sonnet = (
+        "anthropic/claude-sonnet-4-6"
+        if settings.has_anthropic_direct
+        else "openrouter/anthropic/claude-3.5-sonnet"
+    )
 
-    claude_sonnet = "anthropic/claude-sonnet-4-6" if has_anthropic_direct else "openrouter/anthropic/claude-3.5-sonnet"
-    claude_haiku = "anthropic/claude-haiku-4-5" if has_anthropic_direct else "openrouter/anthropic/claude-3.5-haiku"
-
+    # Замечание (2026-05-08): `google/gemini-flash-1.5` снят с OpenRouter
+    # (HTTP 404 «No endpoints found»). Заменён на `gemini-2.0-flash-001`.
+    # Во `fast` обязательно держим >= 2 моделей разных провайдеров — иначе
+    # при удалении одной воронка молча сваливается в PENDING_REVIEW.
     chains: dict[str, list[str]] = {
         "fast": [
-            "openrouter/google/gemini-flash-1.5",
+            "openrouter/google/gemini-2.0-flash-001",
+            "openrouter/deepseek/deepseek-chat",
         ],
         "analyst": [
             "openrouter/deepseek/deepseek-chat",
-            "openrouter/google/gemini-flash-1.5",
+            "openrouter/google/gemini-2.0-flash-001",
         ],
         "coder": [
             "openrouter/deepseek/deepseek-coder",
@@ -44,9 +68,16 @@ def _build_chains() -> dict[str, list[str]]:
             claude_sonnet,
             "openrouter/deepseek/deepseek-chat",
         ],
+        # SoW-Architect (Sprint 6): только Claude Sonnet 4.5, без silent
+        # fallback. Why: ТЗ — документ перед оплатой, тихая деградация на
+        # слабую модель опаснее, чем явный fail с записью в Inbox для
+        # ручной перегенерации. Вызывать через raise_on_exhausted=True.
+        "sow_architect": [
+            "openrouter/anthropic/claude-sonnet-4.5",
+        ],
     }
 
-    if has_yandex:
+    if settings.has_yandex:
         # Приоритет YandexGPT для безопасной работы с РФ-данными (152-ФЗ).
         chains["fast"].insert(0, "yandex/yandexgpt-lite")
         chains["analyst"].insert(0, "yandex/yandexgpt")
@@ -57,8 +88,206 @@ def _build_chains() -> dict[str, list[str]]:
 MODEL_CHAINS = _build_chains()
 
 
+class LLMChainExhaustedError(RuntimeError):
+    """Все модели в цепочке упали. Бросается только когда вызывающий код
+    явно просит `raise_on_exhausted=True` (например, SoW-Architect — ему
+    нужен реальный exception, чтобы записать last_error_message и
+    requires_human_review)."""
+
+    def __init__(self, task_type: str, last_error: str):
+        super().__init__(f"LLM chain exhausted (task_type={task_type}): {last_error}")
+        self.task_type = task_type
+        self.last_error = last_error
+
+
+# ---------------------------------------------------------------- providers
+
+async def _call_openrouter(
+    model_id: str,
+    messages: list[dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+    response_format: dict[str, Any] | None = None,
+    metadata: dict[str, Any] | None = None,
+    timeout_s: float = HTTP_TIMEOUT_S,
+) -> str:
+    """Прямой POST /chat/completions с обязательными OpenRouter-headers.
+
+    `model_id` — полный путь после префикса `openrouter/`,
+    например `deepseek/deepseek-chat` или `google/gemini-flash-1.5`.
+
+    `response_format` — опциональный OpenAI-совместимый формат вывода
+    (`{"type": "json_schema", "json_schema": {...}}` или `{"type": "json_object"}`).
+    Не все провайдеры на OpenRouter поддерживают; OpenRouter сам
+    транслирует в native-формат провайдера или эмулирует через промпт.
+
+    Бросает RuntimeError при HTTP-ошибке — оборачивающий цикл fallback'а
+    в `acomplete` поймает и пойдёт к следующему провайдеру.
+    """
+    if not settings.openrouter_api_key:
+        raise RuntimeError("OPENROUTER_API_KEY не задан в backend/.env")
+
+    headers = {
+        "Authorization": f"Bearer {settings.openrouter_api_key}",
+        "Content-Type": "application/json",
+        **OPENROUTER_HEADERS,
+    }
+    payload: dict[str, Any] = {
+        "model": model_id,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    if response_format is not None:
+        payload["response_format"] = response_format
+    if metadata is not None:
+        # OpenRouter принимает произвольный metadata-объект (видно в
+        # личном кабинете → Activity). SoW-Architect передаёт сюда
+        # {"lead_inn": ..., "task": "sow_architect"} для биллинг-аудита
+        # по клиентам.
+        payload["metadata"] = metadata
+
+    async with httpx.AsyncClient(timeout=timeout_s) as client:
+        resp = await client.post(
+            f"{OPENROUTER_BASE}/chat/completions",
+            headers=headers,
+            json=payload,
+        )
+
+    if resp.status_code != 200:
+        body = resp.text[:300]
+        raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {body}")
+
+    data = resp.json()
+    try:
+        return data["choices"][0]["message"]["content"].strip()
+    except (KeyError, IndexError, AttributeError) as e:
+        raise RuntimeError(f"OpenRouter: неожиданный формат ответа: {e}; raw={str(data)[:300]}")
+
+
+async def _call_litellm(
+    model: str,
+    messages: list[dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+    response_format: dict[str, Any] | None = None,
+    timeout_s: float = HTTP_TIMEOUT_S,
+) -> str:
+    """Fallback на litellm для anthropic/* и yandex/* — там она работает.
+
+    `response_format` пробрасывается, если провайдер его поддерживает; для
+    тех, кто не понимает, litellm сам выкинет (drop_params=True) — в худшем
+    случае ответ придёт как обычный текст и парсится вручную.
+    """
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "timeout": timeout_s,
+    }
+    if response_format is not None:
+        kwargs["response_format"] = response_format
+    response = await litellm.acompletion(**kwargs)
+    return response.choices[0].message.content.strip()
+
+
+async def _call_one(
+    model: str,
+    messages: list[dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+    response_format: dict[str, Any] | None = None,
+    metadata: dict[str, Any] | None = None,
+    timeout_s: float = HTTP_TIMEOUT_S,
+) -> str:
+    """Маршрутизация одного вызова по префиксу модели.
+
+    `metadata` пробрасывается только в OpenRouter — у litellm универсального
+    эквивалента нет, и для Sprint 6 биллинг-аудит нужен только по Claude
+    через OpenRouter.
+
+    `timeout_s` — индивидуальный таймаут на вызов. SoW-Architect зовёт с 90s,
+    остальные агенты — с дефолтом 30s.
+    """
+    if model.startswith("openrouter/"):
+        return await _call_openrouter(
+            model_id=model[len("openrouter/"):],
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            response_format=response_format,
+            metadata=metadata,
+            timeout_s=timeout_s,
+        )
+    return await _call_litellm(
+        model, messages, temperature, max_tokens,
+        response_format=response_format, timeout_s=timeout_s,
+    )
+
+
+# ---------------------------------------------------------------- router
+
 class LLMRouter:
-    """Hybrid Brain через LiteLLM с автоматическим fallback по цепочке."""
+    """Маршрутизатор LLM-вызовов с fallback'ами по цепочке."""
+
+    async def acomplete(
+        self,
+        prompt: str,
+        task_type: str = "analyst",
+        system_prompt: str = "You are a helpful assistant.",
+        temperature: float = 0.7,
+        max_tokens: int = 1000,
+        response_format: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | None = None,
+        raise_on_exhausted: bool = False,
+        timeout_s: float = HTTP_TIMEOUT_S,
+    ) -> str:
+        """Опциональный `response_format` — Pydantic Structured Outputs или
+        `{"type": "json_object"}`. Используется Replies-агентом (Sprint 3),
+        чтобы получить строго валидный JSON без regex-парсинга.
+
+        `metadata` (Sprint 6) — произвольный JSON, прокидывается в OpenRouter
+        для биллинг-аудита по клиентам (например `{"lead_inn": ..., "task":
+        "sow_architect"}`). Для litellm-провайдеров игнорируется.
+
+        `raise_on_exhausted` (Sprint 6) — при True бросает
+        `LLMChainExhaustedError` вместо возврата строки `Error: ...`.
+        Нужно SoW-Architect'у: ему важно записать last_error_message в
+        sow_drafts и поднять requires_human_review. Для backwards-compat
+        с pain_mapper/replies по умолчанию False.
+
+        `timeout_s` (Sprint 6) — таймаут на один HTTP-вызов. Дефолт 30s
+        — для коротких реплик. SoW-Architect передаёт 90s: Claude
+        Sonnet 4.5 при генерации длинного JSON-ТЗ может идти 40-60s.
+        """
+        chain = MODEL_CHAINS.get(task_type) or MODEL_CHAINS["analyst"]
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": prompt},
+        ]
+
+        last_error: str = "no models tried"
+        for model in chain:
+            logger.info("LLMRouter try: task_type={} model={}", task_type, model)
+            try:
+                return await _call_one(
+                    model, messages, temperature, max_tokens,
+                    response_format=response_format,
+                    metadata=metadata,
+                    timeout_s=timeout_s,
+                )
+            except Exception as e:  # noqa: BLE001 — каждый провайдер свои исключения кидает
+                last_error = f"{type(e).__name__}: {e}"
+                logger.warning(
+                    "LLMRouter task_type={} model={} failed: {}",
+                    task_type, model, last_error,
+                )
+
+        logger.error("LLMRouter chain exhausted task_type={}: {}", task_type, last_error)
+        if raise_on_exhausted:
+            raise LLMChainExhaustedError(task_type=task_type, last_error=last_error)
+        return f"Error: цепочка моделей исчерпана для task_type={task_type}. Последняя ошибка: {last_error}"
 
     def complete(
         self,
@@ -67,26 +296,25 @@ class LLMRouter:
         system_prompt: str = "You are a helpful assistant.",
         temperature: float = 0.7,
         max_tokens: int = 1000,
+        response_format: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | None = None,
+        raise_on_exhausted: bool = False,
+        timeout_s: float = HTTP_TIMEOUT_S,
     ) -> str:
-        chain = MODEL_CHAINS.get(task_type) or MODEL_CHAINS["analyst"]
-        primary, fallbacks = chain[0], chain[1:]
-
-        print(f"[LLMRouter] {task_type} → {primary} (fallbacks: {fallbacks or 'none'})")
-        try:
-            response = litellm.completion(
-                model=primary,
-                fallbacks=fallbacks or None,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": prompt},
-                ],
+        """Sync-обёртка для скриптов и CLI-агентов (`python -m backend.agents...`)."""
+        return asyncio.run(
+            self.acomplete(
+                prompt=prompt,
+                task_type=task_type,
+                system_prompt=system_prompt,
                 temperature=temperature,
                 max_tokens=max_tokens,
-                timeout=30,
+                response_format=response_format,
+                metadata=metadata,
+                raise_on_exhausted=raise_on_exhausted,
+                timeout_s=timeout_s,
             )
-            return response.choices[0].message.content.strip()
-        except Exception as e:
-            return f"Error: цепочка моделей исчерпана для task_type={task_type}. Последняя ошибка: {e}"
+        )
 
 
 router = LLMRouter()

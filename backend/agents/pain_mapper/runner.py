@@ -1,0 +1,586 @@
+"""
+Pain-Mapper runner — Sprint 2.
+
+Поток для одного лида (stage=ENRICHED, weights_version=v2):
+
+    1. Читаем lead.enrichment + features
+    2. КЭШ: если pain_verdict.digital_fingerprint_hash совпадает с текущим
+            и (now - verdict_at) < CACHE_TTL_DAYS — возвращаем кэш, LLM не зовём
+    3. THRESHOLD: если score < min_score и НЕ relax_threshold — verdict без LLM
+       (rationale="below_threshold"), pitch не генерится
+    4. LLM: формируем промпт, дёргаем `router.acomplete(task_type="analyst")`
+    5. Парсим JSON, валидируем структуру
+    6. Сохраняем pain_verdict в enrichment, переводим stage=QUALIFIED если is_qualified
+
+Принципы:
+- Pain-Mapper НЕ переписывает чужие ключи enrichment; добавляет/обновляет
+  только `pain_verdict`.
+- При сбое LLM — verdict с `error`, stage не меняется. Pitch=null.
+- Параллелизм по лидам = 2 (LLM-запросы дороже сетевых, не давим провайдера).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import sys
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from loguru import logger
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from backend.agents.hunter.scorer import compute_score
+from backend.agents.hunter.scoring_config import WEIGHTS_VERSION_V2
+from backend.agents.pain_mapper.prompts import SYSTEM_PROMPT, build_user_prompt
+from backend.core.llm_router import router as llm_router
+from backend.core.settings import settings
+from backend.db.models import Lead, LeadStage
+from backend.db.session import SessionLocal
+
+CACHE_TTL_DAYS = 7
+# Если score < этого порога — LLM не зовём (экономим токены), is_qualified=false.
+# Демо-режим (`relax_threshold=True`) обходит этот порог.
+LLM_SKIP_THRESHOLD = 30
+# v6 (2026-05-08): шаблонные постпроцессинг-вставки — security note
+# перед URL и signature в конец каждого варианта (через _decorate_body).
+# Гарантия одинаковой формулировки независимо от LLM.
+# v7 (2026-05-08): персональный utm_inn в ROI-ссылке (`_personalize_url`),
+# чтобы Tilda-вебхук привязывал заявку к лиду. Кэш v6 инвалидируется —
+# иначе у старых лидов в pitch URL без inn-параметра.
+# v8 (2026-05-12): подключён реальный Tilda-калькулятор по адресу
+# https://start-nascent-ram.tilda.ws — задаётся через ROI_CALCULATOR_URL в .env.
+# Кэш v7 инвалидируется, иначе старые pitch'и шлют клиента на placeholder.
+PAIN_MAPPER_VERSION = "v8"
+DEFAULT_TOP_N = 5
+DEFAULT_CONCURRENCY = 2
+LLM_TASK_TYPE = "analyst"
+# v5: подняли с 0.5 до 0.75 — при низкой температуре LLM сваливается
+# в шаблоны «Автоматизация квалификации», нужна разговорная вариативность.
+LLM_TEMPERATURE = 0.75
+
+VALID_PACKAGES = ("Авто-Сейлз", "Авто-Юрист", "Авто-Сервис", "Авто-Пилорама")
+
+
+@dataclass
+class PainVerdict:
+    """Результат Pain-Mapper-а — кладётся в enrichment.pain_verdict.
+
+    С v4: `variants` — массив из 3 углов атаки (vacancy_focus / pain_focus /
+    soft_pitch). `pitch_subject`/`pitch_body` — первый вариант для backwards-
+    compat со старыми API/UI.
+    """
+    is_qualified: bool
+    package: str | None
+    pain: str | None
+    pitch_subject: str | None
+    pitch_body: str | None
+    rationale: str
+    verdict_at: str
+    digital_fingerprint_hash: str
+    model_used: str | None
+    score_at_verdict: int
+    weights_version: str
+    pain_mapper_version: str
+    variants: list[dict[str, str]] = field(default_factory=list)
+    cache_hit: bool = False
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class PainMapperStats:
+    processed: int = 0
+    llm_calls: int = 0
+    cache_hits: int = 0
+    qualified: int = 0
+    below_threshold: int = 0
+    errors: int = 0
+
+
+# ---------------------------------------------------------------- helpers
+
+def _parse_llm_json(raw: str) -> dict[str, Any] | None:
+    """Распарсить ответ модели в JSON.
+
+    Модели иногда оборачивают в ```json ... ``` или добавляют префикс.
+    Ищем первый '{' и последний '}' и пытаемся распарсить срез.
+    """
+    if not raw:
+        return None
+    # удалить markdown-обёртку, если есть
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.MULTILINE)
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        pass
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        return json.loads(raw[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+
+
+VALID_ANGLES = ("vacancy_focus", "pain_focus", "soft_pitch")
+
+
+def _personalize_url(body: str, inn: str) -> str:
+    """Добавить ?utm_inn=<inn>&utm_source=ai_sdr к ROI-ссылке в теле pitch.
+
+    Зачем: Tilda ROI-вебхук (`POST /webhooks/roi-tilda`) привязывает заявку
+    к лиду по `inn`. Без этого мы не знаем, какой лид зашёл в калькулятор,
+    и стадия не поднимется.
+
+    Поведение:
+    - Если в body встречается базовый ROI-URL (точно settings.roi_calculator_url) —
+      заменяем его на URL с `utm_inn`. Идемпотентно: если `utm_inn` уже
+      присутствует, body возвращается без изменений.
+    - Если URL в body нет (LLM не вставил, или его варианту нечего) — body
+      возвращается без изменений. _decorate_body отдельно следит за тем,
+      чтобы URL всегда оказался в теле перед security note.
+    """
+    base_url = settings.roi_calculator_url.strip()
+    if not base_url or not inn:
+        return body
+    if "utm_inn=" in body:
+        return body  # уже персонализировано (повторное декорирование)
+    if base_url not in body:
+        return body
+    sep = "&" if "?" in base_url else "?"
+    personalized = f"{base_url}{sep}utm_inn={inn}&utm_source=ai_sdr"
+    return body.replace(base_url, personalized)
+
+
+def _decorate_body(body: str) -> str:
+    """Добавить шаблонные вставки в тело pitch.
+
+    Постпроцессинг (не через LLM) — так формулировка железно одинаковая
+    и не зависит от модели/temperature.
+
+    1) Перед строкой с URL ROI-калькулятора — `pitch_security_note`.
+    2) В самый конец письма — `pitch_signature`.
+
+    Дедуп: если уже вставлено (например, при регенерации поверх
+    украшенного текста), не дублируем.
+    """
+    body = (body or "").strip()
+    if not body:
+        return body
+
+    sec_note = settings.pitch_security_note.strip()
+    signature = settings.pitch_signature.strip()
+    url = settings.roi_calculator_url.strip()
+
+    # 1) Security note — отдельной строкой ПЕРЕД строкой с URL.
+    # Маркер для дедупа — характерный хвост «прямая и безопасная».
+    sec_marker = "ссылка прямая и безопасная"
+    if url and sec_marker not in body.lower():
+        lines = body.split("\n")
+        new_lines: list[str] = []
+        inserted = False
+        for line in lines:
+            if not inserted and url in line:
+                # Вставляем только если предыдущая строка не пустая —
+                # иначе получаем кашу из абзацев.
+                if new_lines and new_lines[-1].strip():
+                    new_lines.append("")  # отступ-абзац
+                new_lines.append(sec_note)
+                inserted = True
+            new_lines.append(line)
+        body = "\n".join(new_lines)
+
+    # 2) Подпись в самый конец отдельным абзацем.
+    sig_marker = "с заботой о вашем бизнесе"
+    if sig_marker not in body.lower():
+        body = body.rstrip() + "\n\n" + signature
+
+    return body
+
+
+def _validate_variants(raw: Any, inn: str) -> list[dict[str, str]]:
+    """Нормализовать массив вариантов: только валидные углы, чистые строки.
+
+    Тело каждого варианта проходит `_decorate_body` (security note + signature)
+    и `_personalize_url` (вшивает `?utm_inn=<inn>` в ROI-ссылку — Tilda-вебхук
+    привязывает заявку к лиду по этому параметру).
+    """
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[dict[str, str]] = []
+    seen_angles: set[str] = set()
+    for v in raw:
+        if not isinstance(v, dict):
+            continue
+        angle = v.get("angle")
+        subject = (v.get("subject") or "").strip()
+        body = (v.get("body") or "").strip()
+        if angle not in VALID_ANGLES or not subject or not body:
+            continue
+        if angle in seen_angles:
+            continue  # модель дала дубль угла — берём только первый
+        seen_angles.add(angle)
+        decorated = _decorate_body(body)
+        cleaned.append({
+            "angle": angle,
+            "subject": subject,
+            "body": _personalize_url(decorated, inn),
+        })
+    return cleaned
+
+
+def _validate_verdict_payload(payload: dict[str, Any], inn: str) -> dict[str, Any]:
+    """Привести payload к ожидаемой схеме (с дефолтами вместо None-фолбэков).
+
+    С v4: schema принимает `variants` — массив углов. Первый вариант кладём
+    в pitch_subject/pitch_body для backwards-compat. Старые модели (без
+    variants) тоже принимаются — тогда variants=[].
+    """
+    package = payload.get("package")
+    if package not in VALID_PACKAGES:
+        package = None  # модель выдумала пятый пакет — None
+
+    variants = _validate_variants(payload.get("variants"), inn)
+
+    # Для UI/API совместимости: первый вариант (vacancy_focus в идеале) →
+    # в плоские pitch_subject/pitch_body. Старые поля от модели (если она
+    # их вернула параллельно) используем как fallback при пустых variants.
+    first_subject = variants[0]["subject"] if variants else (payload.get("pitch_subject") or None)
+    first_body = variants[0]["body"] if variants else (payload.get("pitch_body") or None)
+
+    return {
+        "is_qualified": bool(payload.get("is_qualified", False)),
+        "package": package,
+        "pain": (payload.get("pain") or None),
+        "pitch_subject": first_subject,
+        "pitch_body": first_body,
+        "rationale": (payload.get("rationale") or "no_rationale_returned"),
+        "variants": variants,
+    }
+
+
+def _is_cache_fresh(
+    cached: dict[str, Any] | None,
+    current_fingerprint: str,
+    ttl_days: int = CACHE_TTL_DAYS,
+) -> bool:
+    """True, если кэш актуален: тот же fingerprint, не старше TTL и без error.
+
+    Ошибочные вердикты (LLM упал, JSON не распарсился) НЕ считаются валидным
+    кэшем — иначе временный сбой провайдера блокирует пересчёт на 7 дней.
+    """
+    if not cached:
+        return False
+    if cached.get("error"):
+        return False
+    if cached.get("digital_fingerprint_hash") != current_fingerprint:
+        return False
+    # Bump PAIN_MAPPER_VERSION инвалидирует все вердикты предыдущей версии.
+    # Иначе изменения в промпте/логике не отражаются на уже сохранённых лидах.
+    if cached.get("pain_mapper_version") != PAIN_MAPPER_VERSION:
+        return False
+    verdict_at = cached.get("verdict_at")
+    if not verdict_at:
+        return False
+    try:
+        ts = datetime.fromisoformat(verdict_at)
+    except ValueError:
+        return False
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - ts) < timedelta(days=ttl_days)
+
+
+def _below_threshold_verdict(
+    fingerprint: str,
+    score: int,
+) -> PainVerdict:
+    return PainVerdict(
+        is_qualified=False,
+        package=None,
+        pain=None,
+        pitch_subject=None,
+        pitch_body=None,
+        rationale=f"below_threshold: score={score} < {LLM_SKIP_THRESHOLD}",
+        verdict_at=datetime.now(timezone.utc).isoformat(),
+        digital_fingerprint_hash=fingerprint,
+        model_used=None,
+        score_at_verdict=score,
+        weights_version=WEIGHTS_VERSION_V2,
+        pain_mapper_version=PAIN_MAPPER_VERSION,
+    )
+
+
+def _enforce_qualification(verdict_payload: dict[str, Any], score: int) -> dict[str, Any]:
+    """Жёсткое правило: score >= settings.qualify_score_threshold → is_qualified=true.
+
+    Не доверяем модели — она может ошибиться. Если она сказала false при
+    score >= порога — переопределяем. Если сказала true при score ниже —
+    тоже переопределяем (вниз), чтобы воронка не сдвигала слабых лидов.
+    """
+    threshold = settings.qualify_score_threshold
+    actual_qualified = score >= threshold
+    if verdict_payload.get("is_qualified") != actual_qualified:
+        verdict_payload["is_qualified"] = actual_qualified
+        # Дополним rationale пометкой про override — для прозрачности в Inbox.
+        old_rationale = verdict_payload.get("rationale") or ""
+        verdict_payload["rationale"] = (
+            f"{old_rationale} [code-override: is_qualified={actual_qualified} "
+            f"by score={score} vs threshold={threshold}]"
+        ).strip()
+    return verdict_payload
+
+
+# ---------------------------------------------------------------- core
+
+async def map_pain(
+    inn: str,
+    relax_threshold: bool = False,
+    use_cache: bool = True,
+    stats: PainMapperStats | None = None,
+) -> PainVerdict | None:
+    """Прогнать Pain-Mapper для одного лида.
+
+    Args:
+        inn: ИНН лида (должен быть в стадии ENRICHED).
+        relax_threshold: True — игнорировать порог 50 (демо-режим).
+        use_cache: False — заставить пересчёт даже при свежем кэше.
+        stats: если передан, обновляется атомарными прибавлениями.
+
+    Returns:
+        PainVerdict или None, если лид не найден / нет enrichment.
+    """
+    stats = stats or PainMapperStats()
+
+    with SessionLocal() as session:
+        lead = session.get(Lead, inn)
+        if lead is None:
+            logger.warning("Pain-Mapper: лид {} не найден", inn)
+            return None
+        if not lead.enrichment:
+            logger.warning("Pain-Mapper: у лида {} нет enrichment, прогоните Researcher", inn)
+            return None
+        snapshot = {
+            "inn": lead.inn,
+            "name": lead.name,
+            "okved_main": lead.okved_main,
+            "revenue_rub": lead.revenue_rub,
+            "employees": lead.employees,
+            "fio_director": lead.fio_director,
+            "features": dict(lead.features or {}),
+            "enrichment": dict(lead.enrichment or {}),
+        }
+
+    fingerprint = snapshot["enrichment"].get("digital_fingerprint_hash") or ""
+    cached_verdict = snapshot["enrichment"].get("pain_verdict")
+    score_result = compute_score(snapshot["features"], weights_version=WEIGHTS_VERSION_V2)
+    score = score_result.score
+
+    stats.processed += 1
+
+    # 1. Кэш
+    if use_cache and _is_cache_fresh(cached_verdict, fingerprint):
+        logger.info("Pain-Mapper: cache hit для {} ({})", inn, snapshot["name"])
+        stats.cache_hits += 1
+        verdict = PainVerdict(**{**cached_verdict, "cache_hit": True})
+        return verdict
+
+    # 2. Threshold (только в боевом режиме): не зовём LLM на совсем слабые лиды
+    if not relax_threshold and score < LLM_SKIP_THRESHOLD:
+        logger.info(
+            "Pain-Mapper: {} ({}) ниже порога score={}<{} — LLM не зовём",
+            inn, snapshot["name"], score, LLM_SKIP_THRESHOLD,
+        )
+        verdict = _below_threshold_verdict(fingerprint, score)
+        stats.below_threshold += 1
+        _persist_verdict(inn, verdict, set_qualified=False)
+        return verdict
+
+    # 3. LLM
+    user_prompt = build_user_prompt(
+        name=snapshot["name"],
+        okved_main=snapshot["okved_main"],
+        revenue_rub=snapshot["revenue_rub"],
+        employees=snapshot["employees"],
+        features=snapshot["features"],
+        enrichment=snapshot["enrichment"],
+        relax_threshold=relax_threshold,
+        fio_director=snapshot["fio_director"],
+    )
+
+    stats.llm_calls += 1
+    logger.info("Pain-Mapper: LLM для {} ({}), score={}", inn, snapshot["name"], score)
+    raw = await llm_router.acomplete(
+        prompt=user_prompt,
+        task_type=LLM_TASK_TYPE,
+        system_prompt=SYSTEM_PROMPT,
+        temperature=LLM_TEMPERATURE,
+        max_tokens=900,
+    )
+
+    # 4. Parse + validate
+    if raw.startswith("Error: цепочка"):
+        stats.errors += 1
+        verdict = PainVerdict(
+            is_qualified=False, package=None, pain=None, pitch_subject=None,
+            pitch_body=None, rationale="llm_chain_exhausted",
+            verdict_at=datetime.now(timezone.utc).isoformat(),
+            digital_fingerprint_hash=fingerprint, model_used=None,
+            score_at_verdict=score, weights_version=WEIGHTS_VERSION_V2,
+            pain_mapper_version=PAIN_MAPPER_VERSION, error=raw,
+        )
+        _persist_verdict(inn, verdict, set_qualified=False)
+        return verdict
+
+    parsed = _parse_llm_json(raw)
+    if parsed is None:
+        stats.errors += 1
+        logger.warning("Pain-Mapper: не смог распарсить JSON от LLM для {}\n---raw---\n{}", inn, raw[:500])
+        verdict = PainVerdict(
+            is_qualified=False, package=None, pain=None, pitch_subject=None,
+            pitch_body=None, rationale="llm_returned_non_json",
+            verdict_at=datetime.now(timezone.utc).isoformat(),
+            digital_fingerprint_hash=fingerprint, model_used=LLM_TASK_TYPE,
+            score_at_verdict=score, weights_version=WEIGHTS_VERSION_V2,
+            pain_mapper_version=PAIN_MAPPER_VERSION, error="non_json",
+        )
+        _persist_verdict(inn, verdict, set_qualified=False)
+        return verdict
+
+    clean = _validate_verdict_payload(parsed, inn)
+    clean = _enforce_qualification(clean, score)
+    verdict = PainVerdict(
+        **clean,
+        verdict_at=datetime.now(timezone.utc).isoformat(),
+        digital_fingerprint_hash=fingerprint,
+        model_used=LLM_TASK_TYPE,
+        score_at_verdict=score,
+        weights_version=WEIGHTS_VERSION_V2,
+        pain_mapper_version=PAIN_MAPPER_VERSION,
+    )
+    if verdict.is_qualified:
+        stats.qualified += 1
+
+    _persist_verdict(inn, verdict, set_qualified=verdict.is_qualified)
+    return verdict
+
+
+def _persist_verdict(inn: str, verdict: PainVerdict, set_qualified: bool) -> None:
+    """Сохранить pain_verdict в enrichment + (опц.) перевести stage=QUALIFIED.
+
+    Используем PG-нативный JSONB-merge `||`, чтобы не перезаписать соседние
+    ключи enrichment (http_probe, yandex_maps, ...).
+    """
+    from sqlalchemy import update
+
+    payload_jsonb = json.dumps({"pain_verdict": verdict.to_dict()}, ensure_ascii=False)
+
+    with SessionLocal() as session:
+        stmt = (
+            update(Lead)
+            .where(Lead.inn == inn)
+            .values(
+                enrichment=Lead.enrichment.op("||")(payload_jsonb),
+            )
+        )
+        if set_qualified:
+            stmt = stmt.values(stage=LeadStage.QUALIFIED)
+        session.execute(stmt)
+        session.commit()
+
+
+# ---------------------------------------------------------------- batch
+
+async def run_top_n(
+    n: int = DEFAULT_TOP_N,
+    relax_threshold: bool = True,
+    use_cache: bool = True,
+    concurrency: int = DEFAULT_CONCURRENCY,
+) -> tuple[PainMapperStats, list[PainVerdict]]:
+    """Топ-N лидов в стадии ENRICHED по убыванию score → Pain-Mapper.
+
+    relax_threshold по умолчанию True — это «демо-режим», который
+    пользователь явно попросил. Для боевой воронки передавать False.
+    """
+    stats = PainMapperStats()
+
+    with SessionLocal() as session:
+        rows = session.execute(
+            select(Lead).where(Lead.stage.in_((LeadStage.ENRICHED, LeadStage.QUALIFIED)))
+        ).scalars().all()
+
+    # Сортируем в Python (score не материализован в БД, см. scorer.py).
+    scored = sorted(
+        rows,
+        key=lambda l: compute_score(
+            l.features or {}, weights_version=l.weights_version
+        ).score,
+        reverse=True,
+    )[:n]
+
+    if not scored:
+        logger.info("Pain-Mapper: нет ENRICHED-лидов, прогоните Researcher")
+        return stats, []
+
+    inns = [l.inn for l in scored]
+    sem = asyncio.Semaphore(concurrency)
+    verdicts: list[PainVerdict] = []
+
+    async def _bounded(inn: str) -> None:
+        async with sem:
+            try:
+                v = await map_pain(
+                    inn,
+                    relax_threshold=relax_threshold,
+                    use_cache=use_cache,
+                    stats=stats,
+                )
+                if v:
+                    verdicts.append(v)
+            except Exception:  # noqa: BLE001
+                stats.errors += 1
+                logger.exception("Pain-Mapper: ошибка на {}", inn)
+
+    await asyncio.gather(*(_bounded(inn) for inn in inns))
+
+    logger.info(
+        "Pain-Mapper top-{} завершён: processed={} llm_calls={} cache={} qualified={} below={} errors={}",
+        n, stats.processed, stats.llm_calls, stats.cache_hits,
+        stats.qualified, stats.below_threshold, stats.errors,
+    )
+    return stats, verdicts
+
+
+# ---------------------------------------------------------------- CLI
+
+if __name__ == "__main__":
+    """Запуск из CLI:
+
+      python -m backend.agents.pain_mapper.runner            # top-5 ENRICHED, demo (relax_threshold=True)
+      python -m backend.agents.pain_mapper.runner <ИНН>      # один лид, demo
+      python -m backend.agents.pain_mapper.runner --strict   # top-5 с порогом 50 (боевой режим)
+    """
+    args = sys.argv[1:]
+    strict = "--strict" in args
+    args = [a for a in args if not a.startswith("--")]
+
+    if args:
+        inn = args[0]
+        v = asyncio.run(map_pain(inn, relax_threshold=not strict))
+        if v is None:
+            sys.exit(1)
+        print(json.dumps(v.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        stats, verdicts = asyncio.run(
+            run_top_n(n=DEFAULT_TOP_N, relax_threshold=not strict)
+        )
+        print(json.dumps(
+            [v.to_dict() for v in verdicts],
+            ensure_ascii=False, indent=2,
+        ))

@@ -1,0 +1,209 @@
+"""
+Централизованная конфигурация через pydantic-settings.
+
+Все секреты и параметры окружения читаются из backend/.env
+и валидируются типами при старте приложения. Если обязательная
+переменная не задана — приложение упадёт сразу, а не на первом
+вызове.
+
+Использование:
+    from backend.core.settings import settings
+    settings.openrouter_api_key
+"""
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file="backend/.env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # --- Общее окружение ---
+    environment: Literal["dev", "staging", "prod"] = "dev"
+    log_level: str = "INFO"
+
+    # --- LLM-провайдеры ---
+    openrouter_api_key: str | None = None
+    anthropic_api_key: str | None = None
+    yandex_api_key: str | None = None
+    yandex_folder_id: str | None = None
+    sber_oauth_token: str | None = None  # Salute Speech / GigaChat
+
+    # --- Источники данных ---
+    dadata_api_key: str | None = None
+    dadata_secret_key: str | None = None
+    twogis_api_key: str | None = None
+
+    # --- HH.ru API (с 2024 анонимный доступ закрыт, нужен OAuth-токен) ---
+    # Регистрация приложения: https://dev.hh.ru/admin
+    # Используется grant_type=client_credentials → access_token живёт ~14 дней.
+    hh_client_id: str | None = None
+    hh_client_secret: str | None = None
+
+    # --- Outreach каналы ---
+    tenchat_api_key: str | None = None
+    unisender_go_api_key: str | None = None
+    wazzup_api_key: str | None = None  # WhatsApp, отложен
+
+    # --- Persistence ---
+    database_url: str = "postgresql+psycopg2://postgres:postgres@localhost:5432/ai_digital_service"
+    qdrant_url: str = "http://localhost:6333"
+    qdrant_api_key: str | None = None
+
+    # --- API / CORS ---
+    # Список Origin'ов, которым разрешены CORS-запросы к API.
+    # Tilda-страница для ROI-калькулятора живёт на *.tilda.ws — без её домена
+    # браузер блокирует preflight (OPTIONS) и POST не уходит.
+    cors_allowed_origins: list[str] = Field(
+        default_factory=lambda: [
+            "http://localhost:3000",
+            "https://start-nascent-ram.tilda.ws",
+            "https://tilda.ws",
+            "https://tilda.cc",
+        ]
+    )
+
+    # --- Поведение Pitch-Composer ---
+    auto_send_outreach: bool = False  # human-in-the-loop по умолчанию
+    pitch_daily_manual_review: int = 5  # первые N в день требуют ручного одобрения
+
+    # --- Outreach (Sprint 3) ---
+    # Канал по умолчанию для Outreach-узла. До POC TenChat — `manual` (без
+    # реальной отправки). После — переключаем на `tenchat`. Email на Sprint 4.
+    outreach_channel: str = "manual"
+    # 152-ФЗ: список стадий, в которых отправка ЗАПРЕЩЕНА.
+    outreach_blocked_stages: list[str] = Field(
+        default_factory=lambda: ["unsubscribed", "lost"]
+    )
+    # Replies-агент: ниже этого confidence — стадия PENDING_REVIEW (ручная проверка).
+    replies_autoclassify_threshold: float = 0.8
+    # Tilda webhook: HMAC-секрет (sha256 от тела с этим ключом).
+    tilda_webhook_secret: str | None = None
+    # Audit webhook (Sprint 5 — Briefer/Tilda-аудит): простой Basic-Auth токен,
+    # сверяется с заголовком `X-Audit-Token`. Tilda умеет добавлять кастомные
+    # заголовки через JS-блок формы. Если секрет не задан — endpoint отдаёт 503
+    # (в отличие от tilda_webhook_secret, тут жёстко: аудит-форма публичная,
+    # без защиты можно заспамить базу).
+    audit_webhook_secret: str | None = None
+    # Tilda-страница с расширенным аудитом (5-7 вопросов). Briefer-runner
+    # подставляет этот URL в авто-письма и в pitch'и после ROI-калькулятора.
+    audit_url: str = "https://your-landing.tilda.ws/audit"
+    # Briefer: порог score для перехода в BRIEFED. Ниже — UNDER_QUALIFIED.
+    # 0-10 шкала, см. backend/agents/briefer/runner.py::calculate_score.
+    briefer_score_threshold: int = 6
+
+    # SoW-Architect (Sprint 6): порог computed_confidence_score.
+    # При score < порога — requires_human_review=True, в Inbox подсветка
+    # красным. См. backend/agents/sow_architect/confidence.py.
+    sow_architect_min_confidence: float = 0.7
+
+    # SoW-Architect: «Enterprise-gate» по итоговой сумме ТЗ. Если
+    # pricing.total_rub >= порога — requires_human_review=True даже при
+    # высоком confidence. Предохранитель от репутационных рисков на
+    # дорогих сделках. См. memory/feedback_sow_decisions.md.
+    sow_force_review_total_rub: int = 500_000
+    # Heartbeat: Telegram-бот для алертов о здоровье канала.
+    alerts_telegram_bot_token: str | None = None
+    alerts_telegram_chat_id: str | None = None
+
+    # --- Sprint 4: email-канал и приём ответов ---
+    # UniSender Go — провайдер исходящей массовой рассылки.
+    # Base URL: у каждого аккаунта свой сервер (go1/go2/go3). У нас go2 —
+    # проверено при первой отправке (см. session 2026-05-12).
+    unisender_go_api_key: str | None = None
+    unisender_go_base_url: str = "https://go2.unisender.ru/ru/transactional/api/v1"
+    unisender_webhook_secret: str | None = None
+    # Прогрев домена: суточная квота на отправку через email-канал.
+    # Стартовый объём 10 → план: 10 (нед.1) → 30 (нед.2) → 80 (нед.3) → 200 (стабильно).
+    # Превышение квоты блокирует send_one и warmup-CLI до следующего UTC-дня.
+    # Защита от ручного «нажать кнопку сто раз подряд» и от случайного flood'а.
+    daily_send_quota: int = 10
+    # От кого/куда отвечать — From: и Reply-To: в каждом email.
+    email_from: str = "noreply@example.com"
+    email_from_name: str = "AI Digital Service"
+    email_reply_to: str | None = None
+    # IMAP для Replies-агента — ящик a.inbox@, куда падают ответы клиентов.
+    imap_host: str = "imap.mail.ru"
+    imap_port: int = 993
+    imap_use_ssl: bool = True
+    imap_user: str | None = None
+    imap_password: str | None = None
+
+    @property
+    def has_email_channel(self) -> bool:
+        """True, если можно слать через UniSender Go."""
+        return bool(self.unisender_go_api_key and self.email_from)
+
+    @property
+    def has_imap(self) -> bool:
+        """True, если можно читать ответы через IMAP."""
+        return bool(self.imap_user and self.imap_password)
+
+    # --- Pain-Mapper / pitch ---
+    # Цель письма — переход по ссылке на ROI-калькулятор (Tilda).
+    # Не «обсудить на звонке» — call-to-action всегда этот URL.
+    roi_calculator_url: str = "https://your-landing.tilda.ws/roi"
+
+    # URL публичной оферты — выводится в разделе «Стоимость» PDF-ТЗ,
+    # если задан. None → строка про оферту в шаблоне скрывается.
+    # Когда оферта будет опубликована — пропиши URL в .env, никаких
+    # правок кода не нужно.
+    public_offer_url: str | None = None
+
+    # Score, начиная с которого лид считается qualified (override в коде).
+    qualify_score_threshold: int = 30
+    # Голос отправителя в pitch — «На связи <sender_name>, <sender_role>».
+    # Можно переопределить в .env, чтобы LLM не выдумывала.
+    sender_name: str = "Михаил Горбунов"
+    sender_role: str = "основатель AI Digital Service"
+    # Жёсткие шаблонные вставки в каждое письмо. Применяются постпроцессингом
+    # после LLM-генерации, чтобы формулировка была всегда одинаковая.
+    pitch_security_note: str = (
+        "Наш расчётный модуль работает на собственном защищённом сервере, "
+        "поэтому ссылка прямая и безопасная."
+    )
+    pitch_signature: str = "AI Digital Service — с заботой о вашем бизнесе!"
+
+    # --- Фильтр Hunter (значения по умолчанию из ICP "Авто-Сейлз") ---
+    hunter_min_revenue_rub: int = 12_000_000
+    hunter_max_revenue_rub: int = 500_000_000
+    hunter_min_employees: int = 5
+    hunter_max_employees: int = 100
+    hunter_min_company_age_years: int = 2
+    hunter_min_lead_score: int = 50
+
+    # Старт Авто-Сейлз: только эти два ОКВЭДа в Москве.
+    # См. .claude/icp/auto-sales.md §1, §10.
+    hunter_target_okveds: list[str] = Field(default_factory=lambda: ["73.11", "70.22"])
+    # КЛАДР субъекта (Москва = 7700000000000). DaData принимает только полный код.
+    hunter_target_regions: list[str] = Field(default_factory=lambda: ["7700000000000"])
+
+    # Реселлерская модель: 73.11 — потенциальные реселлеры, под них отдельный pitch.
+    hunter_reseller_okveds: list[str] = Field(default_factory=lambda: ["73.11"])
+
+    @property
+    def has_yandex(self) -> bool:
+        return bool(self.yandex_api_key and self.yandex_folder_id)
+
+    @property
+    def has_anthropic_direct(self) -> bool:
+        return bool(self.anthropic_api_key)
+
+    @property
+    def has_dadata(self) -> bool:
+        return bool(self.dadata_api_key and self.dadata_secret_key)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

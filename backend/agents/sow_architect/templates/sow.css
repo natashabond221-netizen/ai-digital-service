@@ -1,0 +1,479 @@
+/* ─────────────────────────────────────────────────────────────────
+   sow.css — print-стили для PDF-ТЗ через WeasyPrint (Sprint 6).
+
+   Принципы:
+     - Без заливок ячеек, разделение только border-bottom.
+     - Заголовки — #1E3A8A, font-weight: 700.
+     - Тело — text-align: justify, line-height: 1.6.
+     - Критические секции (Pricing, SLA, Sign) — с новой страницы.
+     - Internal Draft watermark — на обложке + в футере каждой страницы.
+
+   Тон: «дорогой» enterprise-документ для печати или ручной подписи.
+   ───────────────────────────────────────────────────────────────── */
+
+
+:root {
+  --primary-color:   #1E3A8A;   /* акцент: заголовки, бренд */
+  --text-color:      #333333;   /* основной текст */
+  --muted-color:     #6B7280;   /* подписи, метаданные */
+  --border-color:    #E5E7EB;   /* нейтральные разделители */
+  --strong-border:   #1E3A8A;   /* заголовки таблиц */
+  --warn-color:      #B45309;   /* Internal Draft предупреждение */
+}
+
+
+/* ─────────────────────────────────────────────────────────────────
+   @page — настройки страницы для WeasyPrint
+   ───────────────────────────────────────────────────────────────── */
+
+@page {
+  size: A4;
+  margin: 22mm 18mm 20mm 18mm;
+
+  /* Колонтитул страницы — справа номер, слева бренд. */
+  @top-left {
+    content: "AI Digital Service";
+    font-family: 'Inter', 'DejaVu Sans', sans-serif;
+    font-size: 9pt;
+    color: var(--muted-color);
+  }
+  @top-right {
+    content: counter(page) " / " counter(pages);
+    font-family: 'Inter', 'DejaVu Sans', sans-serif;
+    font-size: 9pt;
+    color: var(--muted-color);
+  }
+  @bottom-center {
+    content: string(footer-note);
+    font-family: 'Inter', 'DejaVu Sans', sans-serif;
+    font-size: 8pt;
+    color: var(--muted-color);
+  }
+}
+
+/* Обложка — без колонтитулов, своя страница. */
+@page :first {
+  margin: 25mm 20mm;
+  @top-left { content: ""; }
+  @top-right { content: ""; }
+}
+
+
+/* ─────────────────────────────────────────────────────────────────
+   Базовая типографика
+   ───────────────────────────────────────────────────────────────── */
+
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: 'Inter', 'DejaVu Sans', sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.6;
+  color: var(--text-color);
+  -webkit-font-smoothing: antialiased;
+}
+
+p {
+  margin: 0 0 0.8em 0;
+  text-align: justify;
+  hyphens: auto;
+}
+
+h1, h2, h3, h4 {
+  color: var(--primary-color);
+  font-weight: 700;
+  margin: 0;
+  line-height: 1.3;
+}
+
+h1 { font-size: 24pt; margin-bottom: 0.4em; }
+h2 { font-size: 16pt; margin-top: 1.2em; margin-bottom: 0.6em; }
+h3 { font-size: 12pt; margin-top: 0.8em; margin-bottom: 0.4em; }
+h4 { font-size: 10.5pt; margin-top: 0.5em; margin-bottom: 0.2em; }
+
+a { color: var(--primary-color); text-decoration: none; }
+
+ul, ol {
+  margin: 0.4em 0 0.8em 0;
+  padding-left: 1.4em;
+}
+li { margin-bottom: 0.3em; }
+
+
+/* ─────────────────────────────────────────────────────────────────
+   Утилиты
+   ───────────────────────────────────────────────────────────────── */
+
+.page-break {
+  page-break-before: always;
+}
+
+.muted {
+  color: var(--muted-color);
+  font-size: 9.5pt;
+}
+
+.no-justify { text-align: left; }
+
+
+/* ─────────────────────────────────────────────────────────────────
+   Обложка
+   ───────────────────────────────────────────────────────────────── */
+
+.cover {
+  page-break-after: always;
+  min-height: 240mm;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.cover .wordmark {
+  font-size: 11pt;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--primary-color);
+  text-transform: uppercase;
+}
+
+.cover .title {
+  margin-top: 60mm;
+}
+
+.cover .title h1 {
+  font-size: 30pt;
+  line-height: 1.2;
+  margin-bottom: 10mm;
+}
+
+.cover .title .doc-type {
+  font-size: 11pt;
+  color: var(--muted-color);
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  margin-bottom: 4mm;
+}
+
+.cover .meta {
+  margin-top: 8mm;
+  font-size: 10.5pt;
+  line-height: 1.8;
+}
+
+.cover .meta dt {
+  display: inline-block;
+  width: 35mm;
+  color: var(--muted-color);
+  font-weight: 400;
+}
+
+.cover .meta dd {
+  display: inline;
+  margin-left: 0;
+  font-weight: 500;
+}
+
+.cover .meta dd::after {
+  content: "\A";
+  white-space: pre;
+}
+
+.cover .footer-cover {
+  font-size: 9pt;
+  color: var(--muted-color);
+  border-top: 1px solid var(--border-color);
+  padding-top: 4mm;
+}
+
+/* Internal Draft watermark на обложке */
+.cover .internal-draft {
+  margin-top: 10mm;
+  padding: 4mm 6mm;
+  border: 1.5px solid var(--warn-color);
+  color: var(--warn-color);
+  font-weight: 700;
+  font-size: 10pt;
+  text-align: center;
+  letter-spacing: 0.05em;
+}
+.cover .internal-draft .score {
+  display: block;
+  margin-top: 2mm;
+  font-weight: 400;
+  font-size: 9pt;
+  letter-spacing: 0;
+}
+
+
+/* ─────────────────────────────────────────────────────────────────
+   Section divider — горизонтальная подложка под H2
+   ───────────────────────────────────────────────────────────────── */
+
+section.section {
+  margin-bottom: 1.5em;
+}
+
+section.section > h2 {
+  border-bottom: 2px solid var(--strong-border);
+  padding-bottom: 0.2em;
+  margin-bottom: 0.8em;
+}
+
+
+/* ─────────────────────────────────────────────────────────────────
+   Summary box — заметный, но не кричащий
+   ───────────────────────────────────────────────────────────────── */
+
+.summary-box {
+  margin: 0.8em 0 1.2em 0;
+  padding: 5mm 6mm;
+  border-left: 3px solid var(--primary-color);
+  font-size: 11pt;
+  line-height: 1.55;
+  background: transparent;
+}
+
+
+/* ─────────────────────────────────────────────────────────────────
+   Карточки агентов в Architecture
+   ───────────────────────────────────────────────────────────────── */
+
+.agent-card {
+  margin-bottom: 0.9em;
+  padding-bottom: 0.7em;
+  border-bottom: 1px solid var(--border-color);
+  page-break-inside: avoid;
+}
+
+.agent-card:last-child { border-bottom: none; }
+
+.agent-card h3 {
+  margin-bottom: 0.15em;
+}
+
+.agent-card .role {
+  color: var(--muted-color);
+  font-size: 10pt;
+  margin-bottom: 0.5em;
+}
+
+.agent-card .agent-meta {
+  display: table;
+  width: 100%;
+  margin-top: 0.3em;
+}
+
+.agent-card .agent-meta .col {
+  display: table-cell;
+  width: 33.33%;
+  padding-right: 6mm;
+  font-size: 9.5pt;
+  vertical-align: top;
+}
+
+.agent-card .agent-meta .col h4 {
+  color: var(--muted-color);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 8.5pt;
+  margin-bottom: 0.2em;
+}
+
+
+/* ─────────────────────────────────────────────────────────────────
+   Таблицы — только border-bottom, без заливок
+   ───────────────────────────────────────────────────────────────── */
+
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.6em 0 1em 0;
+  font-size: 10pt;
+  page-break-inside: auto;
+}
+
+table.data thead {
+  display: table-header-group; /* WeasyPrint повторяет шапку при разрыве */
+}
+
+table.data thead th {
+  text-align: left;
+  font-weight: 700;
+  color: var(--primary-color);
+  padding: 0.4em 0.5em;
+  border-bottom: 2px solid var(--strong-border);
+}
+
+table.data tbody td {
+  padding: 0.55em 0.5em;
+  border-bottom: 1px solid var(--border-color);
+  vertical-align: top;
+}
+
+table.data tbody tr {
+  page-break-inside: avoid;
+}
+
+table.data tbody td.numeric,
+table.data thead th.numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+table.data td.muted {
+  color: var(--muted-color);
+}
+
+/* Roadmap: deliverables как вложенный список */
+table.roadmap td .deliverables {
+  margin: 0.2em 0 0 0;
+  padding-left: 1em;
+  font-size: 9.5pt;
+}
+table.roadmap td .deliverables li {
+  margin-bottom: 0.15em;
+}
+table.roadmap td.weeks {
+  width: 18mm;
+  text-align: center;
+  font-weight: 700;
+  color: var(--primary-color);
+}
+
+
+/* ─────────────────────────────────────────────────────────────────
+   Pricing
+   ───────────────────────────────────────────────────────────────── */
+
+.pricing-total {
+  margin-top: 1em;
+  padding-top: 0.6em;
+  border-top: 2px solid var(--strong-border);
+  font-size: 12pt;
+  font-weight: 700;
+  display: table;
+  width: 100%;
+}
+.pricing-total .label {
+  display: table-cell;
+  text-align: left;
+}
+.pricing-total .value {
+  display: table-cell;
+  text-align: right;
+  color: var(--primary-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.payment-schedule {
+  margin-top: 1em;
+}
+.payment-schedule h3 { margin-bottom: 0.3em; }
+
+.disclaimer {
+  margin-top: 1.5em;
+  padding: 4mm 5mm;
+  border: 1px solid var(--border-color);
+  font-size: 9pt;
+  color: var(--muted-color);
+  line-height: 1.5;
+}
+
+
+/* ─────────────────────────────────────────────────────────────────
+   SLA
+   ───────────────────────────────────────────────────────────────── */
+
+.sla-grid {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 0.6em;
+}
+.sla-grid .cell {
+  display: table-cell;
+  width: 33.33%;
+  padding: 5mm 4mm;
+  border: 1px solid var(--border-color);
+  text-align: center;
+  vertical-align: middle;
+}
+.sla-grid .label {
+  display: block;
+  font-size: 9pt;
+  color: var(--muted-color);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 1mm;
+}
+.sla-grid .value {
+  display: block;
+  font-size: 16pt;
+  font-weight: 700;
+  color: var(--primary-color);
+}
+
+
+/* ─────────────────────────────────────────────────────────────────
+   Two-column lists (Assumptions / Out of scope)
+   ───────────────────────────────────────────────────────────────── */
+
+.two-col {
+  display: table;
+  width: 100%;
+  margin-top: 0.6em;
+}
+.two-col .col {
+  display: table-cell;
+  width: 50%;
+  padding-right: 6mm;
+  vertical-align: top;
+}
+.two-col .col:last-child { padding-right: 0; padding-left: 6mm; }
+.two-col h3 {
+  margin-bottom: 0.3em;
+}
+
+
+/* ─────────────────────────────────────────────────────────────────
+   Signature
+   ───────────────────────────────────────────────────────────────── */
+
+.signature {
+  margin-top: 30mm;
+  display: table;
+  width: 100%;
+  page-break-inside: avoid;
+}
+
+.signature .sig-col {
+  display: table-cell;
+  width: 50%;
+  padding-right: 8mm;
+  vertical-align: top;
+}
+.signature .sig-col:last-child { padding-right: 0; padding-left: 8mm; }
+
+.signature .sig-line {
+  border-top: 1px solid #000;
+  margin-top: 14mm;
+  padding-top: 2mm;
+  font-size: 10pt;
+}
+
+.signature .sig-name {
+  font-weight: 700;
+  color: var(--text-color);
+}
+
+.signature .sig-role {
+  color: var(--muted-color);
+  font-size: 9.5pt;
+  margin-top: 0.5mm;
+}
+
+.signature .sig-stamp {
+  color: var(--muted-color);
+  font-size: 9pt;
+  margin-top: 4mm;
+}

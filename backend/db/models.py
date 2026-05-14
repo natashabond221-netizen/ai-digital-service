@@ -1,0 +1,252 @@
+"""
+ORM-модели.
+
+Главная таблица Спринта 1 — `leads`. Hunter сохраняет сюда результаты
+прогона DaData → ICP-фильтр → scorer.
+
+Архитектурный принцип: в БД храним сырые признаки в `features` (JSONB),
+score не материализуется (вычисляется на лету через scorer.compute_score).
+В колонке `weights_version` сохраняется версия конфига скоринга при
+сборе — чтобы при изменении весов было видно, что менялось.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from enum import Enum
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Enum as SAEnum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.db.session import Base
+
+
+class LeadStage(str, Enum):
+    """Стадия лида в воронке. Расширяется в Спринтах 2-5.
+
+    Наследование `(str, Enum)` — совместимый с Python 3.10 идиом
+    для строковых enum-ов (StrEnum появился в 3.11).
+    """
+    DISCOVERED = "discovered"          # Найден Hunter, прошёл ICP-фильтр
+    REJECTED_BY_ICP = "rejected_by_icp"  # Не прошёл ICP-фильтр (логируем для аналитики)
+    ENRICHED = "enriched"              # Researcher собрал digital-следы
+    QUALIFIED = "qualified"            # Pain-Mapper подтвердил пакет
+    PITCHED = "pitched"                # Pitch-Composer написал draft
+    APPROVED = "approved"              # Человек одобрил отправку
+    SENT = "sent"                      # Outreach отправлен
+    REPLIED_WARM = "replied_warm"      # Ответил «интересно»
+    REPLIED_HOT = "replied_hot"        # Запросил расчёт окупаемости
+    DEMO_VIEWED = "demo_viewed"        # Прошёл ROI-калькулятор
+    MEETING_REQUESTED = "meeting_requested"  # Хочет встречу
+    PENDING_REVIEW = "pending_review"  # Replies-агент не уверен (confidence<0.8) — человек подтверждает
+    BRIEFED = "briefed"                # Прошёл Tilda-аудит, score ≥ порога → горячий лид, готов к КП
+    UNDER_QUALIFIED = "under_qualified"  # Прошёл аудит, но score ниже порога → вежливый отказ + чек-лист
+    SOW_GENERATED = "sow_generated"    # Sprint 6: SoW-Architect собрал ТЗ, ждёт human approve в Inbox
+    WON = "won"                        # Закрыта сделка
+    LOST = "lost"                      # Отказ
+    UNSUBSCRIBED = "unsubscribed"      # 152-ФЗ: opt-out
+
+
+class Lead(Base):
+    """Один лид в воронке.
+
+    Уникален по ИНН. При повторном обнаружении той же компании
+    Hunter обновляет существующую запись, не создаёт новую.
+    """
+    __tablename__ = "leads"
+
+    inn: Mapped[str] = mapped_column(String(12), primary_key=True)
+
+    # --- Идентификация ---
+    name: Mapped[str] = mapped_column(String(512), nullable=False)
+    name_full: Mapped[str | None] = mapped_column(String(1024))
+    ogrn: Mapped[str | None] = mapped_column(String(15))
+    kpp: Mapped[str | None] = mapped_column(String(9))
+    opf_short: Mapped[str | None] = mapped_column(String(32))  # ООО, ИП, АО
+
+    # --- ОКВЭД ---
+    okved_main: Mapped[str | None] = mapped_column(String(16), index=True)
+    okveds_extra: Mapped[list[str] | None] = mapped_column(JSONB)
+
+    # --- Финансы и штат (могут отсутствовать на бесплатном тарифе DaData) ---
+    revenue_rub: Mapped[int | None] = mapped_column(BigInteger)
+    employees: Mapped[int | None] = mapped_column(Integer)
+
+    # --- Адрес и контакты ---
+    region_kladr: Mapped[str | None] = mapped_column(String(13), index=True)
+    address: Mapped[str | None] = mapped_column(Text)
+    phone: Mapped[str | None] = mapped_column(String(64))
+    email: Mapped[str | None] = mapped_column(String(255))
+    website: Mapped[str | None] = mapped_column(String(512))
+
+    # --- Регистрация и статус ---
+    state_status: Mapped[str | None] = mapped_column(String(32))  # ACTIVE, LIQUIDATING, ...
+    registration_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # --- Руководитель ---
+    # ФИО в Title Case ("Иванов Иван Иванович"). Источник: DaData
+    # data.management.name (юрлица) или data.fio (ИП). Парсинг
+    # «Имя Отчество» для приветствия — на стороне Pain-Mapper.
+    fio_director: Mapped[str | None] = mapped_column(String(255))
+
+    # --- Скоринг ---
+    # features — словарь {signal_key: bool}, см. scoring_config.SIGNALS_V1
+    features: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    weights_version: Mapped[str] = mapped_column(String(16), nullable=False, default="v1")
+
+    # enrichment — сырые digital-следы Researcher и кэш Pain-Mapper.
+    # Имя НЕ `metadata` — оно зарезервировано в SQLAlchemy под `Base.metadata`.
+    # Структура (ключи появляются по мере обогащения):
+    #   {
+    #     "http_probe": {...},     # ответ HTTP-пробы + найденные виджеты/формы
+    #     "yandex_maps": {...},    # рубрики, телефоны, рейтинг
+    #     "hh_ru": {...},          # активные вакансии «менеджер по продажам»
+    #     "tenchat": {...},        # активность за 30 дней
+    #     "pain_verdict": {        # кэш Pain-Mapper, см. researcher/runner.py
+    #         "score", "pain", "pitch_template",
+    #         "verdict_at", "digital_fingerprint_hash"
+    #     }
+    #   }
+    enrichment: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+    # --- Воронка ---
+    # values_callable: SQLAlchemy по умолчанию шлёт LeadStage.DISCOVERED.name
+    # ('DISCOVERED'), а в БД enum описан в lowercase ('discovered'). Заставляем
+    # использовать `.value`, чтобы Python и Postgres говорили на одном языке.
+    stage: Mapped[LeadStage] = mapped_column(
+        SAEnum(
+            LeadStage,
+            name="lead_stage",
+            values_callable=lambda enum_cls: [e.value for e in enum_cls],
+        ),
+        nullable=False,
+        default=LeadStage.DISCOVERED,
+        index=True,
+    )
+
+    # Реселлерская модель: для 73.11 ставим True (см. ICP §11)
+    is_potential_reseller: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    # --- Outreach-таймстемп ---
+    # Заполняется Outreach-узлом при УСПЕШНОЙ отправке. Не путать с
+    # `enrichment.outreach_log[*].sent_at` — там история всех событий, тут
+    # денормализованный «последний успех» для быстрых запросов в Inbox.
+    last_outreach_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+
+    # --- Аудит ---
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        Index("ix_leads_stage_okved", "stage", "okved_main"),
+    )
+
+    def __repr__(self) -> str:
+        return f"<Lead {self.inn} {self.name!r} stage={self.stage.value}>"
+
+
+class SowDraft(Base):
+    """Версия технического ТЗ (Scope of Work) под конкретного лида.
+
+    Sprint 6. Все версии хранятся, не перезаписываются — оператор в
+    Inbox должен видеть «Историю версий». Уникальность по
+    (lead_inn, version_number); runner ставит max+1 при сохранении.
+
+    `draft_json` — сериализованный Pydantic-объект
+    backend.agents.sow_architect.schema.SowDraft.
+
+    `source` хранит происхождение версии: `llm` (Claude сгенерил),
+    `human_edit` (точечная правка через json_override без LLM),
+    `regenerated` (повторный LLM-прогон).
+
+    Имя `SowDraft` совпадает с Pydantic-моделью — это сознательно,
+    они описывают одно и то же. Импорт без коллизий — Pydantic-модель
+    лежит в `backend.agents.sow_architect.schema`, ORM-модель здесь.
+    """
+    __tablename__ = "sow_drafts"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+
+    lead_inn: Mapped[str] = mapped_column(
+        String(12),
+        ForeignKey("leads.inn", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    # llm / human_edit / regenerated. Не делаем второй enum в БД —
+    # значений мало, варьируются редко, StrEnum в Pydantic-схеме
+    # достаточно.
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+
+    draft_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+
+    # Версия SOW_VERSION (prompts.py) на момент генерации. Дублируется
+    # из draft_json.meta.prompt_version для быстрых SQL-запросов:
+    # «найти все SoW, сгенерированные старым промптом v1». Без этой
+    # колонки пришлось бы фильтровать через draft_json->>... — медленнее
+    # и требует JSONB-индекса. Для human_edit-версий — `null` или
+    # значение из base-версии (runner копирует при edit_draft).
+    prompt_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
+    pdf_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    llm_model_used: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    computed_confidence_score: Mapped[float] = mapped_column(
+        Float, nullable=False, server_default="0.0",
+    )
+    requires_human_review: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true",
+    )
+
+    approved_by_human: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false",
+    )
+    approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+    )
+
+    last_error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint("lead_inn", "version_number", name="uq_sow_drafts_lead_version"),
+        # Inbox-очередь: «требующие ревью, не одобренные, по дате».
+        Index(
+            "ix_sow_drafts_review_queue",
+            "requires_human_review", "approved_by_human", "created_at",
+        ),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<SowDraft inn={self.lead_inn} v{self.version_number} "
+            f"source={self.source} approved={self.approved_by_human}>"
+        )
