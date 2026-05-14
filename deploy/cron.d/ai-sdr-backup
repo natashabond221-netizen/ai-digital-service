@@ -1,0 +1,16 @@
+# /etc/cron.d/ai-sdr-backup
+#
+# Ежедневный pg_dump БД ai_digital_service в /var/backups/ai-sdr/.
+# Время — 03:17 UTC (06:17 МСК), без MAILTO чтобы не плодить письма.
+# Логика бэкапа и ротации (14 дней) живёт в `make backup`.
+#
+# Установка на VPS:
+#   sudo cp /home/aisdr/app/deploy/cron.d/ai-sdr-backup /etc/cron.d/
+#   sudo chown root:root /etc/cron.d/ai-sdr-backup
+#   sudo chmod 644 /etc/cron.d/ai-sdr-backup
+
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=""
+
+17 3 * * *  aisdr  cd /home/aisdr/app && make -f deploy/Makefile backup >> /var/log/ai-sdr/backup.log 2>&1

@@ -1,0 +1,50 @@
+# Production compose для VPS aidigitalservice.ru.
+#
+# Архитектура:
+#   - Postgres 15 крутится НА ХОСТЕ (apt), а не в контейнере. Контейнеры
+#     достукиваются через host.docker.internal, который в Linux маппится
+#     через extra_hosts: host-gateway.
+#   - nginx тоже на хосте (для управления Let's Encrypt через certbot).
+#   - В compose только Python-сервисы: API + IMAP-listener. Один и тот же
+#     образ, разный command. Это даёт честный матчинг кода/зависимостей —
+#     если оба запускаются — оба переживают рестарт пакета.
+#
+# .env берём из /etc/ai-sdr/.env (раскладывается scp + chmod 600 на этапе C).
+# DATABASE_URL внутри .env должен указывать на host.docker.internal:5432.
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ai-sdr-backend:latest
+    container_name: ai-sdr-backend
+    restart: unless-stopped
+    env_file: /etc/ai-sdr/.env
+    ports:
+      - "127.0.0.1:8001:8001"   # nginx на хосте проксирует сюда
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /var/lib/ai-sdr/outputs:/app/outputs   # SoW PDF переживают рестарт
+      - /var/log/ai-sdr:/app/logs              # логи на хост — для journalctl/tail
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8001/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  imap-listener:
+    image: ai-sdr-backend:latest
+    container_name: ai-sdr-imap
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy   # listener ждёт пока API поднимет схему/healthcheck
+    env_file: /etc/ai-sdr/.env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /var/log/ai-sdr:/app/logs
+    command: ["python", "-m", "backend.agents.replies.imap_listener", "--watch", "60"]

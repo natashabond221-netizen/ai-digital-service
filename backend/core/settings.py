@@ -67,6 +67,10 @@ class Settings(BaseSettings):
             "https://start-nascent-ram.tilda.ws",
             "https://tilda.ws",
             "https://tilda.cc",
+            # Прод-домен Tilda-проекта (Sprint 7). С этой страницы Briefer
+            # фетчит /webhooks/audit-tilda — без origin'а тут preflight 400.
+            "https://aidigitalservice.ru",
+            "https://www.aidigitalservice.ru",
         ]
     )
 

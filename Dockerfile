@@ -1,18 +1,17 @@
-# Использование официального образа Python
-FROM python:3.10-slim
+# Pin на bookworm (Debian 12), а не на default 3.11-slim (Trixie/13).
+# Trixie переименовал libgdk-pixbuf2.0-0 → libgdk-pixbuf-2.0-0 — апгрейд
+# сломает apt-install. На bookworm все имена под WeasyPrint известные.
+FROM python:3.11-slim-bookworm
 
-# Настройка рабочей директории
-WORKDIR /app
-
-# Установка системных зависимостей.
+# Системные зависимости.
 #
 # fonts-inter         — основной шрифт SoW-PDF (см. sow.css, var --primary-color).
-# fonts-dejavu-core   — fallback для кириллицы, если Inter по какой-то причине
-#                      не подцепится (см. fallback в sow.css).
-# libpango/libcairo/  — системные либы для WeasyPrint (Sprint 6, SoW-Architect).
-#   libharfbuzz/      — без них `import weasyprint` упадёт с OSError при
-#   libgdk-pixbuf/    — попытке загрузить native-обёртки.
+# fonts-dejavu-core   — fallback для кириллицы.
+# libpango/libcairo/  — нужны WeasyPrint (Sprint 6); без них import weasyprint
+#   libharfbuzz/         падает с OSError при загрузке native-обёрток.
+#   libgdk-pixbuf/
 #   shared-mime-info
+# curl                — для HEALTHCHECK.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
@@ -24,20 +23,40 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libcairo2 \
     libgdk-pixbuf2.0-0 \
     shared-mime-info \
+    curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Копирование требований и установка
-COPY backend/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+WORKDIR /app
 
-# Копирование кода проекта
+# Зависимости ставим отдельным слоем — пересобирается только при их изменении.
+COPY backend/requirements.txt /app/backend/requirements.txt
+RUN pip install --no-cache-dir -r /app/backend/requirements.txt
+
+# Код приложения и alembic для миграций.
 COPY backend/ /app/backend/
+COPY alembic/ /app/alembic/
+COPY alembic.ini /app/alembic.ini
 
-# Установка переменных окружения
-ENV PYTHONPATH=/app
+# Non-root юзер. uid 10001 фиксирован, чтобы права на bind-mount'ы (logs,
+# outputs) на хосте можно было предсказуемо выставить chown.
+# Home-каталог нужен для fontconfig — без него WeasyPrint при первом рендере
+# плюётся "No writable cache directories" и теряет ~1 сек на каждый PDF.
+RUN groupadd --system --gid 10001 app \
+    && useradd --system --uid 10001 --gid app --home-dir /home/app --create-home --shell /sbin/nologin app \
+    && mkdir -p /app/outputs/sow /app/logs \
+    && chown -R app:app /app /home/app
 
-# Порт для FastAPI
-EXPOSE 8000
+USER app
 
-# Команда запуска
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENV PYTHONPATH=/app \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HOME=/home/app \
+    XDG_CACHE_HOME=/home/app/.cache
+
+EXPOSE 8001
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl --fail --silent http://127.0.0.1:8001/health || exit 1
+
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8001"]

@@ -1,0 +1,59 @@
+# Секреты — никогда не пакуем в образ; .env монтируется на хосте через env_file.
+.env
+.env.*
+!.env.example
+*.pem
+*credentials*
+*secret*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project artifacts (генерируются в runtime, не часть образа)
+outputs/
+*.pdf
+slide_*.png
+logs/
+*.log
+
+# Git и CI
+.git/
+.gitignore
+.github/
+
+# Frontend (Streamlit dev-only, на VPS не нужен)
+frontend/
+
+# Docs и dev-материалы
+docs/
+*.md
+!backend/**/*.md
+
+# SQL-сессии IDE
+*.session.sql
+
+# Claude / dev-окружение
+.claude/
+CLAUDE.md
