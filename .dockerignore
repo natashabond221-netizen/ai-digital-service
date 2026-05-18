@@ -43,9 +43,6 @@ logs/
 .gitignore
 .github/
 
-# Frontend (Streamlit dev-only, на VPS не нужен)
-frontend/
-
 # Docs и dev-материалы
 docs/
 *.md
