@@ -59,4 +59,8 @@ EXPOSE 8001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl --fail --silent http://127.0.0.1:8001/health || exit 1
 
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8001"]
+# --no-access-log: uvicorn пишет полный URL в access-логи (включая ?token=...),
+# а nginx уже делает то же самое с маскировкой для /webhooks/audit-tilda
+# (формат api_secret_safe). Поэтому дубль не нужен — отключаем, чтобы токен
+# не утекал в `docker logs ai-sdr-backend`. См. project_etap_f_findings.md.
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
