@@ -28,4 +28,5 @@ CMD ["streamlit", "run", "frontend/streamlit_app.py", \
      "--server.headless=true", \
      "--server.enableCORS=false", \
      "--server.enableXsrfProtection=false", \
+     "--browser.serverAddress=app.aidigitalservice.ru", \
      "--browser.gatherUsageStats=false"]
