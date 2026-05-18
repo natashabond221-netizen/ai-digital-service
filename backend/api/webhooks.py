@@ -467,6 +467,13 @@ async def audit_tilda_webhook(
 
     # Парс payload (тот же что у roi-tilda — JSON или form-urlencoded)
     raw_body, data = await _parse_payload(request)
+
+    # Tilda при сохранении Webhook'а шлёт probe `test=test` и ожидает 200 OK,
+    # иначе отказывается сохранять подключение. См. help-ru.tilda.cc/forms/webhook.
+    if data.get("test") == "test" and len(data) <= 2:
+        logger.info("Audit webhook: Tilda probe (test=test) — отвечаем 200")
+        return AuditSubmissionOut(status="probe_ok")
+
     inn, submitted_at, raw_answers = _extract_audit_submission(data)
 
     result = await process_audit_async(
