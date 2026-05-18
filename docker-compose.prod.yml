@@ -48,3 +48,19 @@ services:
     volumes:
       - /var/log/ai-sdr:/app/logs
     command: ["python", "-m", "backend.agents.replies.imap_listener", "--watch", "60"]
+
+  streamlit:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: ai-sdr-streamlit:latest
+    container_name: ai-sdr-streamlit
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      # Streamlit обращается к backend через имя сервиса в общей docker-сети.
+      AIDS_API_BASE: "http://backend:8001"
+    ports:
+      - "127.0.0.1:8501:8501"   # nginx на хосте проксирует app.aidigitalservice.ru сюда
