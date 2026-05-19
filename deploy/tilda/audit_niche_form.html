@@ -1,33 +1,34 @@
 <!--
-  Audit-форма Tilda с переключением блоков по нише (v9.1, 2026-05-19).
+  Audit-форма Tilda с переключением блоков по нише + HMAC-подпись (v9.2, 2026-05-19).
 
   Куда вставить:
     1. На Tilda-странице audit добавь блок T123 (HTML).
-    2. Скопируй ВСЁ содержимое этого файла внутрь блока T123.
-    3. В <form action="..."> ниже замени строку __PASTE_AUDIT_WEBHOOK_SECRET__
-       на реальное значение AUDIT_WEBHOOK_SECRET из /etc/ai-sdr/.env
-       (значение не коммитим в репо — секрет).
-    4. ВАЖНО: эта форма шлёт POST напрямую на backend, минуя Tilda-webhook.
-       Стандартный Tilda-webhook (Настройки → Формы → Webhook) на HTML-блоки
-       НЕ срабатывает — он работает только для блоков Tilda-форм (T754/T830).
-       Поэтому action= формы должен содержать полный URL с токеном.
-    5. «Опубликовать всё» (не просто «Сохранить» — иначе HTML не зальётся).
+    2. Скопируй ВСЁ содержимое этого файла внутрь блока T123. Никаких
+       секретов вставлять не нужно — токенов в HTML больше нет.
+    3. «Опубликовать всё» (не просто «Сохранить» — иначе HTML не зальётся).
+
+  Безопасность:
+    Эта форма НЕ содержит секретов. Защита webhook'a — через HMAC-подпись
+    в URL (parameters exp+sig), которую генерирует Pain-Mapper. JS просто
+    форвардит exp+sig из window.location в POST-payload. HMAC-секрет
+    живёт только на backend, в /etc/ai-sdr/.env, в HTML/браузер не уходит.
+
+    Если кто-то откроет форму без exp+sig — webhook вернёт 403.
+    Если откроет с подделанной sig — 403. Если sig валидна, но exp в прошлом — 410.
 
   Как это работает:
-    - URL содержит ?type=manufacturing|legal|wholesale|services и ?utm_inn=<INN>
-    - JS на загрузке страницы читает оба параметра.
-    - Прячет все блоки вопросов кроме того, у которого data-niche совпадает с type.
-    - Подставляет inn в hidden-поле формы.
-    - Подставляет type в hidden-поле формы (нужно Briefer-агенту для роутинга
-      по ветке скоринга).
-    - Если type невалидный/отсутствует — показывается manufacturing (наиболее
-      нейтральная для производства Перми).
+    - URL: ?utm_inn=X&type=Y&exp=Z&sig=W
+    - JS на загрузке: парсит все 4 параметра, кладёт в hidden-поля,
+      переключает видимый блок по type.
+    - Submit: fetch POST на /webhooks/audit-tilda со всеми hidden-полями
+      + ответами анкеты. CORS уже настроен (regex *.tilda.ws/cc).
 
   Backend-контракт:
-    POST на /webhooks/audit-tilda ожидает поля:
-      utm_inn      — ИНН лида (12 цифр для ИП, 10 для юр.лиц)
+    POST /webhooks/audit-tilda ожидает поля:
+      utm_inn      — ИНН лида (10 или 12 цифр)
       type         — manufacturing | legal | wholesale | services
-      qm1_…/ql1_…/qw1_…/qs1_…  — ответы соответствующей ниши
+      exp, sig     — HMAC-подпись от (inn|type|exp), генерирует Pain-Mapper
+      qm*/ql*/qw*/qs*  — ответы анкеты для соответствующей ниши
 
   При правке вопросов ПЕРВЫМ ДЕЛОМ синхронизуй ключи с
   backend/agents/pain_mapper/prompts.py::NICHE_QUESTIONS — иначе Briefer
@@ -80,11 +81,13 @@
 
 <form class="audit-form" id="auditForm"
       method="POST"
-      action="https://api.aidigitalservice.ru/webhooks/audit-tilda?token=__PASTE_AUDIT_WEBHOOK_SECRET__">
+      action="https://api.aidigitalservice.ru/webhooks/audit-tilda">
 
-  <!-- Hidden-поля: подставляются JS из URL -->
+  <!-- Hidden-поля: подставляются JS из URL. Никаких секретов. -->
   <input type="hidden" name="utm_inn" id="hidden_inn" value="">
   <input type="hidden" name="type"    id="hidden_type" value="manufacturing">
+  <input type="hidden" name="exp"     id="hidden_exp"  value="">
+  <input type="hidden" name="sig"     id="hidden_sig"  value="">
 
   <!-- ════════ MANUFACTURING (производство) ════════ -->
   <div class="niche-block" data-niche="manufacturing" data-active="true">
@@ -212,18 +215,22 @@
 
 <script>
 (function() {
-  // Парсим URL: ?utm_inn=…&type=…
+  // Парсим URL: ?utm_inn=…&type=…&exp=…&sig=…
   var params = new URLSearchParams(window.location.search);
   var inn = (params.get('utm_inn') || params.get('inn') || '').trim();
   var rawType = (params.get('type') || '').trim().toLowerCase();
+  var exp = (params.get('exp') || '').trim();
+  var sig = (params.get('sig') || '').trim();
 
   // Whitelist — должен совпадать с backend/agents/pain_mapper/prompts.py::PACKAGE_TO_TYPE
   var VALID = ['manufacturing', 'legal', 'wholesale', 'services'];
   var type = VALID.indexOf(rawType) >= 0 ? rawType : 'manufacturing';
 
-  // Заполняем hidden-поля
+  // Заполняем hidden-поля (exp/sig прокидываем как есть; webhook проверит подпись)
   document.getElementById('hidden_inn').value = inn;
   document.getElementById('hidden_type').value = type;
+  document.getElementById('hidden_exp').value = exp;
+  document.getElementById('hidden_sig').value = sig;
 
   // Показываем только нужный блок
   var blocks = document.querySelectorAll('.niche-block');

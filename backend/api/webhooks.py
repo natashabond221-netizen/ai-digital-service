@@ -444,6 +444,8 @@ def _extract_audit_submission(
         "inn", "utm_inn", "submitted_at", "tildaspec", "formid", "formname",
         "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term",
         "type",  # niche-type hidden-поле, не часть ответов анкеты
+        "exp", "sig",  # v9.2: HMAC-подпись, проверяется webhook'ом
+        "test",  # tilda probe-маркер
     }
     raw_answers = {k: v for k, v in data.items() if k not in SERVICE_KEYS}
 
@@ -457,36 +459,63 @@ async def audit_tilda_webhook(
 ) -> AuditSubmissionOut:
     """Webhook расширенного Tilda-аудита (5-7 вопросов).
 
-    Защита: header `X-Audit-Token` обязателен и должен совпадать с
-    `settings.audit_webhook_secret`. Если секрет не задан — 503.
+    Защита (v9.2, 2026-05-19): HMAC-подпись URL.
+    Pain-Mapper при генерации pitch подписывает (inn, type, exp) секретом
+    `audit_hmac_secret` и кладёт `&exp=&sig=` в URL аудита. Tilda-форма
+    передаёт эти поля в submission. Webhook проверяет подпись —
+    публичный секрет в HTML-блоке Tilda больше не нужен.
+
+    Старая защита через `audit_webhook_secret` отключена (см. settings.py).
     """
-    if not settings.audit_webhook_secret:
-        # Жёстко: без секрета endpoint не работает. См. комментарий выше.
-        logger.error("Audit webhook: AUDIT_WEBHOOK_SECRET не задан, endpoint выключен")
+    if not settings.audit_hmac_secret:
+        # Без HMAC-секрета подписи генерироваться не будут и проверяться нечем.
+        logger.error("Audit webhook: AUDIT_HMAC_SECRET не задан, endpoint выключен")
         raise HTTPException(
             status_code=503,
             detail="audit_webhook_not_configured",
         )
 
-    provided = (
-        request.headers.get("x-audit-token")
-        or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-        or request.query_params.get("token", "")
-    )
-    if provided != settings.audit_webhook_secret:
-        logger.warning("Audit webhook: invalid token (got len={})", len(provided or ""))
-        raise HTTPException(status_code=401, detail="invalid_audit_token")
-
-    # Парс payload (тот же что у roi-tilda — JSON или form-urlencoded)
+    # Парс payload (JSON или form-urlencoded — поддерживаем оба)
     raw_body, data = await _parse_payload(request)
 
     # Tilda при сохранении Webhook'а шлёт probe `test=test` и ожидает 200 OK,
     # иначе отказывается сохранять подключение. См. help-ru.tilda.cc/forms/webhook.
+    # Probe пропускаем БЕЗ проверки подписи: у Tilda своих параметров exp/sig нет.
     if data.get("test") == "test" and len(data) <= 2:
         logger.info("Audit webhook: Tilda probe (test=test) — отвечаем 200")
         return AuditSubmissionOut(status="probe_ok")
 
     inn, submitted_at, raw_answers, niche_type = _extract_audit_submission(data)
+
+    # Проверка HMAC-подписи. exp/sig должны быть и в URL (query) при GET-загрузке
+    # страницы, и в POST-payload (JS форвардит их через hidden-поля или fetch
+    # FormData). Принимаем из обоих источников; payload приоритетнее.
+    sig = (data.get("sig") or request.query_params.get("sig") or "").strip()
+    exp_raw = (data.get("exp") or request.query_params.get("exp") or "").strip()
+    try:
+        exp = int(exp_raw) if exp_raw else 0
+    except ValueError:
+        exp = 0
+
+    # niche_type обязателен для подписи: без него подписи нет (см. _personalize_url
+    # в pain_mapper/runner.py). Если type=None — это submission с дефолтного блока
+    # (Tilda не подставила hidden type), значит и подпись не приходит → 403.
+    if not niche_type:
+        logger.warning("Audit webhook: niche_type отсутствует, отклонено (inn={})", inn)
+        raise HTTPException(status_code=403, detail="signature_required")
+
+    from backend.core.audit_signing import verify as verify_audit_sig
+    ok, reason = verify_audit_sig(inn=inn, niche_type=niche_type, exp=exp, sig=sig)
+    if not ok:
+        logger.warning(
+            "Audit webhook: подпись отклонена (inn={}, niche={}, reason={})",
+            inn, niche_type, reason,
+        )
+        if reason == "expired":
+            raise HTTPException(status_code=410, detail="link_expired")
+        # bad_signature / bad_format / secret_not_configured — всё в 403,
+        # без деталей наружу.
+        raise HTTPException(status_code=403, detail="signature_invalid")
 
     result = await process_audit_async(
         db=db,

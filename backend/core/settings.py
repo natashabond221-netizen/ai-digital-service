@@ -95,7 +95,22 @@ class Settings(BaseSettings):
     # заголовки через JS-блок формы. Если секрет не задан — endpoint отдаёт 503
     # (в отличие от tilda_webhook_secret, тут жёстко: аудит-форма публичная,
     # без защиты можно заспамить базу).
+    # DEPRECATED с v9.2 (2026-05-19): защита через статический токен была
+    # небезопасной — приходилось класть его в публичный HTML-блок Tilda
+    # (view-source = утечка). Заменён на HMAC-подпись URL (audit_hmac_secret).
+    # Поле оставлено для отката; webhook на него больше не смотрит.
     audit_webhook_secret: str | None = None
+    # HMAC-секрет для подписи audit-ссылок (v9.2, 2026-05-19).
+    # Pain-Mapper при генерации URL подписывает (inn, type, exp) этим
+    # секретом и вшивает &sig=… в ссылку. Webhook /webhooks/audit-tilda
+    # проверяет подпись и не пускает submission без валидной sig.
+    # Секрет живёт только на VPS, в pitch/HTML/браузер не уходит.
+    # Если не задан — endpoint отдаёт 503 (как было с audit_webhook_secret).
+    audit_hmac_secret: str | None = None
+    # TTL для audit-ссылок в днях. После истечения exp в подписи URL
+    # webhook возвращает 410 (gone). Дефолт 30 — холодные письма обычно
+    # читают в первую неделю, 30 дней — щедрый запас.
+    audit_link_ttl_days: int = 30
     # Tilda-страница с расширенным аудитом (5-7 вопросов). Briefer-runner
     # подставляет этот URL в авто-письма и в pitch'и после ROI-калькулятора.
     audit_url: str = "https://your-landing.tilda.ws/audit"

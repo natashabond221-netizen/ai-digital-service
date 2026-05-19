@@ -39,6 +39,7 @@ from backend.agents.pain_mapper.prompts import (
     SYSTEM_PROMPT,
     build_user_prompt,
 )
+from backend.core.audit_signing import sign as sign_audit_url
 from backend.core.llm_router import router as llm_router
 from backend.core.settings import settings
 from backend.db.models import Lead, LeadStage
@@ -69,7 +70,14 @@ LLM_SKIP_THRESHOLD = 30
 # по этому параметру показывает блок вопросов под конкретную нишу. Без
 # параметра клиент видит дефолтные продажные вопросы — недопустимо для
 # производственника. Кэш v9 инвалидируется только из-за изменения URL.
-PAIN_MAPPER_VERSION = "v9.1"
+# v9.2 (2026-05-19): к ROI-URL добавлены &exp=<unix-ts>&sig=<hmac-sha256>.
+# Раньше webhook защищался статическим audit_webhook_secret в ?token=,
+# который пришлось бы публиковать в HTML-блоке Tilda → утечка через
+# view-source. Теперь pitch подписывает (inn, type, exp) HMAC-секретом,
+# который живёт только на backend. Tilda-форма передаёт exp+sig дальше,
+# webhook проверяет подпись и TTL. Кэш v9.1 инвалидируется — старые
+# ссылки без подписи webhook откажется принимать.
+PAIN_MAPPER_VERSION = "v9.2"
 DEFAULT_TOP_N = 5
 DEFAULT_CONCURRENCY = 2
 LLM_TASK_TYPE = "analyst"
@@ -153,36 +161,53 @@ VALID_ANGLES = ("personal", "vacancy_focus", "pain_focus", "soft_pitch")
 
 
 def _personalize_url(body: str, inn: str, package: str | None = None) -> str:
-    """Добавить ?utm_inn=<inn>&utm_source=ai_sdr&type=<niche> к ROI-ссылке.
+    """Добавить персонализированные параметры к ROI-ссылке в теле pitch.
 
-    Зачем:
-    - `utm_inn` — Tilda audit-webhook привязывает ответы анкеты к лиду.
-      Без этого мы не знаем, кто заполнил.
-    - `type` (v9.1, 2026-05-19) — Tilda-страница содержит 4 блока вопросов
-      (manufacturing/legal/wholesale/services). JS на странице читает
-      `?type=…` и показывает только нужный блок. Без параметра клиент
-      попадает на дефолтный блок (production) и видит вопросы не своей
-      ниши — это разрушает доверие за 10 секунд.
+    URL получает 5 параметров:
+    - `utm_inn` — привязка submission к лиду в БД.
+    - `utm_source=ai_sdr` — для аналитики Tilda.
+    - `type=<niche>` (v9.1) — Tilda-страница показывает блок вопросов
+      под нишу (manufacturing/legal/wholesale/services).
+    - `exp` и `sig` (v9.2, 2026-05-19) — HMAC-подпись. Webhook
+      `/webhooks/audit-tilda` не принимает submission без валидной
+      подписи. Это заменяет старый статический ?token=… (который
+      пришлось бы класть в публичный HTML-блок Tilda → утечка через
+      view-source). Секрет подписи живёт только на backend.
 
     Поведение:
-    - Если в body встречается базовый ROI-URL — дописываем все три параметра.
-    - Идемпотентно: если `utm_inn=` уже присутствует, body не меняется
-      (повторное декорирование, например при перечитывании из кэша).
-    - Если `package` неизвестен или не маппится — `type` НЕ добавляется,
-      клиент попадает на дефолтный блок Tilda (production).
+    - Если `package` неизвестен → `type` НЕ добавляется, и подпись тоже
+      пропускается (без type клиент попадёт на default-блок, но submit
+      сможет пройти как fallback wholesale-ветка; чтобы не путать
+      Tilda-форму — лучше отсутствие подписи, чем подпись без type).
+    - Если `audit_hmac_secret` не задан — sign() кидает RuntimeError;
+      ловим и пропускаем подпись с warning'ом, ROI-ссылка останется
+      без &sig=, webhook её отклонит. Это сознательно: лучше ошибка
+      на pilot-этапе, чем тихая публикация неподписанных ссылок.
+    - Идемпотентно: если `utm_inn=` уже присутствует, body не меняется.
     """
     base_url = settings.roi_calculator_url.strip()
     if not base_url or not inn:
         return body
     if "utm_inn=" in body:
-        return body  # уже персонализировано (повторное декорирование)
+        return body
     if base_url not in body:
         return body
+
     sep = "&" if "?" in base_url else "?"
     suffix = f"utm_inn={inn}&utm_source=ai_sdr"
     niche_type = PACKAGE_TO_TYPE.get(package or "")
     if niche_type:
         suffix += f"&type={niche_type}"
+        try:
+            exp, sig = sign_audit_url(inn, niche_type)
+            suffix += f"&exp={exp}&sig={sig}"
+        except RuntimeError as exc:
+            # audit_hmac_secret не настроен. Pitch всё равно отдаём,
+            # но без подписи — webhook его отклонит. Громко логируем.
+            logger.error(
+                "Pain-Mapper: не подписал audit-URL для {} ({}): {}",
+                inn, niche_type, exc,
+            )
     personalized = f"{base_url}{sep}{suffix}"
     return body.replace(base_url, personalized)
 
