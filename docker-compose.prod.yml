@@ -48,6 +48,19 @@ services:
     volumes:
       - /var/log/ai-sdr:/app/logs
     command: ["python", "-m", "backend.agents.replies.imap_listener", "--watch", "60"]
+    # Образ ai-sdr-backend несёт HEALTHCHECK curl http://127.0.0.1:8001/health,
+    # но в этом контейнере нет uvicorn — поэтому переопределяем на проверку
+    # heartbeat-файла, который сам listener трогает после каждого успешного
+    # tick() (см. imap_listener.py:watch). Файл свежее 120с (2 интервала
+    # tick=60s) => процесс жив и IMAP-сервер доступен.
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "test $$(($(date -u +%s) - $(stat -c %Y /tmp/imap_listener_alive 2>/dev/null || echo 0))) -lt 120"
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
 
   streamlit:
     build:

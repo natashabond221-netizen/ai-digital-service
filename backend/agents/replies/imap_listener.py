@@ -290,12 +290,22 @@ async def tick() -> TickStats:
     return stats
 
 
+HEARTBEAT_PATH = "/tmp/imap_listener_alive"
+
+
 async def watch(interval_seconds: int) -> None:
     """Бесконечный цикл — для systemd-сервиса или ручного запуска."""
     logger.info("IMAP listener: watch-режим, тик каждые {} секунд", interval_seconds)
     while True:
         try:
             await tick()
+            # Heartbeat для docker healthcheck. Тикнуло — значит, цикл живой
+            # и IMAP-сервер доступен (tick() поднимает соединение).
+            try:
+                with open(HEARTBEAT_PATH, "w") as f:
+                    f.write("ok\n")
+            except OSError:
+                logger.exception("IMAP listener: не удалось обновить heartbeat")
         except Exception:  # noqa: BLE001 — защита от падений в долгом цикле
             logger.exception("IMAP listener: ошибка в tick")
         await asyncio.sleep(interval_seconds)
