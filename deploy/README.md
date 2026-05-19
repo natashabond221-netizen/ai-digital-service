@@ -13,7 +13,7 @@ VPS (Ubuntu 24.04, 2 vCPU / 4 GB / 50 GB)
 ├── /var/log/ai-sdr/                 ← логи приложения (bind-mount)
 ├── /var/backups/ai-sdr/             ← pg_dump .sql.gz (14 шт. ротация)
 ├── /etc/nginx/sites-enabled/api.aidigitalservice.ru.conf
-└── Postgres 15 (хост, localhost:5432)
+└── Postgres 16 (хост, localhost:5432)
 ```
 
 Контейнеры:
@@ -127,7 +127,7 @@ ufw status
 apt update && apt upgrade -y
 apt install -y \
   ca-certificates curl gnupg git make \
-  postgresql-15 \
+  postgresql-16 \
   nginx \
   certbot python3-certbot-nginx
 
