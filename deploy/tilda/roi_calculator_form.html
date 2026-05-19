@@ -10,14 +10,25 @@
     4. «Опубликовать всё» (не просто «Сохранить»).
 
   Логика воронки:
-    Этот калькулятор — ПЕРВЫЙ лидмагнит. Цель — заинтересовать, не получить
-    полный аудит. 3 простых вопроса, JS считает потенциальную экономию
-    прямо на странице. После расчёта показывается результат и кнопка
-    «Мне интересно — обсудим». Submit отправляется на /webhooks/roi-tilda
-    с флагом wants_meeting=true → стадия лида MEETING_REQUESTED.
+    Этот калькулятор — ПЕРВЫЙ лидмагнит. Цель — показать клиенту цифру
+    «потенциальная экономия» как мощный hook и сразу повести на полный
+    аудит. 3 простых вопроса, JS считает экономию прямо на странице.
 
-    Полный аудит (5 вопросов) — на отдельной странице /audit, туда
-    клиент попадает только после первого ответа на pitch (см. replies/runner.py).
+    После «Рассчитать» показывается:
+      - Сумма потенциальной экономии в ₽/мес и ₽/год
+      - Зелёная кнопка «Получить бесплатный аудит»
+
+    Клик по кнопке:
+      1) POST на /webhooks/roi-tilda с wants_meeting=true и computed_roi_rub
+         — фиксируем факт «клиент посчитал и захотел дальше». Стадия
+         лида → MEETING_REQUESTED.
+      2) Сразу redirect на /audit с теми же query-параметрами
+         (utm_inn, type, exp, sig) — клиент идёт на полный аудит без
+         ожидания письма. Сокращает воронку на 1-2 дня.
+
+    Полный аудит (5 вопросов) — на странице /audit. Та же подпись HMAC
+    работает на обеих страницах, потому что она привязана к
+    (inn, type, exp), а не к URL.
 
   Безопасность:
     Pain-Mapper подписывает URL: ?utm_inn=X&type=Y&exp=Z&sig=W
@@ -180,12 +191,13 @@
     <div>Потенциальная экономия при автоматизации:</div>
     <div class="roi-amount" id="roiAmount">— ₽/мес</div>
     <div class="roi-note" id="roiNote"></div>
-    <button type="button" class="meeting-btn" id="meetingBtn">Мне интересно — обсудим</button>
+    <button type="button" class="meeting-btn" id="meetingBtn">Получить бесплатный аудит</button>
+    <div class="roi-note" style="margin-top:10px; font-size:13px;">
+      5 предметных вопросов под вашу нишу. После аудита пришлю расчёт ROI
+      и план MVP на вашу почту.
+    </div>
   </div>
 
-  <div id="roiThanks" style="display:none; padding:24px; background:#e8f5e9; border-radius:8px; margin-top:20px;">
-    Спасибо! Я свяжусь с вами в течение рабочего дня и пришлю детальный план.
-  </div>
   <div id="roiError" style="display:none; padding:16px; background:#ffebee; border-radius:8px; margin-top:20px; color:#b71c1c;">
     Что-то пошло не так. Попробуйте ещё раз или напишите мне в почту.
   </div>
@@ -302,12 +314,28 @@
     resultBox.style.display = 'block';
   });
 
-  // ─── 4. Обработчик «Мне интересно — обсудим» ───
+  // ─── 4. «Получить бесплатный аудит»: submit + redirect на /audit ───
+  // Сначала фиксируем факт «клиент посчитал и хочет дальше» через
+  // /webhooks/roi-tilda (стадия → MEETING_REQUESTED). Потом сразу
+  // редирект на /audit с теми же подписанными параметрами — клиент
+  // идёт на полный аудит без ожидания письма.
   var form = document.getElementById('roiForm');
   var meetingBtn = document.getElementById('meetingBtn');
   var hiddenWants = document.getElementById('hidden_wants');
-  var thanks = document.getElementById('roiThanks');
   var errBox = document.getElementById('roiError');
+
+  // URL audit-страницы. Тот же домен Tilda. Подпись HMAC валидна и здесь,
+  // и там — она привязана к (inn, type, exp), а не к URL.
+  function buildAuditUrl() {
+    var auditPath = window.location.origin + '/audit';
+    var qs = new URLSearchParams();
+    if (inn)  qs.set('utm_inn', inn);
+    qs.set('utm_source', 'roi_redirect');
+    qs.set('type', type);
+    if (exp)  qs.set('exp', exp);
+    if (sig)  qs.set('sig', sig);
+    return auditPath + '?' + qs.toString();
+  }
 
   meetingBtn.addEventListener('click', function() {
     errBox.style.display = 'none';
@@ -317,22 +345,23 @@
     fd.append('submitted_at', new Date().toISOString());
 
     meetingBtn.disabled = true;
-    meetingBtn.textContent = 'Отправляю…';
+    meetingBtn.textContent = 'Открываю аудит…';
 
+    // POST на /webhooks/roi-tilda. После ответа (или при ошибке —
+    // всё равно редиректим, чтобы клиент не «застрял» из-за нашего бэка).
     fetch(form.action, { method: 'POST', body: fd })
       .then(function(r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        resultBox.style.display = 'none';
-        form.querySelectorAll('.niche-block, .calc-btn').forEach(function(el) {
-          el.style.display = 'none';
-        });
-        thanks.style.display = 'block';
+        // Логируем результат, но не блокируем редирект на ошибке
+        // (клиент сделал свою часть, не его проблема, что webhook лежит).
+        if (!r.ok) {
+          console.warn('ROI submit non-2xx:', r.status);
+        }
       })
       .catch(function(e) {
-        errBox.style.display = 'block';
-        meetingBtn.disabled = false;
-        meetingBtn.textContent = 'Мне интересно — обсудим';
-        console.error('ROI submit failed:', e);
+        console.warn('ROI submit failed (продолжаем редирект):', e);
+      })
+      .finally(function() {
+        window.location.href = buildAuditUrl();
       });
   });
 })();
