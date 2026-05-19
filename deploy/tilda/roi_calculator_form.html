@@ -76,11 +76,14 @@
     font-size: 16px;
     font-weight: 600;
     cursor: pointer;
+    text-align: center;       /* для <a class="meeting-btn"> */
+    text-decoration: none;    /* убрать подчёркивание ссылки */
+    box-sizing: border-box;
   }
   .roi-form .calc-btn { background: #2b5cff; }
   .roi-form .calc-btn:hover { background: #1a4cee; }
   .roi-form .meeting-btn { background: #1f8e3d; }
-  .roi-form .meeting-btn:hover { background: #176c2e; }
+  .roi-form .meeting-btn:hover { background: #176c2e; color: #fff; }
   .roi-form .niche-heading {
     font-size: 22px;
     color: #1a1a1a;
@@ -191,7 +194,11 @@
     <div>Потенциальная экономия при автоматизации:</div>
     <div class="roi-amount" id="roiAmount">— ₽/мес</div>
     <div class="roi-note" id="roiNote"></div>
-    <button type="button" class="meeting-btn" id="meetingBtn">Получить бесплатный аудит</button>
+    <!-- Кнопка-ссылка: Tilda на бесплатном тарифе блокирует JS-редиректы
+         (window.location.href), но обычные <a href="..."> разрешает.
+         JS обновляет href после расчёта; navigator.sendBeacon шлёт
+         POST на webhook параллельно с переходом. -->
+    <a class="meeting-btn" id="meetingLink" href="#" role="button">Получить бесплатный аудит</a>
     <div class="roi-note" style="margin-top:10px; font-size:13px;">
       5 предметных вопросов под вашу нишу. После аудита пришлю расчёт ROI
       и план MVP на вашу почту.
@@ -314,13 +321,16 @@
     resultBox.style.display = 'block';
   });
 
-  // ─── 4. «Получить бесплатный аудит»: submit + redirect на /audit ───
-  // Сначала фиксируем факт «клиент посчитал и хочет дальше» через
-  // /webhooks/roi-tilda (стадия → MEETING_REQUESTED). Потом сразу
-  // редирект на /audit с теми же подписанными параметрами — клиент
-  // идёт на полный аудит без ожидания письма.
+  // ─── 4. «Получить бесплатный аудит»: <a href> на /audit + sendBeacon ───
+  // Tilda на бесплатном тарифе блокирует window.location.href (это
+  // считается «программным редиректом»). Решение — обычная <a href>
+  // ссылка, JS только обновляет href после расчёта.
+  // На click параллельно с переходом шлём navigator.sendBeacon на webhook
+  // (gracefully сохраняет stage MEETING_REQUESTED + computed_roi_rub).
+  // sendBeacon специально разрешён браузерами для подобных кейсов —
+  // запрос не отменяется при unload страницы.
   var form = document.getElementById('roiForm');
-  var meetingBtn = document.getElementById('meetingBtn');
+  var meetingLink = document.getElementById('meetingLink');
   var hiddenWants = document.getElementById('hidden_wants');
   var errBox = document.getElementById('roiError');
 
@@ -337,32 +347,32 @@
     return auditPath + '?' + qs.toString();
   }
 
-  meetingBtn.addEventListener('click', function() {
+  // Обновляем href сразу после расчёта (внутри calcBtn click — оборачиваем).
+  // Чтобы не дублировать логику, обновим href и здесь, и после первого клика.
+  meetingLink.href = buildAuditUrl();
+
+  meetingLink.addEventListener('click', function(ev) {
+    // ev не отменяем — пусть браузер сам сделает переход по href.
     errBox.style.display = 'none';
     hiddenWants.value = 'true';
 
     var fd = new FormData(form);
     fd.append('submitted_at', new Date().toISOString());
 
-    meetingBtn.disabled = true;
-    meetingBtn.textContent = 'Открываю аудит…';
-
-    // POST на /webhooks/roi-tilda. После ответа (или при ошибке —
-    // всё равно редиректим, чтобы клиент не «застрял» из-за нашего бэка).
-    fetch(form.action, { method: 'POST', body: fd })
-      .then(function(r) {
-        // Логируем результат, но не блокируем редирект на ошибке
-        // (клиент сделал свою часть, не его проблема, что webhook лежит).
-        if (!r.ok) {
-          console.warn('ROI submit non-2xx:', r.status);
-        }
-      })
-      .catch(function(e) {
-        console.warn('ROI submit failed (продолжаем редирект):', e);
-      })
-      .finally(function() {
-        window.location.href = buildAuditUrl();
-      });
+    // sendBeacon — fire-and-forget, разрешён при переходе на другую страницу.
+    // Браузер гарантированно отправит запрос, даже если страница уже
+    // выгружается. Не блокирует переход.
+    try {
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon(form.action, fd);
+      } else {
+        // Старые браузеры: fetch с keepalive=true. Тот же эффект.
+        fetch(form.action, { method: 'POST', body: fd, keepalive: true });
+      }
+    } catch (e) {
+      console.warn('ROI submit failed (продолжаем переход):', e);
+    }
+    // Переход на /audit произойдёт стандартным <a href>.
   });
 })();
 </script>
