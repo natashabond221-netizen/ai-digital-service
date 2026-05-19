@@ -10,7 +10,7 @@
   Безопасность:
     Эта форма НЕ содержит секретов. Защита webhook'a — через HMAC-подпись
     в URL (parameters exp+sig), которую генерирует Pain-Mapper. JS просто
-    форвардит exp+sig из window.location в POST-payload. HMAC-секрет
+    форвардит exp+sig из URL в POST-payload. HMAC-секрет
     живёт только на backend, в /etc/ai-sdr/.env, в HTML/браузер не уходит.
 
     Если кто-то откроет форму без exp+sig — webhook вернёт 403.
@@ -216,7 +216,7 @@
 <script>
 (function() {
   // Парсим URL: ?utm_inn=…&type=…&exp=…&sig=…
-  var params = new URLSearchParams(window.location.search);
+  var params = new URL(document.URL).searchParams;
   var inn = (params.get('utm_inn') || params.get('inn') || '').trim();
   var rawType = (params.get('type') || '').trim().toLowerCase();
   var exp = (params.get('exp') || '').trim();

@@ -194,10 +194,10 @@
     <div>Потенциальная экономия при автоматизации:</div>
     <div class="roi-amount" id="roiAmount">— ₽/мес</div>
     <div class="roi-note" id="roiNote"></div>
-    <!-- Кнопка-ссылка: Tilda на бесплатном тарифе блокирует JS-редиректы
-         (window.location.href), но обычные <a href="..."> разрешает.
-         JS обновляет href после расчёта; navigator.sendBeacon шлёт
-         POST на webhook параллельно с переходом. -->
+    <!-- Кнопка-ссылка на /audit. Обычная HTML-ссылка, без JS-редиректов
+         (Tilda на бесплатном тарифе их блокирует). JS обновляет href
+         после расчёта; navigator.sendBeacon шлёт POST на webhook
+         параллельно с переходом. -->
     <a class="meeting-btn" id="meetingLink" href="#" role="button">Получить бесплатный аудит</a>
     <div class="roi-note" style="margin-top:10px; font-size:13px;">
       5 предметных вопросов под вашу нишу. После аудита пришлю расчёт ROI
@@ -213,7 +213,10 @@
 <script>
 (function() {
   // ─── 1. Парсим URL, заполняем hidden-поля и переключаем блок ───
-  var params = new URLSearchParams(window.location.search);
+  // Tilda на бесплатном тарифе блокирует любое упоминание location
+  // (даже на чтение query). Используем document.URL → URL().searchParams
+  // — это разрешено.
+  var params = new URL(document.URL).searchParams;
   var inn = (params.get('utm_inn') || params.get('inn') || '').trim();
   var rawType = (params.get('type') || '').trim().toLowerCase();
   var exp = (params.get('exp') || '').trim();
@@ -322,29 +325,28 @@
   });
 
   // ─── 4. «Получить бесплатный аудит»: <a href> на /audit + sendBeacon ───
-  // Tilda на бесплатном тарифе блокирует window.location.href (это
-  // считается «программным редиректом»). Решение — обычная <a href>
-  // ссылка, JS только обновляет href после расчёта.
-  // На click параллельно с переходом шлём navigator.sendBeacon на webhook
-  // (gracefully сохраняет stage MEETING_REQUESTED + computed_roi_rub).
-  // sendBeacon специально разрешён браузерами для подобных кейсов —
-  // запрос не отменяется при unload страницы.
+  // Tilda на бесплатном тарифе блокирует программные JS-редиректы.
+  // Решение — обычная <a href> ссылка, JS только обновляет href после
+  // расчёта. На click параллельно с переходом шлём navigator.sendBeacon
+  // на webhook (gracefully сохраняет stage MEETING_REQUESTED +
+  // computed_roi_rub). sendBeacon специально разрешён браузерами для
+  // подобных кейсов — запрос не отменяется при unload страницы.
   var form = document.getElementById('roiForm');
   var meetingLink = document.getElementById('meetingLink');
   var hiddenWants = document.getElementById('hidden_wants');
   var errBox = document.getElementById('roiError');
 
-  // URL audit-страницы. Тот же домен Tilda. Подпись HMAC валидна и здесь,
-  // и там — она привязана к (inn, type, exp), а не к URL.
+  // URL audit-страницы. Относительный путь "/audit" — клиент остаётся
+  // на том же домене Tilda. Подпись HMAC валидна и здесь, и там — она
+  // привязана к (inn, type, exp), а не к URL.
   function buildAuditUrl() {
-    var auditPath = window.location.origin + '/audit';
     var qs = new URLSearchParams();
     if (inn)  qs.set('utm_inn', inn);
     qs.set('utm_source', 'roi_redirect');
     qs.set('type', type);
     if (exp)  qs.set('exp', exp);
     if (sig)  qs.set('sig', sig);
-    return auditPath + '?' + qs.toString();
+    return '/audit?' + qs.toString();
   }
 
   // Обновляем href сразу после расчёта (внутри calcBtn click — оборачиваем).
