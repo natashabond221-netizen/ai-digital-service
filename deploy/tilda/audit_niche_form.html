@@ -1,0 +1,223 @@
+<!--
+  Audit-форма Tilda с переключением блоков по нише (v9.1, 2026-05-19).
+
+  Куда вставить:
+    1. На Tilda-странице audit добавь блок T123 (HTML).
+    2. Скопируй ВСЁ содержимое этого файла внутрь блока T123.
+    3. В настройках страницы Tilda пропиши webhook на сохранение формы:
+         POST https://api.aidigitalservice.ru/webhooks/audit-tilda?token=<AUDIT_WEBHOOK_SECRET>
+    4. «Опубликовать всё» (не просто «Сохранить» — иначе HTML не зальётся).
+
+  Как это работает:
+    - URL содержит ?type=manufacturing|legal|wholesale|services и ?utm_inn=<INN>
+    - JS на загрузке страницы читает оба параметра.
+    - Прячет все блоки вопросов кроме того, у которого data-niche совпадает с type.
+    - Подставляет inn в hidden-поле формы.
+    - Подставляет type в hidden-поле формы (нужно Briefer-агенту для роутинга
+      по ветке скоринга).
+    - Если type невалидный/отсутствует — показывается manufacturing (наиболее
+      нейтральная для производства Перми).
+
+  Backend-контракт:
+    POST на /webhooks/audit-tilda ожидает поля:
+      utm_inn      — ИНН лида (12 цифр для ИП, 10 для юр.лиц)
+      type         — manufacturing | legal | wholesale | services
+      qm1_…/ql1_…/qw1_…/qs1_…  — ответы соответствующей ниши
+
+  При правке вопросов ПЕРВЫМ ДЕЛОМ синхронизуй ключи с
+  backend/agents/pain_mapper/prompts.py::NICHE_QUESTIONS — иначе Briefer
+  не поймёт ответы. Bump BRIEFER_VERSION в backend/agents/briefer/runner.py.
+-->
+
+<style>
+  .niche-block { display: none; }
+  .niche-block[data-active="true"] { display: block; }
+  .audit-form { max-width: 640px; margin: 0 auto; padding: 24px 0; }
+  .audit-form label {
+    display: block;
+    margin: 20px 0 6px;
+    font-weight: 600;
+    color: #1a1a1a;
+  }
+  .audit-form input[type="text"],
+  .audit-form input[type="number"],
+  .audit-form select,
+  .audit-form textarea {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid #d0d0d0;
+    border-radius: 8px;
+    font-size: 15px;
+    box-sizing: border-box;
+  }
+  .audit-form textarea { min-height: 80px; resize: vertical; }
+  .audit-form .submit-btn {
+    display: block;
+    width: 100%;
+    margin-top: 28px;
+    padding: 16px;
+    background: #2b5cff;
+    color: #fff;
+    border: 0;
+    border-radius: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .audit-form .submit-btn:hover { background: #1a4cee; }
+  .audit-form .niche-heading {
+    font-size: 20px;
+    color: #555;
+    margin-bottom: 4px;
+    font-weight: 500;
+  }
+</style>
+
+<form class="audit-form" id="auditForm"
+      method="POST"
+      action="https://api.aidigitalservice.ru/webhooks/audit-tilda">
+
+  <!-- Hidden-поля: подставляются JS из URL -->
+  <input type="hidden" name="utm_inn" id="hidden_inn" value="">
+  <input type="hidden" name="type"    id="hidden_type" value="manufacturing">
+
+  <!-- ════════ MANUFACTURING (производство) ════════ -->
+  <div class="niche-block" data-niche="manufacturing" data-active="true">
+    <div class="niche-heading">Экспресс-аудит для производства (5 вопросов)</div>
+
+    <label for="qm1">Сколько номенклатурных позиций в производстве?</label>
+    <input type="text" id="qm1" name="qm1_nomenclature" placeholder="например, 250">
+
+    <label for="qm2">Где сейчас ведётся учёт остатков?</label>
+    <select id="qm2" name="qm2_accounting">
+      <option value="">— выберите —</option>
+      <option value="1С">1С</option>
+      <option value="Excel">Excel</option>
+      <option value="в голове">«В голове» / на бумаге</option>
+      <option value="собственная CRM">Своя CRM/ERP</option>
+    </select>
+
+    <label for="qm3">Сколько часов в неделю уходит на свод остатков и заказ материалов?</label>
+    <input type="text" id="qm3" name="qm3_hours_per_week" placeholder="например, 8">
+
+    <label for="qm4">Бывают ли срывы сроков из-за нехватки материала в цехе?</label>
+    <select id="qm4" name="qm4_deadlines_slip">
+      <option value="">— выберите —</option>
+      <option value="да">Да, регулярно</option>
+      <option value="иногда">Иногда</option>
+      <option value="нет">Нет, всё планируем заранее</option>
+    </select>
+
+    <label for="qm5">Какая CRM/ERP сейчас используется?</label>
+    <input type="text" id="qm5" name="qm5_crm_erp" placeholder="название или «нет»">
+  </div>
+
+  <!-- ════════ LEGAL (юристы/консалтинг/бухгалтерия) ════════ -->
+  <div class="niche-block" data-niche="legal">
+    <div class="niche-heading">Экспресс-аудит для юристов и бухгалтерии (5 вопросов)</div>
+
+    <label for="ql1">Сколько договоров/актов в месяц готовите?</label>
+    <input type="text" id="ql1" name="ql1_docs_per_month" placeholder="например, 60">
+
+    <label for="ql2">Сколько юристов/помощников работает с документами?</label>
+    <input type="text" id="ql2" name="ql2_lawyers" placeholder="например, 3">
+
+    <label for="ql3">Сколько минут в среднем уходит на один типовой договор?</label>
+    <input type="text" id="ql3" name="ql3_minutes_per_doc" placeholder="например, 45">
+
+    <label for="ql4">Какая система документооборота используется?</label>
+    <select id="ql4" name="ql4_doc_system">
+      <option value="">— выберите —</option>
+      <option value="1С-Офис">1С-Документооборот</option>
+      <option value="ЭДО">ЭДО (Контур / СБИС / Диадок)</option>
+      <option value="Битрикс">Битрикс</option>
+      <option value="нет">Нет, всё руками</option>
+    </select>
+
+    <label for="ql5">Главная боль в работе с документами сейчас?</label>
+    <textarea id="ql5" name="ql5_main_pain" placeholder="одной-двумя фразами"></textarea>
+  </div>
+
+  <!-- ════════ WHOLESALE (опт/снабжение) ════════ -->
+  <div class="niche-block" data-niche="wholesale">
+    <div class="niche-heading">Экспресс-аудит для опта и снабжения (5 вопросов)</div>
+
+    <label for="qw1">Сколько входящих заявок/запросов КП в месяц?</label>
+    <input type="text" id="qw1" name="qw1_leads_per_month" placeholder="например, 120">
+
+    <label for="qw2">Сколько менеджеров обрабатывает заявки?</label>
+    <input type="text" id="qw2" name="qw2_managers" placeholder="например, 4">
+
+    <label for="qw3">Сколько минут уходит на одну квалификацию + КП?</label>
+    <input type="text" id="qw3" name="qw3_minutes_per_kp" placeholder="например, 90">
+
+    <label for="qw4">Какая доля заявок остывает (не успеваете ответить)?</label>
+    <select id="qw4" name="qw4_cold_share">
+      <option value="">— выберите —</option>
+      <option value="0-10%">0-10%</option>
+      <option value="10-30%">10-30%</option>
+      <option value="30%+">Больше 30%</option>
+      <option value="не знаем">Не считали</option>
+    </select>
+
+    <label for="qw5">Какая CRM используется?</label>
+    <input type="text" id="qw5" name="qw5_crm" placeholder="Амо / Битрикс / нет / другая">
+  </div>
+
+  <!-- ════════ SERVICES (услуги/сервис) ════════ -->
+  <div class="niche-block" data-niche="services">
+    <div class="niche-heading">Экспресс-аудит для сервисных компаний (5 вопросов)</div>
+
+    <label for="qs1">Сколько клиентских обращений в день?</label>
+    <input type="text" id="qs1" name="qs1_requests_per_day" placeholder="например, 20">
+
+    <label for="qs2">Где ведётся запись?</label>
+    <select id="qs2" name="qs2_booking">
+      <option value="">— выберите —</option>
+      <option value="блокнот">Блокнот / тетрадь</option>
+      <option value="CRM">CRM</option>
+      <option value="Yclients">Yclients / похожий сервис</option>
+      <option value="Инста">Инста / Директ / мессенджеры</option>
+    </select>
+
+    <label for="qs3">Сколько времени админ тратит на звонки «когда будет готово»?</label>
+    <input type="text" id="qs3" name="qs3_admin_call_time" placeholder="часов в неделю">
+
+    <label for="qs4">Работаете ли с повторными клиентами (и напоминаниями)?</label>
+    <select id="qs4" name="qs4_repeat_clients">
+      <option value="">— выберите —</option>
+      <option value="да">Да, и с напоминаниями</option>
+      <option value="да без напоминаний">Да, но без напоминаний</option>
+      <option value="нет">Нет, разовые клиенты</option>
+    </select>
+
+    <label for="qs5">Какая CRM/система записи сейчас?</label>
+    <input type="text" id="qs5" name="qs5_booking_system" placeholder="название или «нет»">
+  </div>
+
+  <button type="submit" class="submit-btn">Получить расчёт</button>
+</form>
+
+<script>
+(function() {
+  // Парсим URL: ?utm_inn=…&type=…
+  var params = new URLSearchParams(window.location.search);
+  var inn = (params.get('utm_inn') || params.get('inn') || '').trim();
+  var rawType = (params.get('type') || '').trim().toLowerCase();
+
+  // Whitelist — должен совпадать с backend/agents/pain_mapper/prompts.py::PACKAGE_TO_TYPE
+  var VALID = ['manufacturing', 'legal', 'wholesale', 'services'];
+  var type = VALID.indexOf(rawType) >= 0 ? rawType : 'manufacturing';
+
+  // Заполняем hidden-поля
+  document.getElementById('hidden_inn').value = inn;
+  document.getElementById('hidden_type').value = type;
+
+  // Показываем только нужный блок
+  var blocks = document.querySelectorAll('.niche-block');
+  for (var i = 0; i < blocks.length; i++) {
+    var nb = blocks[i];
+    nb.setAttribute('data-active', nb.getAttribute('data-niche') === type ? 'true' : 'false');
+  }
+})();
+</script>

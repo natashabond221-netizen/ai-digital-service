@@ -417,11 +417,17 @@ class AuditSubmissionOut(BaseModel):
     recommended_package: str | None = None
 
 
-def _extract_audit_submission(data: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
-    """Достать (inn, submitted_at, raw_answers) из Tilda-payload.
+def _extract_audit_submission(
+    data: dict[str, Any],
+) -> tuple[str, str, dict[str, Any], str | None]:
+    """Достать (inn, submitted_at, raw_answers, niche_type) из Tilda-payload.
 
     Tilda кладёт служебные поля (`tildaspec`, `formid`, `formname`) — отрезаем.
     `utm_inn` — обязательное hidden-поле в форме (см. docs/sprint5_briefer_setup.md).
+    `type` (v9.1, 2026-05-19) — hidden-поле, заполняется JS-скриптом из
+    URL-параметра `?type=`. Допустимые значения:
+    manufacturing/legal/wholesale/services. None если поле отсутствует —
+    тогда Briefer возьмёт wholesale-ветку (backwards-compat).
     """
     inn = (data.get("inn") or data.get("utm_inn") or "").strip()
     if not inn or not inn.isdigit() or len(inn) not in (10, 12):
@@ -429,13 +435,19 @@ def _extract_audit_submission(data: dict[str, Any]) -> tuple[str, str, dict[str,
 
     submitted_at = data.get("submitted_at") or datetime.now(timezone.utc).isoformat()
 
+    niche_type = (data.get("type") or "").strip().lower() or None
+    # whitelist — чтобы случайный мусор не попал в скоринг
+    if niche_type not in (None, "manufacturing", "legal", "wholesale", "services"):
+        niche_type = None
+
     SERVICE_KEYS = {
         "inn", "utm_inn", "submitted_at", "tildaspec", "formid", "formname",
         "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term",
+        "type",  # niche-type hidden-поле, не часть ответов анкеты
     }
     raw_answers = {k: v for k, v in data.items() if k not in SERVICE_KEYS}
 
-    return inn, submitted_at, raw_answers
+    return inn, submitted_at, raw_answers, niche_type
 
 
 @router.post("/audit-tilda", response_model=AuditSubmissionOut)
@@ -474,13 +486,14 @@ async def audit_tilda_webhook(
         logger.info("Audit webhook: Tilda probe (test=test) — отвечаем 200")
         return AuditSubmissionOut(status="probe_ok")
 
-    inn, submitted_at, raw_answers = _extract_audit_submission(data)
+    inn, submitted_at, raw_answers, niche_type = _extract_audit_submission(data)
 
     result = await process_audit_async(
         db=db,
         inn=inn,
         raw_answers=raw_answers,
         submitted_at=submitted_at,
+        niche_type=niche_type,
     )
 
     briefing = result.get("briefing") or {}

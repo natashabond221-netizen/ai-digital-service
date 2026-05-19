@@ -48,7 +48,18 @@ from backend.db.models import Lead, LeadStage
 
 # Версия скоринга. Бамп при изменении правил — позволяет инвалидировать кэш
 # briefing в Streamlit, если правила существенно поменялись.
-BRIEFER_VERSION = "v1"
+# v2 (2026-05-19): добавлены 4 ветки скоринга по нише (manufacturing/legal/
+# wholesale/services). Старая логика (q1_channel, q2_crm_time, …) выехала
+# в _calculate_score_wholesale. Dispatcher calculate_score(answers, niche_type)
+# выбирает ветку по полю `type` из Tilda-формы.
+BRIEFER_VERSION = "v2"
+
+# Имена ниш в URL — должны совпадать с PACKAGE_TO_TYPE в pain_mapper.prompts.
+NICHE_MANUFACTURING = "manufacturing"
+NICHE_LEGAL = "legal"
+NICHE_WHOLESALE = "wholesale"
+NICHE_SERVICES = "services"
+VALID_NICHE_TYPES = (NICHE_MANUFACTURING, NICHE_LEGAL, NICHE_WHOLESALE, NICHE_SERVICES)
 
 # Пакеты — должны совпадать с pain_mapper.runner.VALID_PACKAGES.
 PKG_SALES = "Авто-Сейлз"
@@ -90,11 +101,16 @@ def _contains_any(haystack: list[str], needles: tuple[str, ...]) -> bool:
     return any(any(n in h for n in needles) for h in haystack)
 
 
-def calculate_score(answers: dict[str, Any]) -> dict[str, Any]:
-    """Детерминированный скоринг боли по ответам Tilda-аудита.
+def _calculate_score_wholesale(answers: dict[str, Any]) -> dict[str, Any]:
+    """Детерминированный скоринг боли — ветка WHOLESALE (опт/снабжение, 46.*).
 
-    Изолированная функция: в Sprint 6+ заменяется на LLM-вызов без правок
-    в runner.py. Контракт фиксирован — см. docstring модуля.
+    Ниша Авто-Сейлз: поток входящих заявок, квалификация, КП. Это
+    исходная (Sprint 5) логика — ожидает старые ключи q1_channel,
+    q2_crm_time, q3_docs, q4_inventory, q5_scale, q6_managers.
+
+    С v2 (2026-05-19) переименована из публичной `calculate_score` —
+    вместо неё dispatcher `calculate_score(answers, niche_type)`.
+    Контракт возвращаемого dict сохранён — см. docstring модуля.
     """
     raw_answers = dict(answers)  # сырьё для будущего LLM, не меняем
 
@@ -264,39 +280,386 @@ def calculate_score(answers: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ─── helpers для новых веток ──────────────────────────────────────────────
+
+def _parse_number(value: Any) -> int:
+    """Извлечь первое число из строки. «более 50» → 50, «10-20» → 10.
+
+    Tilda присылает ответы input number / select как строки. Нам нужно
+    хотя бы порядок величины, точное значение не обязательно.
+    """
+    if value is None:
+        return 0
+    if isinstance(value, (int, float)):
+        return int(value)
+    s = str(value).strip().lower()
+    # «более N» → N
+    digits = ""
+    for ch in s:
+        if ch.isdigit():
+            digits += ch
+        elif digits:
+            break
+    return int(digits) if digits else 0
+
+
+def _build_result(
+    *,
+    score: int,
+    recommended_package: str | None,
+    urgency: str,
+    weighted_pains: list[tuple[int, str | None, str]],
+    raw_answers: dict[str, Any],
+    reasoning_extra: list[str] | None = None,
+) -> dict[str, Any]:
+    """Собрать стандартный return-dict для любой ветки скоринга.
+
+    Унифицирует сортировку болей, briefing_summary и reasoning — чтобы
+    4 ветки не дублировали этот код.
+    """
+    score = min(score, 10)
+
+    def _pain_sort_key(item: tuple[int, str | None, str]) -> tuple[int, int]:
+        w, pkg, _ = item
+        bonus = 1 if (recommended_package and pkg == recommended_package) else 0
+        return (-w, -bonus)
+
+    weighted_pains.sort(key=_pain_sort_key)
+    key_pains = [text for _, _, text in weighted_pains]
+
+    top_pain = "Аудит без явных болей"
+    if weighted_pains:
+        if recommended_package:
+            own = [p for p in weighted_pains if p[1] == recommended_package]
+            top_pain = own[0][2] if own else weighted_pains[0][2]
+        else:
+            top_pain = weighted_pains[0][2]
+
+    briefing_summary = (
+        f"Рекомендовано: {recommended_package}. Основная боль: {top_pain}"
+        if recommended_package
+        else f"Score={score}/10. {top_pain}"
+    )
+
+    reasoning_bits = [f"score={score}/10", f"urgency={urgency}"]
+    if recommended_package:
+        reasoning_bits.append(f"пакет по нише: {recommended_package}")
+    if reasoning_extra:
+        reasoning_bits.extend(reasoning_extra)
+    reasoning = "; ".join(reasoning_bits)
+
+    return {
+        "score": score,
+        "recommended_package": recommended_package,
+        "urgency": urgency,
+        "key_pains": key_pains,
+        "briefing_summary": briefing_summary,
+        "reasoning": reasoning,
+        "raw_answers": dict(raw_answers),
+        "version": BRIEFER_VERSION,
+    }
+
+
+# ─── _calculate_score_manufacturing ───────────────────────────────────────
+
+def _calculate_score_manufacturing(answers: dict[str, Any]) -> dict[str, Any]:
+    """Ветка production (28.*, 16.*, 25.*, 30.*, 31.*) — пакет Авто-Пилорама.
+
+    Ожидаемые ключи (см. NICHE_QUESTIONS['manufacturing']):
+        qm1_nomenclature        — int (кол-во позиций)
+        qm2_accounting          — str (1С / Excel / в голове / CRM)
+        qm3_hours_per_week      — int (часов на свод остатков)
+        qm4_deadlines_slip      — str (да/иногда/нет)
+        qm5_crm_erp             — str (название CRM/ERP или 'нет')
+    """
+    score = 0
+    pains: list[tuple[int, str | None, str]] = []
+    urgency = "low"
+
+    nomenclature = _parse_number(answers.get("qm1_nomenclature"))
+    accounting = str(answers.get("qm2_accounting") or "").lower()
+    hours_per_week = _parse_number(answers.get("qm3_hours_per_week"))
+    deadlines = str(answers.get("qm4_deadlines_slip") or "").lower()
+    crm_erp = str(answers.get("qm5_crm_erp") or "").lower()
+
+    # qm2 — учёт в Excel/в голове = серьёзная боль
+    if "excel" in accounting or "эксел" in accounting:
+        score += 2
+        pains.append((2, PKG_WAREHOUSE, "Учёт остатков ведётся в Excel"))
+    elif "голов" in accounting or "никак" in accounting or accounting in {"", "нет"}:
+        score += 3
+        pains.append((3, PKG_WAREHOUSE, "Учёт остатков не формализован («в голове»)"))
+        urgency = "medium"
+    elif "1с" in accounting or "crm" in accounting:
+        # Учёт есть, но если 1С не связана с цехом — проблема всё равно
+        score += 1
+        pains.append((1, PKG_WAREHOUSE, "Есть 1С/CRM, но возможен разрыв с цехом"))
+
+    # qm3 — часы на свод
+    if hours_per_week >= 10:
+        score += 3
+        pains.append((3, PKG_WAREHOUSE, f"≈{hours_per_week}ч/нед на свод остатков и закупки"))
+    elif hours_per_week >= 4:
+        score += 2
+        pains.append((2, PKG_WAREHOUSE, f"≈{hours_per_week}ч/нед на свод остатков"))
+    elif hours_per_week >= 1:
+        score += 1
+
+    # qm4 — срывы сроков
+    if "да" in deadlines or "часто" in deadlines or "регуляр" in deadlines:
+        score += 2
+        pains.append((2, PKG_WAREHOUSE, "Срывы сроков из-за нехватки материала в цехе"))
+        urgency = "high"
+    elif "иногда" in deadlines or "редко" in deadlines:
+        score += 1
+        pains.append((1, PKG_WAREHOUSE, "Иногда срывы сроков по материалам"))
+
+    # qm5 — нет ERP/CRM усиливает остальные боли
+    no_erp = "нет" in crm_erp or "никак" in crm_erp or crm_erp in {"", "—"}
+    if no_erp:
+        score += 1
+        pains.append((1, PKG_WAREHOUSE, "Нет единой ERP/CRM"))
+
+    # qm1 — много номенклатуры усиливает «есть кому платить»
+    if nomenclature >= 500:
+        score += 2
+    elif nomenclature >= 100:
+        score += 1
+
+    return _build_result(
+        score=score,
+        recommended_package=PKG_WAREHOUSE,
+        urgency=urgency,
+        weighted_pains=pains,
+        raw_answers=answers,
+        reasoning_extra=[
+            f"nomenclature={nomenclature}",
+            f"hours_per_week={hours_per_week}",
+        ],
+    )
+
+
+# ─── _calculate_score_legal ───────────────────────────────────────────────
+
+def _calculate_score_legal(answers: dict[str, Any]) -> dict[str, Any]:
+    """Ветка legal (69.*, 70.22) — пакет Авто-Юрист.
+
+    Ожидаемые ключи (см. NICHE_QUESTIONS['legal']):
+        ql1_docs_per_month       — int (договоров/актов в мес)
+        ql2_lawyers              — int (юристов/помощников)
+        ql3_minutes_per_doc      — int (мин на один договор)
+        ql4_doc_system           — str (1С-Офис / ЭДО / Битрикс / нет)
+        ql5_main_pain            — str (свободный текст)
+    """
+    score = 0
+    pains: list[tuple[int, str | None, str]] = []
+    urgency = "low"
+
+    docs = _parse_number(answers.get("ql1_docs_per_month"))
+    lawyers = _parse_number(answers.get("ql2_lawyers"))
+    minutes = _parse_number(answers.get("ql3_minutes_per_doc"))
+    system = str(answers.get("ql4_doc_system") or "").lower()
+    main_pain = str(answers.get("ql5_main_pain") or "").strip()
+
+    # ql1 × ql3 — общая нагрузка в часах/мес
+    total_hours = (docs * minutes) / 60 if docs and minutes else 0
+    if total_hours >= 40:
+        score += 3
+        pains.append((3, PKG_LEGAL, f"≈{int(total_hours)}ч/мес на типовые документы — нагрузка зашкаливает"))
+        urgency = "high"
+    elif total_hours >= 15:
+        score += 2
+        pains.append((2, PKG_LEGAL, f"≈{int(total_hours)}ч/мес на типовые документы"))
+    elif total_hours >= 5:
+        score += 1
+        pains.append((1, PKG_LEGAL, "Несколько часов в месяц на типовые документы"))
+
+    # ql3 — долго на один документ
+    if minutes >= 60:
+        score += 2
+        pains.append((2, PKG_LEGAL, f"≈{minutes}мин на один договор — много ручной работы"))
+    elif minutes >= 30:
+        score += 1
+
+    # ql4 — нет системы
+    if "нет" in system or "никак" in system or system in {"", "—"}:
+        score += 2
+        pains.append((2, PKG_LEGAL, "Нет ЭДО/документной системы"))
+
+    # ql2 — масштаб команды
+    if lawyers >= 5:
+        score += 2
+    elif lawyers >= 2:
+        score += 1
+
+    # ql5 — упоминание ключевых слов
+    if main_pain:
+        if any(w in main_pain.lower() for w in ("ошибк", "правк", "версии", "хаос")):
+            score += 1
+            pains.append((1, PKG_LEGAL, f"Боль: «{main_pain[:80]}»"))
+
+    return _build_result(
+        score=score,
+        recommended_package=PKG_LEGAL,
+        urgency=urgency,
+        weighted_pains=pains,
+        raw_answers=answers,
+        reasoning_extra=[
+            f"docs={docs}",
+            f"lawyers={lawyers}",
+            f"min/doc={minutes}",
+        ],
+    )
+
+
+# ─── _calculate_score_services ────────────────────────────────────────────
+
+def _calculate_score_services(answers: dict[str, Any]) -> dict[str, Any]:
+    """Ветка services (всё остальное) — пакет Авто-Сервис.
+
+    Ожидаемые ключи (см. NICHE_QUESTIONS['services']):
+        qs1_requests_per_day    — int (обращений в день)
+        qs2_booking             — str (где запись: блокнот/CRM/Yclients)
+        qs3_admin_call_time     — int (часов/нед на «когда готово»)
+        qs4_repeat_clients      — str (работает с повторными: да/нет)
+        qs5_booking_system      — str (CRM-система)
+    """
+    score = 0
+    pains: list[tuple[int, str | None, str]] = []
+    urgency = "low"
+
+    requests = _parse_number(answers.get("qs1_requests_per_day"))
+    booking = str(answers.get("qs2_booking") or "").lower()
+    call_hours = _parse_number(answers.get("qs3_admin_call_time"))
+    repeat = str(answers.get("qs4_repeat_clients") or "").lower()
+    system = str(answers.get("qs5_booking_system") or "").lower()
+
+    # qs2 — где ведётся запись
+    if "блокнот" in booking or "тетрад" in booking or booking in {"", "никак", "нет"}:
+        score += 3
+        pains.append((3, PKG_SERVICE, "Запись ведётся в блокноте/никак"))
+        urgency = "high"
+    elif "инст" in booking or "директ" in booking or "what" in booking or "телеграм" in booking:
+        score += 2
+        pains.append((2, PKG_SERVICE, "Запись в мессенджерах/Инсте — теряется"))
+    elif "yclients" in booking or "crm" in booking:
+        score += 1
+
+    # qs3 — время админа на звонки
+    if call_hours >= 10:
+        score += 2
+        pains.append((2, PKG_SERVICE, f"Админ тратит ≈{call_hours}ч/нед на звонки «когда готово»"))
+    elif call_hours >= 4:
+        score += 1
+        pains.append((1, PKG_SERVICE, f"Админ тратит ≈{call_hours}ч/нед на статус-звонки"))
+
+    # qs4 — повторные клиенты + qs2 без CRM = упущенный LTV
+    works_with_repeat = "да" in repeat or "работа" in repeat
+    no_system = "нет" in system or "никак" in system or system in {"", "—"}
+    if works_with_repeat and no_system:
+        score += 3
+        pains.append((3, PKG_SERVICE, "Работают с повторными клиентами без напоминаний"))
+        if urgency == "low":
+            urgency = "medium"
+    elif works_with_repeat:
+        score += 1
+
+    # qs1 — поток клиентов
+    if requests >= 30:
+        score += 2
+    elif requests >= 10:
+        score += 1
+
+    return _build_result(
+        score=score,
+        recommended_package=PKG_SERVICE,
+        urgency=urgency,
+        weighted_pains=pains,
+        raw_answers=answers,
+        reasoning_extra=[
+            f"requests/day={requests}",
+            f"call_hours/wk={call_hours}",
+        ],
+    )
+
+
+# ─── Публичный dispatcher ─────────────────────────────────────────────────
+
+def calculate_score(
+    answers: dict[str, Any], niche_type: str | None = None,
+) -> dict[str, Any]:
+    """Dispatcher: выбирает ветку скоринга по `niche_type`.
+
+    `niche_type` приходит из поля Tilda-формы `type` (см. `_extract_audit_submission`
+    в backend/api/webhooks.py). Если не задан или невалидный — fallback на
+    wholesale, чтобы старые анкеты (без type-поля) продолжали работать.
+
+    Это публичная функция; раньше она была одной большой реализацией под
+    Авто-Сейлз. С v2 переименована в `_calculate_score_wholesale`,
+    остальные 3 ветки — рядом.
+    """
+    if niche_type == NICHE_MANUFACTURING:
+        return _calculate_score_manufacturing(answers)
+    if niche_type == NICHE_LEGAL:
+        return _calculate_score_legal(answers)
+    if niche_type == NICHE_SERVICES:
+        return _calculate_score_services(answers)
+    # wholesale (или unknown / None) — старая логика. Это поведение
+    # сознательное: если Tilda почему-то не прислала `type`, лучше
+    # отработать по старым ключам, чем вернуть score=0.
+    return _calculate_score_wholesale(answers)
+
+
 # ════════════════════════════════════════════════════════════════════════
 # Авто-письма
 # ════════════════════════════════════════════════════════════════════════
 
 
+def _format_full_greeting(lead: Lead) -> str:
+    """«Имя Отчество, добрый день.» при наличии ФИО, иначе «Здравствуйте.».
+
+    Та же логика, что в Pain-Mapper v9 (см. prompts.format_greeting),
+    чтобы голос Briefed/UnderQualified-писем совпадал с pitch.
+    """
+    parts = (lead.fio_director or "").strip().split()
+    if len(parts) >= 3:
+        return f"{parts[1]} {parts[2]}, добрый день."
+    if len(parts) == 2:
+        return f"{parts[1]}, добрый день."
+    return "Здравствуйте."
+
+
 def _build_email_for_briefed(lead: Lead, briefing: dict[str, Any]) -> tuple[str, str]:
     """Тёплое письмо клиенту, прошедшему квалификацию.
 
-    Используется sender_name из настроек — не выдумываем.
+    Стиль v9 (2026-05-19): коллега-предприниматель, без штампов
+    «На связи …, основатель» и «с заботой о вашем бизнесе». Подпись —
+    sender_name + sender_company. Без названия внутреннего пакета
+    («Авто-Юрист» и пр.) — описанием боли, не ярлыком.
     """
-    name = (lead.fio_director or "").split()[1] if (lead.fio_director and len(lead.fio_director.split()) >= 3) else None
-    greeting = f"Здравствуйте, {name}!" if name else "Здравствуйте!"
-
-    pkg = briefing.get("recommended_package")
-    pkg_line = (
-        f"По вашим ответам это пакет «{pkg}» — он закрывает основную боль:\n— {briefing['key_pains'][0]}.\n\n"
-        if pkg and briefing.get("key_pains")
-        else ""
-    )
+    greeting = _format_full_greeting(lead)
+    top_pain = briefing["key_pains"][0] if briefing.get("key_pains") else None
+    pain_line = f"Основная точка, где видна экономия: {top_pain}.\n\n" if top_pain else ""
 
     body = (
         f"{greeting}\n\n"
-        f"Спасибо, что прошли экспресс-диагностику. Беру в работу.\n\n"
-        f"{pkg_line}"
-        f"В течение 1 рабочего дня я пришлю первичный расчёт ROI и план MVP — "
-        f"что именно автоматизируем, в какие сроки, на каких этапах нужны ваши "
-        f"данные.\n\n"
-        f"Чек-лист подготовки к встрече (5 минут):\n"
-        f"1. Соберите 3-5 типовых заявок за последний месяц — посмотрим, где теряется время.\n"
-        f"2. Найдите доступ к CRM (или Excel/таблице с заявками) — нужны цифры, не догадки.\n"
-        f"3. Подумайте, кто из менеджеров будет «амбассадором» внедрения — без него любая автоматизация буксует.\n\n"
-        f"На связи {settings.sender_name}, {settings.sender_role}.\n"
-        f"{settings.pitch_signature}"
+        f"Спасибо за ответы — я их посмотрел. По цифрам видно, что точка "
+        f"для быстрого внедрения у вас есть.\n\n"
+        f"{pain_line}"
+        f"В течение 1 рабочего дня пришлю первичный расчёт ROI и план MVP: "
+        f"что автоматизируем в первую очередь, в какие сроки и что нужно "
+        f"с вашей стороны.\n\n"
+        f"Пока готовлю — короткий чек-лист, чтобы наш созвон/переписка "
+        f"прошли по делу:\n"
+        f"1. Соберите 3-5 типовых заявок (или документов) за последний месяц — "
+        f"посмотрим, где теряется время.\n"
+        f"2. Найдите доступ к CRM/Excel с цифрами — нужны факты, не догадки.\n"
+        f"3. Подумайте, кто из команды будет «амбассадором» внедрения — без "
+        f"внутреннего человека любая автоматизация буксует.\n\n"
+        f"Если будут вопросы — я на связи здесь, в почте.\n\n"
+        f"С уважением,\n"
+        f"{settings.sender_name}\n"
+        f"{settings.sender_company}"
     )
     subject = "Принял ваши ответы — готовлю расчёт"
     return subject, body
@@ -305,32 +668,33 @@ def _build_email_for_briefed(lead: Lead, briefing: dict[str, Any]) -> tuple[str,
 def _build_email_for_under_qualified(lead: Lead, briefing: dict[str, Any]) -> tuple[str, str]:
     """Вежливое письмо клиенту, не прошедшему квалификацию.
 
-    Сохраняем репутацию: даём полезный чек-лист, не закрываем дверь.
+    v9-стиль. Сохраняем репутацию: даём полезный чек-лист, не закрываем
+    дверь. Никаких имён пакетов в теле — описанием.
     """
-    name = (lead.fio_director or "").split()[1] if (lead.fio_director and len(lead.fio_director.split()) >= 3) else None
-    greeting = f"Здравствуйте, {name}!" if name else "Здравствуйте!"
+    greeting = _format_full_greeting(lead)
 
     body = (
         f"{greeting}\n\n"
-        f"Спасибо за ответы. По диагностике видно, что у вас сейчас нет явной "
-        f"точки, где AI-агенты дадут быструю окупаемость — мы не сможем "
-        f"гарантировать вам результат за 1-2 месяца, как обычно делаем.\n\n"
-        f"Чтобы это время не пропало впустую, вот короткий чек-лист "
-        f"самопроверки на ближайшие 6 месяцев — он поможет понять, когда "
-        f"автоматизация станет выгодной:\n\n"
-        f"1. Замерьте, сколько менеджеры тратят на ручной ввод в CRM каждый день. "
-        f"Если суммарно >2 часов — это уже окупаемая автоматизация.\n"
+        f"Спасибо за ответы. По вашим цифрам не вижу точки, где AI-агенты "
+        f"дали бы быструю окупаемость в ближайшие 1-2 месяца — а строить "
+        f"проект без понятной отдачи я не возьмусь.\n\n"
+        f"Чтобы это время не пропало впустую, оставлю короткий чек-лист "
+        f"самопроверки на ближайшие 6 месяцев — он поможет поймать момент, "
+        f"когда автоматизация станет выгодной:\n\n"
+        f"1. Замерьте, сколько ваши менеджеры тратят на ручной ввод в CRM каждый "
+        f"день. Если суммарно >2 часов — это уже окупаемая автоматизация.\n"
         f"2. Посчитайте, сколько договоров/КП/актов готовится вручную в месяц. "
-        f"От 30 документов — пора смотреть в сторону «Авто-Юриста».\n"
-        f"3. Поговорите с менеджерами, сколько заявок «теряется» в WhatsApp/звонках. "
-        f"Если >10% — это деньги, которые лежат на столе.\n\n"
+        f"От 30 документов в месяц — пора возвращаться.\n"
+        f"3. Поговорите с менеджерами, сколько заявок «теряется» в WhatsApp/"
+        f"звонках. Если >10% — это деньги, которые лежат на столе.\n\n"
         f"Когда любая из этих метрик уйдёт «в красную зону» — возвращайтесь, "
         f"посчитаем ROI повторно. Я сохраню ваш контакт и сам напишу через "
         f"6 месяцев, если не дадите знать раньше.\n\n"
-        f"На связи {settings.sender_name}, {settings.sender_role}.\n"
-        f"{settings.pitch_signature}"
+        f"С уважением,\n"
+        f"{settings.sender_name}\n"
+        f"{settings.sender_company}"
     )
-    subject = "Спасибо за диагностику — чек-лист подготовки"
+    subject = "Спасибо за диагностику — чек-лист самопроверки"
     return subject, body
 
 
@@ -377,13 +741,18 @@ def process_audit(
     inn: str,
     raw_answers: dict[str, Any],
     submitted_at: str | None = None,
+    niche_type: str | None = None,
 ) -> dict[str, Any]:
     """Обработать одну submission аудита.
+
+    `niche_type` (v2, 2026-05-19) — manufacturing/legal/wholesale/services.
+    Приходит из поля Tilda-формы `type`; webhook прокидывает в эту функцию.
+    Если None — fallback на wholesale (старая логика, для backwards-compat).
 
     Поток:
       1. Найти лид по ИНН (если нет — вернуть lead_not_found).
       2. Идемпотентность: дедуп по (inn, submitted_at).
-      3. calculate_score(raw_answers) → briefing.
+      3. calculate_score(raw_answers, niche_type) → briefing.
       4. Определить новую стадию (BRIEFED/UNDER_QUALIFIED). Терминальные стадии
          не трогаем.
       5. Записать audit_submissions[] и briefer_verdict в enrichment.
@@ -414,7 +783,7 @@ def process_audit(
             "briefing": (lead.enrichment or {}).get("briefer_verdict"),
         }
 
-    briefing = calculate_score(raw_answers)
+    briefing = calculate_score(raw_answers, niche_type=niche_type)
 
     # Решение по стадии
     new_stage: LeadStage | None = None
@@ -490,8 +859,12 @@ async def process_audit_async(
     inn: str,
     raw_answers: dict[str, Any],
     submitted_at: str | None = None,
+    niche_type: str | None = None,
 ) -> dict[str, Any]:
     """Async-обёртка для вызова из webhook'а.
+
+    `niche_type` (v2, 2026-05-19) — manufacturing/legal/wholesale/services;
+    webhook извлекает из поля Tilda-формы `type` и передаёт сюда.
 
     Делает то же, что process_audit, но письмо шлёт через `await` без
     asyncio.run — корректно для FastAPI-контекста.
@@ -513,7 +886,7 @@ async def process_audit_async(
             "briefing": (lead.enrichment or {}).get("briefer_verdict"),
         }
 
-    briefing = calculate_score(raw_answers)
+    briefing = calculate_score(raw_answers, niche_type=niche_type)
 
     new_stage: LeadStage | None = None
     if lead.stage not in TERMINAL_STAGES:

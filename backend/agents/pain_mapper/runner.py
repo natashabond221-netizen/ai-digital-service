@@ -34,7 +34,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from backend.agents.hunter.scorer import compute_score
 from backend.agents.hunter.scoring_config import WEIGHTS_VERSION_V2
-from backend.agents.pain_mapper.prompts import SYSTEM_PROMPT, build_user_prompt
+from backend.agents.pain_mapper.prompts import (
+    PACKAGE_TO_TYPE,
+    SYSTEM_PROMPT,
+    build_user_prompt,
+)
 from backend.core.llm_router import router as llm_router
 from backend.core.settings import settings
 from backend.db.models import Lead, LeadStage
@@ -60,7 +64,12 @@ LLM_SKIP_THRESHOLD = 30
 # security-note и signature: их роль перешла в LLM-промпт + подпись.
 # 4 ниши (production/legal/wholesale/services) определяются по package_hint.
 # Кэш v8 инвалидируется — старые pitch'и в стиле «На связи Михаил…».
-PAIN_MAPPER_VERSION = "v9"
+# v9.1 (2026-05-19): ROI-URL получает дополнительный параметр
+# `&type=<niche>` (manufacturing/legal/wholesale/services) — Tilda-страница
+# по этому параметру показывает блок вопросов под конкретную нишу. Без
+# параметра клиент видит дефолтные продажные вопросы — недопустимо для
+# производственника. Кэш v9 инвалидируется только из-за изменения URL.
+PAIN_MAPPER_VERSION = "v9.1"
 DEFAULT_TOP_N = 5
 DEFAULT_CONCURRENCY = 2
 LLM_TASK_TYPE = "analyst"
@@ -143,20 +152,24 @@ def _parse_llm_json(raw: str) -> dict[str, Any] | None:
 VALID_ANGLES = ("personal", "vacancy_focus", "pain_focus", "soft_pitch")
 
 
-def _personalize_url(body: str, inn: str) -> str:
-    """Добавить ?utm_inn=<inn>&utm_source=ai_sdr к ROI-ссылке в теле pitch.
+def _personalize_url(body: str, inn: str, package: str | None = None) -> str:
+    """Добавить ?utm_inn=<inn>&utm_source=ai_sdr&type=<niche> к ROI-ссылке.
 
-    Зачем: Tilda ROI-вебхук (`POST /webhooks/roi-tilda`) привязывает заявку
-    к лиду по `inn`. Без этого мы не знаем, какой лид зашёл в калькулятор,
-    и стадия не поднимется.
+    Зачем:
+    - `utm_inn` — Tilda audit-webhook привязывает ответы анкеты к лиду.
+      Без этого мы не знаем, кто заполнил.
+    - `type` (v9.1, 2026-05-19) — Tilda-страница содержит 4 блока вопросов
+      (manufacturing/legal/wholesale/services). JS на странице читает
+      `?type=…` и показывает только нужный блок. Без параметра клиент
+      попадает на дефолтный блок (production) и видит вопросы не своей
+      ниши — это разрушает доверие за 10 секунд.
 
     Поведение:
-    - Если в body встречается базовый ROI-URL (точно settings.roi_calculator_url) —
-      заменяем его на URL с `utm_inn`. Идемпотентно: если `utm_inn` уже
-      присутствует, body возвращается без изменений.
-    - Если URL в body нет (LLM не вставил, или его варианту нечего) — body
-      возвращается без изменений. _decorate_body отдельно следит за тем,
-      чтобы URL всегда оказался в теле перед security note.
+    - Если в body встречается базовый ROI-URL — дописываем все три параметра.
+    - Идемпотентно: если `utm_inn=` уже присутствует, body не меняется
+      (повторное декорирование, например при перечитывании из кэша).
+    - Если `package` неизвестен или не маппится — `type` НЕ добавляется,
+      клиент попадает на дефолтный блок Tilda (production).
     """
     base_url = settings.roi_calculator_url.strip()
     if not base_url or not inn:
@@ -166,7 +179,11 @@ def _personalize_url(body: str, inn: str) -> str:
     if base_url not in body:
         return body
     sep = "&" if "?" in base_url else "?"
-    personalized = f"{base_url}{sep}utm_inn={inn}&utm_source=ai_sdr"
+    suffix = f"utm_inn={inn}&utm_source=ai_sdr"
+    niche_type = PACKAGE_TO_TYPE.get(package or "")
+    if niche_type:
+        suffix += f"&type={niche_type}"
+    personalized = f"{base_url}{sep}{suffix}"
     return body.replace(base_url, personalized)
 
 
@@ -186,12 +203,15 @@ def _decorate_body(body: str) -> str:
     return (body or "").strip()
 
 
-def _validate_variants(raw: Any, inn: str) -> list[dict[str, str]]:
+def _validate_variants(
+    raw: Any, inn: str, package: str | None = None,
+) -> list[dict[str, str]]:
     """Нормализовать массив вариантов: только валидные углы, чистые строки.
 
-    Тело каждого варианта проходит `_decorate_body` (security note + signature)
-    и `_personalize_url` (вшивает `?utm_inn=<inn>` в ROI-ссылку — Tilda-вебхук
-    привязывает заявку к лиду по этому параметру).
+    Тело каждого варианта проходит `_decorate_body` (с v9 no-op) и
+    `_personalize_url` (вшивает `?utm_inn=<inn>&type=<niche>` в ROI-ссылку).
+    Параметр `type` берётся из `package` через PACKAGE_TO_TYPE — нужен,
+    чтобы Tilda показала клиенту вопросы своей ниши.
     """
     if not isinstance(raw, list):
         return []
@@ -212,7 +232,7 @@ def _validate_variants(raw: Any, inn: str) -> list[dict[str, str]]:
         cleaned.append({
             "angle": angle,
             "subject": subject,
-            "body": _personalize_url(decorated, inn),
+            "body": _personalize_url(decorated, inn, package=package),
         })
     return cleaned
 
@@ -228,7 +248,9 @@ def _validate_verdict_payload(payload: dict[str, Any], inn: str) -> dict[str, An
     if package not in VALID_PACKAGES:
         package = None  # модель выдумала пятый пакет — None
 
-    variants = _validate_variants(payload.get("variants"), inn)
+    # package передаём в _validate_variants — оттуда в _personalize_url
+    # подмешает &type=<niche> к Tilda-URL.
+    variants = _validate_variants(payload.get("variants"), inn, package=package)
 
     # Для UI/API совместимости: первый вариант (vacancy_focus в идеале) →
     # в плоские pitch_subject/pitch_body. Старые поля от модели (если она
