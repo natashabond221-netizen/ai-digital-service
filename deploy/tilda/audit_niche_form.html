@@ -4,9 +4,14 @@
   Куда вставить:
     1. На Tilda-странице audit добавь блок T123 (HTML).
     2. Скопируй ВСЁ содержимое этого файла внутрь блока T123.
-    3. В настройках страницы Tilda пропиши webhook на сохранение формы:
-         POST https://api.aidigitalservice.ru/webhooks/audit-tilda?token=<AUDIT_WEBHOOK_SECRET>
-    4. «Опубликовать всё» (не просто «Сохранить» — иначе HTML не зальётся).
+    3. В <form action="..."> ниже замени строку __PASTE_AUDIT_WEBHOOK_SECRET__
+       на реальное значение AUDIT_WEBHOOK_SECRET из /etc/ai-sdr/.env
+       (значение не коммитим в репо — секрет).
+    4. ВАЖНО: эта форма шлёт POST напрямую на backend, минуя Tilda-webhook.
+       Стандартный Tilda-webhook (Настройки → Формы → Webhook) на HTML-блоки
+       НЕ срабатывает — он работает только для блоков Tilda-форм (T754/T830).
+       Поэтому action= формы должен содержать полный URL с токеном.
+    5. «Опубликовать всё» (не просто «Сохранить» — иначе HTML не зальётся).
 
   Как это работает:
     - URL содержит ?type=manufacturing|legal|wholesale|services и ?utm_inn=<INN>
@@ -75,7 +80,7 @@
 
 <form class="audit-form" id="auditForm"
       method="POST"
-      action="https://api.aidigitalservice.ru/webhooks/audit-tilda">
+      action="https://api.aidigitalservice.ru/webhooks/audit-tilda?token=__PASTE_AUDIT_WEBHOOK_SECRET__">
 
   <!-- Hidden-поля: подставляются JS из URL -->
   <input type="hidden" name="utm_inn" id="hidden_inn" value="">
@@ -196,6 +201,13 @@
   </div>
 
   <button type="submit" class="submit-btn">Получить расчёт</button>
+  <div id="auditThanks" style="display:none; padding:24px; background:#e8f5e9; border-radius:8px; margin-top:20px;">
+    Спасибо за ответы! Я их посмотрю и пришлю расчёт ROI и план MVP
+    на вашу почту в течение 1 рабочего дня.
+  </div>
+  <div id="auditError" style="display:none; padding:16px; background:#ffebee; border-radius:8px; margin-top:20px; color:#b71c1c;">
+    Что-то пошло не так. Попробуйте ещё раз или напишите мне в почту.
+  </div>
 </form>
 
 <script>
@@ -219,5 +231,39 @@
     var nb = blocks[i];
     nb.setAttribute('data-active', nb.getAttribute('data-niche') === type ? 'true' : 'false');
   }
+
+  // Перехватываем submit формы: шлём fetch, чтобы не редиректить
+  // пользователя на JSON-ответ webhook'а. При успехе показываем «Спасибо»,
+  // при ошибке — сообщение об ошибке.
+  var form = document.getElementById('auditForm');
+  var thanks = document.getElementById('auditThanks');
+  var errBox = document.getElementById('auditError');
+  form.addEventListener('submit', function(ev) {
+    ev.preventDefault();
+    errBox.style.display = 'none';
+
+    var fd = new FormData(form);
+    // submitted_at — ISO timestamp UTC, нужен для дедупа в Briefer
+    fd.append('submitted_at', new Date().toISOString());
+
+    var btn = form.querySelector('.submit-btn');
+    btn.disabled = true;
+    btn.textContent = 'Отправляю…';
+
+    fetch(form.action, { method: 'POST', body: fd })
+      .then(function(r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        form.querySelectorAll('.niche-block, .submit-btn').forEach(function(el) {
+          el.style.display = 'none';
+        });
+        thanks.style.display = 'block';
+      })
+      .catch(function(e) {
+        errBox.style.display = 'block';
+        btn.disabled = false;
+        btn.textContent = 'Получить расчёт';
+        console.error('audit submit failed:', e);
+      });
+  });
 })();
 </script>
