@@ -461,24 +461,55 @@ async def process_reply(
 
 
 def _build_audit_invite_email(lead: Lead) -> tuple[str, str]:
-    """Тёплое письмо с приглашением на Tilda-аудит.
+    """Тёплое письмо с приглашением на Tilda-аудит (лидмагнит #2).
 
     Используется при первой классификации REPLIED_HOT — лид сказал «интересно»,
     дальше нужно собрать 5-7 ответов через форму, чтобы Briefer выбрал пакет.
-    """
-    name = (lead.fio_director or "").split()[1] if (lead.fio_director and len(lead.fio_director.split()) >= 3) else None
-    greeting = f"Здравствуйте, {name}!" if name else "Здравствуйте!"
 
-    audit_link = f"{settings.audit_url}?utm_inn={lead.inn}&utm_source=ai_sdr"
+    v9.2 (2026-05-19): ссылка подписана HMAC (audit_signing) и содержит
+    `&type=<niche>`. niche берётся из enrichment.pain_verdict.package
+    (определён Pain-Mapper'ом). Если package неизвестен — ссылка идёт
+    без подписи, webhook её отклонит (см. /webhooks/audit-tilda).
+    Стиль текста v9: коллега-предприниматель, без «На связи…» и лозунгов.
+    """
+    from backend.agents.pain_mapper.prompts import PACKAGE_TO_TYPE
+    from backend.core.audit_signing import sign as sign_audit_url
+
+    # Приветствие «Имя Отчество, добрый день» (3+ слов в ФИО)
+    parts = (lead.fio_director or "").strip().split()
+    if len(parts) >= 3:
+        greeting = f"{parts[1]} {parts[2]}, добрый день."
+    elif len(parts) == 2:
+        greeting = f"{parts[1]}, добрый день."
+    else:
+        greeting = "Здравствуйте."
+
+    # Подписываем audit-URL: utm_inn + type + exp + sig
+    package = (lead.enrichment or {}).get("pain_verdict", {}).get("package")
+    niche_type = PACKAGE_TO_TYPE.get(package or "")
+    base = f"{settings.audit_url}?utm_inn={lead.inn}&utm_source=ai_sdr"
+    if niche_type:
+        try:
+            exp, sig = sign_audit_url(lead.inn, niche_type)
+            audit_link = f"{base}&type={niche_type}&exp={exp}&sig={sig}"
+        except RuntimeError as exc:
+            logger.error("Replies: не подписал audit-invite для {}: {}", lead.inn, exc)
+            audit_link = base  # без подписи, webhook откажет — но письмо доставим
+    else:
+        logger.warning("Replies: package неизвестен для {}, audit-link без подписи", lead.inn)
+        audit_link = base
+
     body = (
         f"{greeting}\n\n"
-        f"Спасибо за интерес! Чтобы подготовить расчёт под ваш бизнес, "
+        f"Спасибо за интерес. Чтобы подготовить расчёт под ваш бизнес, "
         f"а не общий шаблон, мне нужны короткие ответы по текущим процессам — "
-        f"5-7 вопросов, 5 минут:\n\n"
+        f"5 вопросов, 5 минут:\n\n"
         f"{audit_link}\n\n"
-        f"После этого я пришлю первичный план и ROI-расчёт.\n\n"
-        f"На связи {settings.sender_name}, {settings.sender_role}.\n"
-        f"{settings.pitch_signature}"
+        f"После этого пришлю первичный план и ROI-расчёт.\n\n"
+        f"Если будут вопросы — я на связи здесь, в почте.\n\n"
+        f"С уважением,\n"
+        f"{settings.sender_name}\n"
+        f"{settings.sender_company}"
     )
     subject = "Готов подготовить расчёт — нужно 5 минут вашего времени"
     return subject, body

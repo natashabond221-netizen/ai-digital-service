@@ -99,8 +99,10 @@ def _extract_submission(data: dict[str, Any]) -> dict[str, Any]:
     Tilda передаёт произвольный набор полей формы. Зашитых обязательных два:
       - inn (или utm_inn) — иначе нечего привязывать.
       - submitted_at — ставим сейчас, если не пришло.
-    Всё остальное (ответы калькулятора, контакты) кладём в `answers` как есть —
-    схему калькулятора пока не фиксируем, она пойдёт меняться вместе с Tilda.
+    `type` (v9.2, 2026-05-19) — niche (manufacturing/legal/wholesale/services).
+    Используется для подписи HMAC и для возможной аналитики «какая ниша
+    лучше конвертит».
+    Всё остальное (ответы калькулятора, контакты) кладём в `answers` как есть.
     """
     inn = (data.get("inn") or data.get("utm_inn") or "").strip()
     if not inn or not inn.isdigit() or len(inn) not in (10, 12):
@@ -108,6 +110,10 @@ def _extract_submission(data: dict[str, Any]) -> dict[str, Any]:
 
     submitted_at = data.get("submitted_at") or datetime.now(timezone.utc).isoformat()
     wants_meeting = str(data.get("wants_meeting", "")).lower() in ("1", "true", "yes", "on")
+
+    niche_type = (data.get("type") or "").strip().lower() or None
+    if niche_type not in (None, "manufacturing", "legal", "wholesale", "services"):
+        niche_type = None
 
     # computed_roi_rub приходит из Tilda-калькулятора, число в рублях.
     raw_roi = data.get("computed_roi_rub")
@@ -119,7 +125,8 @@ def _extract_submission(data: dict[str, Any]) -> dict[str, Any]:
     # Ответы пользователя — всё, что не служебное.
     SERVICE_KEYS = {
         "inn", "utm_inn", "submitted_at", "wants_meeting",
-        "computed_roi_rub", "tildaspec",
+        "computed_roi_rub", "tildaspec", "type",
+        "exp", "sig",  # HMAC-подпись, проверяется webhook'ом
     }
     answers = {k: v for k, v in data.items() if k not in SERVICE_KEYS}
 
@@ -128,6 +135,7 @@ def _extract_submission(data: dict[str, Any]) -> dict[str, Any]:
         "submitted_at": submitted_at,
         "wants_meeting": wants_meeting,
         "computed_roi_rub": computed_roi_rub,
+        "niche_type": niche_type,
         "answers": answers,
     }
 
@@ -140,28 +148,56 @@ async def roi_tilda_webhook(
     request: Request,
     db: Session = Depends(get_db),
 ) -> RoiSubmissionOut:
-    """Webhook Tilda-формы ROI-калькулятора.
+    """Webhook Tilda-формы ROI-калькулятора (лидмагнит #1).
 
-    HMAC-проверка: если `TILDA_WEBHOOK_SECRET` задан в .env — обязательная,
-    несовпадение → 401. Если не задан — принимаем без подписи и логируем
-    warning (MVP-режим, нужен пока Tilda-форма шлёт фиксированный header
-    без настоящего HMAC; включим обратно после деплоя backend в прод).
+    Защита (v9.2, 2026-05-19): HMAC-подпись URL (тот же механизм, что
+    /webhooks/audit-tilda). Старая защита через X-Tilda-Signature header
+    (HMAC от body) выключена — Tilda HTML-блоки header'ы передать не могут.
+    Pain-Mapper при генерации pitch подписывает (inn, niche_type, exp)
+    и кладёт &exp=&sig= в URL. Tilda-форма передаёт эти поля в submission,
+    webhook проверяет.
+
+    Probe `test=test` от Tilda пропускается без проверки подписи.
     """
+    if not settings.audit_hmac_secret:
+        logger.error("ROI webhook: AUDIT_HMAC_SECRET не задан, endpoint выключен")
+        raise HTTPException(status_code=503, detail="roi_webhook_not_configured")
+
     raw_body, data = await _parse_payload(request)
 
-    if settings.tilda_webhook_secret:
-        signature = request.headers.get("x-tilda-signature")
-        if not _verify_signature(raw_body, signature):
-            logger.warning("Tilda webhook: invalid signature, body_len={}", len(raw_body))
-            raise HTTPException(status_code=401, detail="invalid_signature")
-    else:
-        logger.warning(
-            "Tilda webhook: TILDA_WEBHOOK_SECRET не задан, принимаю без подписи "
-            "(MVP-режим). Не оставлять так в проде."
-        )
+    # Tilda probe-маркер при сохранении webhook'а
+    if data.get("test") == "test" and len(data) <= 2:
+        logger.info("ROI webhook: Tilda probe (test=test) — отвечаем 200")
+        return RoiSubmissionOut(status="probe_ok", inn=None)
 
     submission = _extract_submission(data)
     inn = submission["inn"]
+    niche_type = submission.get("niche_type")
+
+    # niche_type обязателен для подписи (Pain-Mapper всегда его кладёт
+    # вместе с exp/sig). Если отсутствует — это submission с подделанного
+    # URL без подписи → 403.
+    if not niche_type:
+        logger.warning("ROI webhook: niche_type отсутствует, inn={}", inn)
+        raise HTTPException(status_code=403, detail="signature_required")
+
+    sig = (data.get("sig") or request.query_params.get("sig") or "").strip()
+    exp_raw = (data.get("exp") or request.query_params.get("exp") or "").strip()
+    try:
+        exp = int(exp_raw) if exp_raw else 0
+    except ValueError:
+        exp = 0
+
+    from backend.core.audit_signing import verify as verify_sig
+    ok, reason = verify_sig(inn=inn, niche_type=niche_type, exp=exp, sig=sig)
+    if not ok:
+        logger.warning(
+            "ROI webhook: подпись отклонена (inn={}, niche={}, reason={})",
+            inn, niche_type, reason,
+        )
+        if reason == "expired":
+            raise HTTPException(status_code=410, detail="link_expired")
+        raise HTTPException(status_code=403, detail="signature_invalid")
 
     lead = db.get(Lead, inn)
     if lead is None:

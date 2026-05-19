@@ -1,0 +1,339 @@
+<!--
+  ROI-калькулятор Tilda — ЛИДМАГНИТ #1 (корневая страница, v9.2, 2026-05-19).
+
+  Куда вставить:
+    1. На корневой Tilda-странице start-nascent-ram.tilda.ws/ удали старый
+       блок с продажной формой («маржа», «КП», «конверсия»).
+    2. На его место добавь блок T123 (HTML-код).
+    3. Скопируй ВСЁ содержимое этого файла в блок T123. Никаких секретов
+       вставлять не нужно — токенов в HTML нет.
+    4. «Опубликовать всё» (не просто «Сохранить»).
+
+  Логика воронки:
+    Этот калькулятор — ПЕРВЫЙ лидмагнит. Цель — заинтересовать, не получить
+    полный аудит. 3 простых вопроса, JS считает потенциальную экономию
+    прямо на странице. После расчёта показывается результат и кнопка
+    «Мне интересно — обсудим». Submit отправляется на /webhooks/roi-tilda
+    с флагом wants_meeting=true → стадия лида MEETING_REQUESTED.
+
+    Полный аудит (5 вопросов) — на отдельной странице /audit, туда
+    клиент попадает только после первого ответа на pitch (см. replies/runner.py).
+
+  Безопасность:
+    Pain-Mapper подписывает URL: ?utm_inn=X&type=Y&exp=Z&sig=W
+    JS форвардит exp+sig в POST-payload. Webhook проверяет подпись.
+    Секрет (audit_hmac_secret) живёт только на backend.
+
+  Backend-контракт:
+    POST /webhooks/roi-tilda ожидает:
+      utm_inn        — ИНН лида (10 или 12 цифр)
+      type           — manufacturing | legal | wholesale | services
+      exp, sig       — HMAC-подпись (тот же механизм, что audit-tilda)
+      wants_meeting  — "true" если клиент жмёт «Мне интересно»
+      computed_roi_rub — посчитанный JS-ом потенциальный месячный ROI
+      qr1_*, qr2_*, qr3_* — три ответа на калькулятор (по нише)
+-->
+
+<style>
+  .niche-block { display: none; }
+  .niche-block[data-active="true"] { display: block; }
+  .roi-form { max-width: 640px; margin: 0 auto; padding: 24px 0; }
+  .roi-form label {
+    display: block;
+    margin: 20px 0 6px;
+    font-weight: 600;
+    color: #1a1a1a;
+  }
+  .roi-form input[type="text"],
+  .roi-form input[type="number"] {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid #d0d0d0;
+    border-radius: 8px;
+    font-size: 15px;
+    box-sizing: border-box;
+  }
+  .roi-form .calc-btn,
+  .roi-form .meeting-btn {
+    display: block;
+    width: 100%;
+    margin-top: 28px;
+    padding: 16px;
+    color: #fff;
+    border: 0;
+    border-radius: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .roi-form .calc-btn { background: #2b5cff; }
+  .roi-form .calc-btn:hover { background: #1a4cee; }
+  .roi-form .meeting-btn { background: #1f8e3d; }
+  .roi-form .meeting-btn:hover { background: #176c2e; }
+  .roi-form .niche-heading {
+    font-size: 22px;
+    color: #1a1a1a;
+    margin-bottom: 8px;
+    font-weight: 600;
+  }
+  .roi-form .niche-sub {
+    font-size: 14px;
+    color: #666;
+    margin-bottom: 12px;
+  }
+  .roi-result {
+    display: none;
+    margin-top: 28px;
+    padding: 24px;
+    background: #f3f7ff;
+    border-radius: 12px;
+    border: 1px solid #c8d6ff;
+  }
+  .roi-result .roi-amount {
+    font-size: 32px;
+    font-weight: 700;
+    color: #1a4cee;
+    margin: 8px 0;
+  }
+  .roi-result .roi-note {
+    font-size: 14px;
+    color: #555;
+    margin-top: 8px;
+  }
+</style>
+
+<form class="roi-form" id="roiForm"
+      method="POST"
+      action="https://api.aidigitalservice.ru/webhooks/roi-tilda">
+
+  <!-- Hidden-поля: подставляются JS из URL. Никаких секретов. -->
+  <input type="hidden" name="utm_inn" id="hidden_inn" value="">
+  <input type="hidden" name="type"    id="hidden_type" value="manufacturing">
+  <input type="hidden" name="exp"     id="hidden_exp"  value="">
+  <input type="hidden" name="sig"     id="hidden_sig"  value="">
+  <input type="hidden" name="wants_meeting"    id="hidden_wants" value="false">
+  <input type="hidden" name="computed_roi_rub" id="hidden_roi"   value="">
+
+  <!-- ════════ MANUFACTURING (производство) ════════ -->
+  <div class="niche-block" data-niche="manufacturing" data-active="true">
+    <div class="niche-heading">Сколько денег теряет ваше производство на ручном учёте?</div>
+    <div class="niche-sub">3 простых вопроса, посчитаем за 30 секунд.</div>
+
+    <label for="qrm1">Сколько часов в неделю команда тратит на свод остатков и заказ материалов?</label>
+    <input type="text" id="qrm1" name="qrm1_hours_per_week" placeholder="например, 10" inputmode="numeric">
+
+    <label for="qrm2">Сколько сотрудников в этом участвует?</label>
+    <input type="text" id="qrm2" name="qrm2_people" placeholder="например, 3" inputmode="numeric">
+
+    <label for="qrm3">Средняя зарплата такого сотрудника в месяц (руб)?</label>
+    <input type="text" id="qrm3" name="qrm3_salary" placeholder="например, 80000" inputmode="numeric">
+  </div>
+
+  <!-- ════════ LEGAL (юристы/бухгалтерия) ════════ -->
+  <div class="niche-block" data-niche="legal">
+    <div class="niche-heading">Сколько часов юристы тратят на типовые документы?</div>
+    <div class="niche-sub">3 вопроса, посчитаем экономию.</div>
+
+    <label for="qrl1">Сколько договоров/актов готовите в месяц?</label>
+    <input type="text" id="qrl1" name="qrl1_docs_per_month" placeholder="например, 50" inputmode="numeric">
+
+    <label for="qrl2">Сколько минут в среднем уходит на один типовой документ?</label>
+    <input type="text" id="qrl2" name="qrl2_minutes_per_doc" placeholder="например, 45" inputmode="numeric">
+
+    <label for="qrl3">Часовая ставка юриста/бухгалтера (руб)?</label>
+    <input type="text" id="qrl3" name="qrl3_hourly_rate" placeholder="например, 1500" inputmode="numeric">
+  </div>
+
+  <!-- ════════ WHOLESALE (опт/снабжение) ════════ -->
+  <div class="niche-block" data-niche="wholesale">
+    <div class="niche-heading">Сколько заявок остывает, пока менеджер готовит КП?</div>
+    <div class="niche-sub">3 вопроса, посчитаем недополученную выручку.</div>
+
+    <label for="qrw1">Сколько входящих заявок/запросов КП в месяц?</label>
+    <input type="text" id="qrw1" name="qrw1_leads_per_month" placeholder="например, 120" inputmode="numeric">
+
+    <label for="qrw2">Сколько минут уходит на одну квалификацию + КП?</label>
+    <input type="text" id="qrw2" name="qrw2_minutes_per_kp" placeholder="например, 90" inputmode="numeric">
+
+    <label for="qrw3">Средняя маржа на одной сделке (руб)?</label>
+    <input type="text" id="qrw3" name="qrw3_margin_per_deal" placeholder="например, 80000" inputmode="numeric">
+  </div>
+
+  <!-- ════════ SERVICES (услуги/сервис) ════════ -->
+  <div class="niche-block" data-niche="services">
+    <div class="niche-heading">Сколько времени админ теряет на ручной приём заявок?</div>
+    <div class="niche-sub">3 вопроса, посчитаем экономию.</div>
+
+    <label for="qrs1">Сколько клиентских обращений в день?</label>
+    <input type="text" id="qrs1" name="qrs1_requests_per_day" placeholder="например, 20" inputmode="numeric">
+
+    <label for="qrs2">Сколько минут админ тратит на одно обращение?</label>
+    <input type="text" id="qrs2" name="qrs2_minutes_per_request" placeholder="например, 10" inputmode="numeric">
+
+    <label for="qrs3">Средняя зарплата администратора в месяц (руб)?</label>
+    <input type="text" id="qrs3" name="qrs3_admin_salary" placeholder="например, 50000" inputmode="numeric">
+  </div>
+
+  <button type="button" class="calc-btn" id="calcBtn">Рассчитать</button>
+
+  <div class="roi-result" id="roiResult">
+    <div>Потенциальная экономия при автоматизации:</div>
+    <div class="roi-amount" id="roiAmount">— ₽/мес</div>
+    <div class="roi-note" id="roiNote"></div>
+    <button type="button" class="meeting-btn" id="meetingBtn">Мне интересно — обсудим</button>
+  </div>
+
+  <div id="roiThanks" style="display:none; padding:24px; background:#e8f5e9; border-radius:8px; margin-top:20px;">
+    Спасибо! Я свяжусь с вами в течение рабочего дня и пришлю детальный план.
+  </div>
+  <div id="roiError" style="display:none; padding:16px; background:#ffebee; border-radius:8px; margin-top:20px; color:#b71c1c;">
+    Что-то пошло не так. Попробуйте ещё раз или напишите мне в почту.
+  </div>
+</form>
+
+<script>
+(function() {
+  // ─── 1. Парсим URL, заполняем hidden-поля и переключаем блок ───
+  var params = new URLSearchParams(window.location.search);
+  var inn = (params.get('utm_inn') || params.get('inn') || '').trim();
+  var rawType = (params.get('type') || '').trim().toLowerCase();
+  var exp = (params.get('exp') || '').trim();
+  var sig = (params.get('sig') || '').trim();
+
+  var VALID = ['manufacturing', 'legal', 'wholesale', 'services'];
+  var type = VALID.indexOf(rawType) >= 0 ? rawType : 'manufacturing';
+
+  document.getElementById('hidden_inn').value = inn;
+  document.getElementById('hidden_type').value = type;
+  document.getElementById('hidden_exp').value = exp;
+  document.getElementById('hidden_sig').value = sig;
+
+  var blocks = document.querySelectorAll('.niche-block');
+  for (var i = 0; i < blocks.length; i++) {
+    blocks[i].setAttribute('data-active',
+      blocks[i].getAttribute('data-niche') === type ? 'true' : 'false');
+  }
+
+  // ─── 2. JS-расчёт экономии по нише ───
+  // Множитель «доля операций, закрываемая автоматизацией» — консервативно 0.7.
+  // Часов в месяце: 160 (рабочих).
+  var AUTOMATION_FACTOR = 0.7;
+  var WORK_HOURS_PER_MONTH = 160;
+
+  function parseNum(id) {
+    var v = (document.getElementById(id) || {}).value || '';
+    var n = parseFloat(String(v).replace(/[^\d.,]/g, '').replace(',', '.'));
+    return isFinite(n) ? n : 0;
+  }
+
+  function calcManufacturing() {
+    var hours = parseNum('qrm1');       // часов/нед на ручной учёт
+    var people = parseNum('qrm2');      // людей в этом задействовано
+    var salary = parseNum('qrm3');      // месячная зарплата
+    if (!hours || !people || !salary) return null;
+    var hoursPerMonth = hours * 4 * people;
+    var costPerHour = salary / WORK_HOURS_PER_MONTH;
+    return Math.round(hoursPerMonth * costPerHour * AUTOMATION_FACTOR);
+  }
+
+  function calcLegal() {
+    var docs = parseNum('qrl1');        // документов/мес
+    var minutes = parseNum('qrl2');     // мин на документ
+    var rate = parseNum('qrl3');        // часовая ставка
+    if (!docs || !minutes || !rate) return null;
+    var hoursPerMonth = (docs * minutes) / 60;
+    return Math.round(hoursPerMonth * rate * AUTOMATION_FACTOR);
+  }
+
+  function calcWholesale() {
+    var leads = parseNum('qrw1');       // заявок/мес
+    var minutes = parseNum('qrw2');     // мин на квалификацию + КП
+    var margin = parseNum('qrw3');      // средняя маржа на сделку
+    if (!leads || !minutes || !margin) return null;
+    // Логика: автоматизация позволяет обработать на 30% больше заявок.
+    // Конверсия ~5% по умолчанию (можно подкрутить под отрасль позже).
+    var extraDeals = leads * 0.30 * 0.05;
+    return Math.round(extraDeals * margin);
+  }
+
+  function calcServices() {
+    var requests = parseNum('qrs1');    // обращений/день
+    var minutes = parseNum('qrs2');     // мин на обращение
+    var salary = parseNum('qrs3');      // зарплата админа
+    if (!requests || !minutes || !salary) return null;
+    var hoursPerMonth = (requests * minutes * 22) / 60;
+    var costPerHour = salary / WORK_HOURS_PER_MONTH;
+    return Math.round(hoursPerMonth * costPerHour * AUTOMATION_FACTOR);
+  }
+
+  function calculate() {
+    if (type === 'manufacturing') return calcManufacturing();
+    if (type === 'legal')         return calcLegal();
+    if (type === 'wholesale')     return calcWholesale();
+    if (type === 'services')      return calcServices();
+    return null;
+  }
+
+  function formatRub(n) {
+    return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₽/мес';
+  }
+
+  // ─── 3. Обработчик «Рассчитать» ───
+  var calcBtn = document.getElementById('calcBtn');
+  var resultBox = document.getElementById('roiResult');
+  var amountEl = document.getElementById('roiAmount');
+  var noteEl = document.getElementById('roiNote');
+  var hiddenRoi = document.getElementById('hidden_roi');
+
+  calcBtn.addEventListener('click', function() {
+    var roi = calculate();
+    if (roi === null) {
+      amountEl.textContent = 'Заполните все поля';
+      noteEl.textContent = '';
+      resultBox.style.display = 'block';
+      hiddenRoi.value = '';
+      return;
+    }
+    hiddenRoi.value = String(roi);
+    amountEl.textContent = formatRub(roi);
+    var perYear = roi * 12;
+    noteEl.textContent = 'или ' + formatRub(perYear).replace('/мес', '/год')
+      + ' — это та сумма, которую сейчас уходит на рутину и которую можно высвободить.';
+    resultBox.style.display = 'block';
+  });
+
+  // ─── 4. Обработчик «Мне интересно — обсудим» ───
+  var form = document.getElementById('roiForm');
+  var meetingBtn = document.getElementById('meetingBtn');
+  var hiddenWants = document.getElementById('hidden_wants');
+  var thanks = document.getElementById('roiThanks');
+  var errBox = document.getElementById('roiError');
+
+  meetingBtn.addEventListener('click', function() {
+    errBox.style.display = 'none';
+    hiddenWants.value = 'true';
+
+    var fd = new FormData(form);
+    fd.append('submitted_at', new Date().toISOString());
+
+    meetingBtn.disabled = true;
+    meetingBtn.textContent = 'Отправляю…';
+
+    fetch(form.action, { method: 'POST', body: fd })
+      .then(function(r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        resultBox.style.display = 'none';
+        form.querySelectorAll('.niche-block, .calc-btn').forEach(function(el) {
+          el.style.display = 'none';
+        });
+        thanks.style.display = 'block';
+      })
+      .catch(function(e) {
+        errBox.style.display = 'block';
+        meetingBtn.disabled = false;
+        meetingBtn.textContent = 'Мне интересно — обсудим';
+        console.error('ROI submit failed:', e);
+      });
+  });
+})();
+</script>
