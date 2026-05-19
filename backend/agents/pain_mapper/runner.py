@@ -53,7 +53,14 @@ LLM_SKIP_THRESHOLD = 30
 # v8 (2026-05-12): подключён реальный Tilda-калькулятор по адресу
 # https://start-nascent-ram.tilda.ws — задаётся через ROI_CALCULATOR_URL в .env.
 # Кэш v7 инвалидируется, иначе старые pitch'и шлют клиента на placeholder.
-PAIN_MAPPER_VERSION = "v8"
+# v9 (2026-05-19): «живой голос» — письмо подписано человеком, не компанией.
+# Один вариант angle='personal' вместо трёх. Структура: приветствие → одна
+# фраза «меня зовут … я автоматизирую <ниша>» → эмпатия → описание продукта
+# → 2-шаговый CTA → подпись. Постпроцессинг _decorate_body больше НЕ лепит
+# security-note и signature: их роль перешла в LLM-промпт + подпись.
+# 4 ниши (production/legal/wholesale/services) определяются по package_hint.
+# Кэш v8 инвалидируется — старые pitch'и в стиле «На связи Михаил…».
+PAIN_MAPPER_VERSION = "v9"
 DEFAULT_TOP_N = 5
 DEFAULT_CONCURRENCY = 2
 LLM_TASK_TYPE = "analyst"
@@ -128,7 +135,12 @@ def _parse_llm_json(raw: str) -> dict[str, Any] | None:
         return None
 
 
-VALID_ANGLES = ("vacancy_focus", "pain_focus", "soft_pitch")
+# v9: один угол 'personal' (письмо коллеги-предпринимателя). Старые углы
+# vacancy_focus/pain_focus/soft_pitch оставлены в списке только для того,
+# чтобы валидатор не отбросил кэш-вердикты v8 при чтении из БД (downstream
+# код всё равно проверяет pain_mapper_version и не использует устаревшие
+# варианты). При новой генерации модель возвращает только 'personal'.
+VALID_ANGLES = ("personal", "vacancy_focus", "pain_focus", "soft_pitch")
 
 
 def _personalize_url(body: str, inn: str) -> str:
@@ -159,49 +171,19 @@ def _personalize_url(body: str, inn: str) -> str:
 
 
 def _decorate_body(body: str) -> str:
-    """Добавить шаблонные вставки в тело pitch.
+    """Постпроцессинг тела pitch.
 
-    Постпроцессинг (не через LLM) — так формулировка железно одинаковая
-    и не зависит от модели/temperature.
+    С v9 (2026-05-19) этот шаг no-op: LLM сама пишет подпись и закрывающую
+    фразу по новой структуре (см. prompts.py), а штамп «ссылка прямая и
+    безопасная» и лозунг «с заботой о вашем бизнесе» убраны.
 
-    1) Перед строкой с URL ROI-калькулятора — `pitch_security_note`.
-    2) В самый конец письма — `pitch_signature`.
-
-    Дедуп: если уже вставлено (например, при регенерации поверх
-    украшенного текста), не дублируем.
+    Функция оставлена для двух целей:
+    1) Сохранить точку расширения, если в будущем понадобится снова
+       единая постобработка (например, UTM-теги или дисклеймер 152-ФЗ).
+    2) Не ломать вызовы _validate_variants — он вызывает эту функцию
+       для каждого варианта и для кэшированных v8-вердиктов тоже.
     """
-    body = (body or "").strip()
-    if not body:
-        return body
-
-    sec_note = settings.pitch_security_note.strip()
-    signature = settings.pitch_signature.strip()
-    url = settings.roi_calculator_url.strip()
-
-    # 1) Security note — отдельной строкой ПЕРЕД строкой с URL.
-    # Маркер для дедупа — характерный хвост «прямая и безопасная».
-    sec_marker = "ссылка прямая и безопасная"
-    if url and sec_marker not in body.lower():
-        lines = body.split("\n")
-        new_lines: list[str] = []
-        inserted = False
-        for line in lines:
-            if not inserted and url in line:
-                # Вставляем только если предыдущая строка не пустая —
-                # иначе получаем кашу из абзацев.
-                if new_lines and new_lines[-1].strip():
-                    new_lines.append("")  # отступ-абзац
-                new_lines.append(sec_note)
-                inserted = True
-            new_lines.append(line)
-        body = "\n".join(new_lines)
-
-    # 2) Подпись в самый конец отдельным абзацем.
-    sig_marker = "с заботой о вашем бизнесе"
-    if sig_marker not in body.lower():
-        body = body.rstrip() + "\n\n" + signature
-
-    return body
+    return (body or "").strip()
 
 
 def _validate_variants(raw: Any, inn: str) -> list[dict[str, str]]:
