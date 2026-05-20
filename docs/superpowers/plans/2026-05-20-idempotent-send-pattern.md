@@ -1,35 +1,35 @@
-# Idempotent Send Pattern — Implementation Plan
+# План реализации: Idempotent Send Pattern
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Для агентов-исполнителей:** ОБЯЗАТЕЛЬНЫЙ СУБ-SKILL — superpowers:subagent-driven-development (рекомендовано) или superpowers:executing-plans. Шаги отмечаются чекбоксами `- [ ]`.
 
-**Goal:** Add `outreach_attempts` table + `safe_send_email()` helper so that any ad-hoc send-script is idempotent by `tx_id` and cannot accidentally re-send (no more АСОИК-triple-send incident).
+**Цель:** Добавить таблицу `outreach_attempts` + хелпер `safe_send_email()`, чтобы любой ad-hoc-скрипт отправки был идемпотентен по `tx_id` и не мог случайно отправить повторно (никаких больше triple-send-инцидентов как с АСОИК).
 
-**Architecture:** New Postgres table `outreach_attempts` with unique `tx_id` column, accessed via single helper `backend/services/outreach_sender.safe_send_email()`. Pre-flight check reads attempt by `tx_id` — if `status='sent'`, returns immediately without calling UniSender API. INSERT-first / API-second / UPDATE-finalize sequence ensures even crashes between steps cannot cause duplicate sends.
+**Архитектура:** Новая таблица `outreach_attempts` в Postgres с уникальной колонкой `tx_id`, доступ к ней через единственный хелпер `backend/services/outreach_sender.safe_send_email()`. До вызова UniSender API делается pre-flight-проверка по `tx_id` — если запись уже в статусе `sent`, возвращаем её без API-вызова. Порядок «INSERT → API → UPDATE» гарантирует, что даже падение между шагами не приведёт к дублирующей отправке.
 
-**Tech Stack:** SQLAlchemy 2.x (sync ORM), Alembic, psycopg2, asyncio (UniSender API is async), pytest later (no tests in project yet — skipping test scaffolding per CLAUDE.md §2 simplicity).
-
----
-
-## File Structure
-
-**Files created:**
-- `alembic/versions/20260520_0900_outreach_attempts.py` — migration: new table + backfill INSERT for АСОИК
-- `backend/services/__init__.py` — package marker (empty)
-- `backend/services/outreach_sender.py` — `safe_send_email()` helper
-- `scripts/send_pilot.py` — example/template send-script that uses `safe_send_email`. Demonstrates correct usage pattern for future batch scripts.
-- `docs/sprint9_outreach_safety.md` — short note for future contributors: how to write a safe send-script
-
-**Files modified:**
-- `backend/db/models.py` — add `OutreachAttempt` ORM class (after `Lead`, before `sow_drafts`)
+**Стек:** SQLAlchemy 2.x (sync ORM), Alembic, psycopg2, asyncio (UniSender API асинхронен). Pytest пока не подключаем — тестов в проекте нет, согласно CLAUDE.md §2 «простота прежде всего» обходимся smoke-тестами на VPS.
 
 ---
 
-## Task 1: Alembic migration with table + АСОИК backfill
+## Структура файлов
 
-**Files:**
-- Create: `alembic/versions/20260520_0900_outreach_attempts.py`
+**Создаются:**
+- `alembic/versions/20260520_0900_outreach_attempts.py` — миграция: новая таблица + бакфилл-INSERT для АСОИК
+- `backend/services/__init__.py` — маркер пакета (почти пустой)
+- `backend/services/outreach_sender.py` — хелпер `safe_send_email()`
+- `scripts/send_pilot.py` — эталонный send-скрипт, использует `safe_send_email`. Шаблон для будущих batch-скриптов
+- `docs/sprint9_outreach_safety.md` — краткая инструкция для контрибьюторов: как писать безопасный send-скрипт
 
-- [ ] **Step 1: Create the migration file**
+**Изменяются:**
+- `backend/db/models.py` — добавляем класс ORM-модели `OutreachAttempt` (после `Lead`, перед `SowDraft`)
+
+---
+
+## Задача 1: Миграция Alembic с таблицей + бакфилл АСОИК
+
+**Файлы:**
+- Создать: `alembic/versions/20260520_0900_outreach_attempts.py`
+
+- [ ] **Шаг 1: Создать файл миграции**
 
 ```python
 """sprint 9 outreach safety: outreach_attempts table + ASOIK backfill
@@ -40,15 +40,17 @@ Create Date: 2026-05-20 09:00:00 UTC
 
 Sprint 9 — Idempotent Send Pattern.
 
-After triple-send incident with prm@asoik.com (2026-05-20), all ad-hoc
-send-scripts must go through `backend.services.outreach_sender.safe_send_email`.
-This helper relies on `outreach_attempts` table with unique `tx_id` column —
-a pre-flight check before UniSender API call prevents duplicate sends.
+После triple-send-инцидента с prm@asoik.com (2026-05-20, 3 копии письма
+ушли за 10 секунд из-за SQL-ошибки в SSH retry-loop) все ad-hoc
+send-скрипты ОБЯЗАНЫ ходить через
+`backend.services.outreach_sender.safe_send_email`. Хелпер опирается
+на таблицу `outreach_attempts` с уникальной колонкой `tx_id` —
+pre-flight-проверка до UniSender API защищает от дублей.
 
-The migration also seeds one row for АСОИК (5904370029) with the
-real job_id from the first of the 3 sent copies, so any future call
-to safe_send_email with tx_id='5904370029:v9.4:pilot-asoik-original'
-will return status='sent' immediately, no API call.
+Миграция также сидит одну строку для АСОИК (5904370029) с реальным
+job_id первого из 3 отправленных писем, чтобы любой будущий вызов
+safe_send_email с tx_id='5904370029:v9.4:pilot-asoik-original'
+сразу вернул status='sent' без API-вызова.
 """
 from typing import Sequence, Union
 
@@ -107,10 +109,11 @@ def upgrade() -> None:
         ["lead_inn", "status"],
     )
 
-    # Backfill: ASOIK pilot already sent (3 copies due to triple-send incident).
-    # Seed ONE row with the first job_id — this blocks all future safe_send_email
-    # calls with this tx_id. The other 2 job_ids are recorded in
-    # leads.enrichment.outreach_log and leads.enrichment.incidents.
+    # Бакфилл: pilot АСОИК уже отправлен (3 копии из-за triple-send-
+    # инцидента). Сидим ОДНУ строку с первым job_id — этого достаточно
+    # чтобы заблокировать любые будущие safe_send_email с этим tx_id.
+    # Остальные 2 job_id (триплет) хранятся в leads.enrichment.outreach_log
+    # и leads.enrichment.incidents.
     op.execute(
         """
         INSERT INTO outreach_attempts (
@@ -136,46 +139,46 @@ def downgrade() -> None:
     op.drop_table("outreach_attempts")
 ```
 
-- [ ] **Step 2: Verify file syntax with python-compile (no DB call yet)**
+- [ ] **Шаг 2: Проверить синтаксис (без обращения к БД)**
 
-Run: `cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service && python -m py_compile alembic/versions/20260520_0900_outreach_attempts.py`
-Expected: exit code 0, no output.
+Запустить: `cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service && python -m py_compile alembic/versions/20260520_0900_outreach_attempts.py`
+Ожидаем: exit code 0, вывод пустой.
 
-- [ ] **Step 3: Commit migration**
+- [ ] **Шаг 3: Закоммитить миграцию**
 
 ```bash
 cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service
 git add alembic/versions/20260520_0900_outreach_attempts.py
 git commit -m "feat(db): outreach_attempts table + ASOIK pilot backfill
 
-Migration for idempotent send pattern (see docs/superpowers/specs/
+Миграция для idempotent send pattern (см. docs/superpowers/specs/
 2026-05-20-idempotent-send-pattern-design.md).
 
-Table outreach_attempts: unique tx_id column blocks duplicate sends.
-Backfill: one row for ASOIK with the first job_id of the 3 sent copies.
+Таблица outreach_attempts: уникальная колонка tx_id блокирует дубли.
+Бакфилл: одна строка для АСОИК с первым job_id из 3 отправленных копий.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
 ```
 
 ---
 
-## Task 2: OutreachAttempt ORM model
+## Задача 2: ORM-модель OutreachAttempt
 
-**Files:**
-- Modify: `backend/db/models.py` — add new model class
+**Файлы:**
+- Изменить: `backend/db/models.py` — добавить новый класс
 
-- [ ] **Step 1: Find the insertion point**
+- [ ] **Шаг 1: Найти точку вставки**
 
-Look in `backend/db/models.py` for `class Lead(Base):` and for `__tablename__ = "sow_drafts"`. The new model goes between them — after the entire `Lead` class is closed, before `SowDraft` (or whatever the sow_drafts class is called).
+В `backend/db/models.py` найди `class Lead(Base):` и `__tablename__ = "sow_drafts"`. Новая модель ставится МЕЖДУ ними — после полного закрытия класса `Lead`, перед классом sow_drafts.
 
-Use this command to find exact line numbers:
+Команда для поиска точных номеров строк:
 ```bash
 grep -n '__tablename__\|^class ' /Users/mihailgorbunov/Desktop/Project_AI_gigital_service/backend/db/models.py
 ```
 
-- [ ] **Step 2: Add imports to top of `backend/db/models.py`**
+- [ ] **Шаг 2: Добавить импорты в начало `backend/db/models.py`**
 
-Find the existing block:
+Найди существующий блок импортов:
 ```python
 from sqlalchemy import (
     BigInteger,
@@ -187,28 +190,28 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 ```
 
-Add `from sqlalchemy.dialects.postgresql import UUID` next to the existing `JSONB` import:
+Добавь `UUID` к существующему импорту из `postgresql`:
 ```python
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 ```
 
-Also add `import uuid` at the top of the file (after `from datetime import datetime`).
+И добавь `import uuid` в самом верху файла (после `from datetime import datetime`).
 
-- [ ] **Step 3: Insert OutreachAttempt class**
+- [ ] **Шаг 3: Вставить класс OutreachAttempt**
 
-Insert right BEFORE the `class` line for sow_drafts (use Edit tool to anchor on `__tablename__ = "sow_drafts"`). Class body:
+Вставить ПЕРЕД строкой с `__tablename__ = "sow_drafts"` (используй Edit-tool якорь на этой строке). Содержимое класса:
 
 ```python
 class OutreachAttempt(Base):
     """Одна попытка outreach-отправки. Idempotency-сторож по tx_id.
 
     Используется ad-hoc send-скриптами через
-    `backend.services.outreach_sender.safe_send_email`. Запись с
+    `backend.services.outreach_sender.safe_send_email`. Запись со
     `status='pending'` создаётся ДО вызова UniSender API; повторный
     запуск скрипта с тем же `tx_id` сразу видит `status='sent'` и
     выходит без API-вызова.
 
-    `tx_id` — единственный ключ идемпотентности. Формат рекомендуется:
+    `tx_id` — единственный ключ идемпотентности. Рекомендуемый формат:
     `f"{lead_inn}:{template_version}:{batch_id}"`, например
     `5904370029:v9.4:pilot-asoik-original`. Но safe_send_email
     принимает любую уникальную строку.
@@ -254,44 +257,45 @@ class OutreachAttempt(Base):
     )
 ```
 
-- [ ] **Step 4: Verify file syntax**
+- [ ] **Шаг 4: Проверить синтаксис файла**
 
-Run: `cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service && python -m py_compile backend/db/models.py`
-Expected: exit code 0, no output.
+Запустить: `cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service && python -m py_compile backend/db/models.py`
+Ожидаем: exit code 0, вывод пустой.
 
-- [ ] **Step 5: Commit**
+- [ ] **Шаг 5: Закоммитить**
 
 ```bash
 cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service
 git add backend/db/models.py
-git commit -m "feat(models): OutreachAttempt ORM model
+git commit -m "feat(models): OutreachAttempt ORM-модель
 
-Pairs with the outreach_attempts table from migration
-20260520_0900_outreach_attempts. Used by backend.services.outreach_sender.
+Пара к таблице outreach_attempts из миграции
+20260520_0900_outreach_attempts. Используется хелпером
+backend.services.outreach_sender.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
 ```
 
 ---
 
-## Task 3: backend/services package + safe_send_email helper
+## Задача 3: Пакет backend/services + хелпер safe_send_email
 
-**Files:**
-- Create: `backend/services/__init__.py`
-- Create: `backend/services/outreach_sender.py`
+**Файлы:**
+- Создать: `backend/services/__init__.py`
+- Создать: `backend/services/outreach_sender.py`
 
-- [ ] **Step 1: Create `backend/services/__init__.py`**
+- [ ] **Шаг 1: Создать `backend/services/__init__.py`**
 
-Empty file (just a package marker). Use Write tool with content `""` or a single line:
+Содержимое (одна строка docstring):
 ```python
-"""Backend services — shared helpers consumed by agents and ad-hoc scripts."""
+"""Backend services — общие хелперы, которыми пользуются агенты и ad-hoc-скрипты."""
 ```
 
-- [ ] **Step 2: Create `backend/services/outreach_sender.py`**
+- [ ] **Шаг 2: Создать `backend/services/outreach_sender.py`**
 
 ```python
 """
-Idempotent send helper for ad-hoc outreach-scripts.
+Idempotent send helper для ad-hoc outreach-скриптов.
 
 После triple-send-инцидента с pilot АСОИК (2026-05-20, 3 копии письма
 ушли за 10 секунд из-за SQL-ошибки в SSH retry-loop) все ad-hoc
@@ -303,7 +307,7 @@ send-скрипты ОБЯЗАНЫ ходить через safe_send_email — �
 - IntegrityError по unique(tx_id) → читаем существующую запись.
 - Если статус 'sent'/'permanent_failure' → возвращаем без API-вызова.
 - Если 'pending' старше 60 секунд → считаем предыдущую попытку
-  оборванной, переводим в 'failed' и продолжаем как новый attempt.
+  оборванной, переводим в 'failed' и продолжаем как новая попытка.
 
 Вне scope:
 - backend.agents.briefer.runner._send_briefer_email не использует этот
@@ -352,7 +356,7 @@ def safe_send_email(
             изменения (например, обновление leads.stage), функция
             commit'ает только свои строки в outreach_attempts.
         lead_inn: ИНН лида (для FK + tx_id).
-        tx_id: уникальный ключ. Формат рекомендуется
+        tx_id: уникальный ключ. Рекомендуемый формат
             `f"{lead_inn}:{template_version}:{batch_id}"`.
         subject: тема письма.
         body: текст письма (plain).
@@ -387,29 +391,29 @@ def safe_send_email(
         db.commit()
         db.refresh(new_attempt)
         attempt = new_attempt
-        logger.info(f"safe_send_email: created pending tx_id={tx_id}")
+        logger.info(f"safe_send_email: создана pending tx_id={tx_id}")
     except IntegrityError:
         db.rollback()
         attempt = db.scalar(
             select(OutreachAttempt).where(OutreachAttempt.tx_id == tx_id)
         )
         if attempt is None:
-            # Невероятно (IntegrityError был на unique, но запись не найдена) —
-            # пробрасываем как программную ошибку.
+            # Невероятно (IntegrityError был на unique, но SELECT не нашёл
+            # запись) — пробрасываем как программную ошибку.
             raise RuntimeError(
                 f"safe_send_email: IntegrityError на tx_id={tx_id}, но SELECT не нашёл запись"
             )
 
         if attempt.status == "sent":
             logger.info(
-                f"safe_send_email: tx_id={tx_id} already sent "
-                f"(job_id={attempt.provider_job_id}), skipping"
+                f"safe_send_email: tx_id={tx_id} уже отправлен "
+                f"(job_id={attempt.provider_job_id}), пропускаем"
             )
             return attempt
         if attempt.status == "permanent_failure":
             logger.warning(
                 f"safe_send_email: tx_id={tx_id} permanent_failure "
-                f"({attempt.error}), skipping"
+                f"({attempt.error}), пропускаем"
             )
             return attempt
         if attempt.status == "pending":
@@ -419,13 +423,13 @@ def safe_send_email(
             if age_s < PENDING_TIMEOUT_SECONDS:
                 logger.warning(
                     f"safe_send_email: tx_id={tx_id} in flight "
-                    f"(age={age_s:.1f}s), skipping"
+                    f"(age={age_s:.1f}s), пропускаем"
                 )
                 return attempt
-            # Старее 60s — переводим в failed и продолжаем как новый attempt.
+            # Старше 60s — переводим в failed и продолжаем как новая попытка.
             logger.warning(
-                f"safe_send_email: tx_id={tx_id} pending too long "
-                f"(age={age_s:.1f}s), marking failed and retrying"
+                f"safe_send_email: tx_id={tx_id} pending слишком долго "
+                f"(age={age_s:.1f}s), помечаем failed и пробуем заново"
             )
             attempt.status = "failed"
             attempt.error = "previous_attempt_timeout"
@@ -471,19 +475,19 @@ def safe_send_email(
     return attempt
 ```
 
-- [ ] **Step 3: Verify file syntax**
+- [ ] **Шаг 3: Проверить синтаксис обоих файлов**
 
-Run: `cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service && python -m py_compile backend/services/__init__.py backend/services/outreach_sender.py`
-Expected: exit code 0, no output.
+Запустить: `cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service && python -m py_compile backend/services/__init__.py backend/services/outreach_sender.py`
+Ожидаем: exit code 0, вывод пустой.
 
-- [ ] **Step 4: Commit**
+- [ ] **Шаг 4: Закоммитить**
 
 ```bash
 cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service
 git add backend/services/__init__.py backend/services/outreach_sender.py
-git commit -m "feat(services): safe_send_email helper для ad-hoc outreach
+git commit -m "feat(services): safe_send_email хелпер для ad-hoc outreach
 
-Helper делает idempotent отправку через UniSender Go: pending-запись
+Хелпер делает idempotent отправку через UniSender Go: pending-запись
 до API-вызова, IntegrityError по unique(tx_id) защищает от дублей,
 60s timeout на оборванные попытки.
 
@@ -495,31 +499,36 @@ Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
 
 ---
 
-## Task 4: Reference send-script для batch'а
+## Задача 4: Эталонный send-скрипт
 
-**Files:**
-- Create: `scripts/send_pilot.py`
+**Файлы:**
+- Создать: `scripts/send_pilot.py`
 
-- [ ] **Step 1: Create `scripts/send_pilot.py`**
+- [ ] **Шаг 1: Создать `scripts/send_pilot.py`**
+
+Если директории `scripts/` ещё нет — сначала создать её:
+```bash
+mkdir -p /Users/mihailgorbunov/Desktop/Project_AI_gigital_service/scripts
+```
 
 ```python
 """
-Reference send-script using safe_send_email.
+Эталонный send-скрипт, использующий safe_send_email.
 
-Usage:
+Использование:
     docker exec ai-sdr-backend python /app/scripts/send_pilot.py <ИНН> [--batch-id <id>]
 
-Defaults:
+Значения по умолчанию:
     --batch-id: 'pilot'
     template_version: значение из pain_verdict.pain_mapper_version
 
-Берёт pitch_subject и pitch_body из enrichment.pain_verdict, шлёт через
-safe_send_email (idempotent), при status='sent' обновляет lead.stage='sent'
-и lead.last_outreach_at=NOW().
+Берёт pitch_subject и pitch_body из enrichment.pain_verdict, шлёт
+через safe_send_email (idempotent), при status='sent' обновляет
+lead.stage='sent' и lead.last_outreach_at=NOW().
 
 Пример из инцидента 2026-05-20:
-    tx_id = '5904370029:v9.4:pilot' — если запустить повторно, увидит
-    что запись со status='sent' уже есть в outreach_attempts и выйдет
+    tx_id = '5904370029:v9.4:pilot' — при повторном запуске увидит,
+    что запись со status='sent' уже есть в outreach_attempts, и выйдет
     без вызова UniSender API.
 
 ВАЖНО: НЕ ОБЁРТЫВАТЬ ЭТОТ СКРИПТ В SSH RETRY-LOOP. Один проход.
@@ -566,7 +575,7 @@ def main() -> int:
         if not subject or not body:
             logger.error(
                 f"У лида {args.inn} нет pain_verdict.pitch_subject/pitch_body — "
-                f"запустите pain-mapper сначала"
+                f"сначала запустите pain-mapper"
             )
             return 1
 
@@ -593,7 +602,7 @@ def main() -> int:
             lead.stage = LeadStage.SENT.value
             lead.last_outreach_at = datetime.now(timezone.utc)
             db.commit()
-            logger.info(f"Lead {args.inn} stage → sent")
+            logger.info(f"Лид {args.inn} stage → sent")
 
         return 0 if attempt.status == "sent" else 2
 
@@ -602,19 +611,17 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
-- [ ] **Step 2: Verify file syntax**
+- [ ] **Шаг 2: Проверить синтаксис**
 
-Run: `cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service && python -m py_compile scripts/send_pilot.py`
-Expected: exit code 0, no output.
+Запустить: `cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service && python -m py_compile scripts/send_pilot.py`
+Ожидаем: exit code 0, вывод пустой.
 
-Note: there may be no `scripts/` directory yet. If `python -m py_compile` complains about a missing path, first run `mkdir -p /Users/mihailgorbunov/Desktop/Project_AI_gigital_service/scripts` and retry.
-
-- [ ] **Step 3: Commit**
+- [ ] **Шаг 3: Закоммитить**
 
 ```bash
 cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service
 git add scripts/send_pilot.py
-git commit -m "feat(scripts): send_pilot.py — reference send через safe_send_email
+git commit -m "feat(scripts): send_pilot.py — эталонная отправка через safe_send_email
 
 Шаблон для всех будущих ad-hoc отправок. Использует idempotent
 safe_send_email вместо ручного UniSender API + UPDATE.
@@ -624,12 +631,12 @@ Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
 
 ---
 
-## Task 5: Documentation note для будущих контрибьюторов
+## Задача 5: Документация для будущих контрибьюторов
 
-**Files:**
-- Create: `docs/sprint9_outreach_safety.md`
+**Файлы:**
+- Создать: `docs/sprint9_outreach_safety.md`
 
-- [ ] **Step 1: Create docs file**
+- [ ] **Шаг 1: Создать файл документации**
 
 ```markdown
 # Sprint 9: Outreach Safety — Idempotent Send Pattern
@@ -645,7 +652,7 @@ Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
 секунд из-за SQL-ошибки внутри SSH retry-loop. Подробности —
 `.claude/projects/*/memory/project_asoik_triple_send_incident_20260520.md`.
 
-После этого инцидента введён obligatory pattern для всех ad-hoc-отправок.
+После этого инцидента введён обязательный pattern для всех ad-hoc-отправок.
 
 ## Правило
 
@@ -655,12 +662,12 @@ Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
 Никакого ручного UPDATE leads SET stage='sent' без проверки
 outreach_attempts.
 
-## Template
+## Шаблон
 
 См. `scripts/send_pilot.py`. Скопируй, поменяй args, не трогай логику
 вокруг safe_send_email.
 
-## tx_id формат
+## Формат tx_id
 
 `f"{lead_inn}:{template_version}:{batch_id}"`
 
@@ -677,8 +684,8 @@ outreach_attempts.
 2. НЕ менять stage/last_outreach_at до того как safe_send_email вернул
    status='sent'. Иначе при ошибке UniSender лид окажется «отправленным»
    фактически без письма.
-3. НЕ копировать pattern из `/tmp/send_pilot_asoik.py` (он удалён, был
-   тот самый сломанный скрипт инцидента). Используй `scripts/send_pilot.py`.
+3. НЕ копировать pattern из /tmp/send_pilot_asoik.py (он удалён, был
+   тот самый сломанный скрипт инцидента). Используй scripts/send_pilot.py.
 
 ## Smoke-test после деплоя
 
@@ -688,10 +695,10 @@ outreach_attempts.
 # Шаг 1: Запустить send-скрипт для АСОИК (должен ничего не отправить,
 # потому что есть backfill-запись со status='sent').
 ssh aidigitalservice-aisdr 'docker exec ai-sdr-backend python /app/scripts/send_pilot.py 5904370029 --batch-id pilot-asoik-original'
-# Ожидается: status=sent, job_id=1wPc6y-000mCR-CG1b, БЕЗ API-вызова.
+# Ожидаем: status=sent, job_id=1wPc6y-000mCR-CG1b, БЕЗ API-вызова.
 
 # Шаг 2: Запустить для тестового адреса (если есть тестовый лид).
-# Ожидается: одна попытка, UniSender принимает (status=sent), новая
+# Ожидаем: одна попытка, UniSender принимает (status=sent), новая
 # запись в outreach_attempts.
 ```
 
@@ -702,7 +709,7 @@ ssh aidigitalservice-aisdr 'docker exec ai-sdr-backend python /app/scripts/send_
 - `.claude/projects/*/memory/feedback_idempotent_send_pattern.md` — общее правило
 ```
 
-- [ ] **Step 2: Commit**
+- [ ] **Шаг 2: Закоммитить**
 
 ```bash
 cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service
@@ -717,38 +724,38 @@ Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
 
 ---
 
-## Task 6: Deploy + миграция на VPS + smoke-tests
+## Задача 6: Деплой + миграция на VPS + smoke-тесты
 
-**Files:** none (только команды)
+**Файлы:** нет (только команды)
 
-- [ ] **Step 1: Push к GitHub**
+- [ ] **Шаг 1: Запушить в GitHub**
 
 ```bash
 cd /Users/mihailgorbunov/Desktop/Project_AI_gigital_service
 git push origin main
 ```
 
-Expected: 5 commits pushed (migration + model + service + script + docs).
+Ожидаем: 5 коммитов запушены (миграция + модель + сервис + скрипт + docs).
 
-- [ ] **Step 2: Deploy на VPS**
+- [ ] **Шаг 2: Деплой на VPS**
 
 ```bash
 ssh aidigitalservice-aisdr 'cd /home/aisdr/app && make -f deploy/Makefile deploy 2>&1'
 ```
 
-Expected output (последние строки):
+Ожидаемый вывод (последние строки):
 ```
 INFO  [alembic.runtime.migration] Running upgrade 20260513_1000 -> 20260520_0900, sprint 9 outreach safety
 ...
 ==> Deploy завершён. Проверь: make health
 ```
 
-Если миграция не запустилась автоматически:
+Если миграция не запустилась автоматически — прогнать руками:
 ```bash
 ssh aidigitalservice-aisdr 'cd /home/aisdr/app && make -f deploy/Makefile migrate'
 ```
 
-- [ ] **Step 3: Verify таблица создана, ASOIK backfill есть**
+- [ ] **Шаг 3: Проверить, что таблица создана и бакфилл АСОИК на месте**
 
 ```bash
 ssh aidigitalservice-aisdr 'docker exec ai-sdr-backend python -c "
@@ -756,47 +763,46 @@ from sqlalchemy import text
 from backend.db.session import get_session
 with get_session() as s:
     rows = s.execute(text(\"SELECT lead_inn, tx_id, status, provider_job_id FROM outreach_attempts\")).fetchall()
-    print(\"outreach_attempts rows:\", len(rows))
+    print(\"outreach_attempts строк:\", len(rows))
     for r in rows: print(r)
 "'
 ```
 
-Expected: 1 row:
+Ожидаем: 1 строка:
 ```
-outreach_attempts rows: 1
+outreach_attempts строк: 1
 ('5904370029', '5904370029:v9.4:pilot-asoik-original', 'sent', '1wPc6y-000mCR-CG1b')
 ```
 
-- [ ] **Step 4: Smoke-test 1 — повторный запуск send_pilot.py для АСОИК НЕ должен слать**
+- [ ] **Шаг 4: Smoke-тест 1 — повторный запуск send_pilot.py для АСОИК НЕ должен слать**
 
 ```bash
 ssh aidigitalservice-aisdr 'docker exec ai-sdr-backend python /app/scripts/send_pilot.py 5904370029 --batch-id pilot-asoik-original 2>&1' | grep -v "LiteLLM\|botocore\|model_prices"
 ```
 
-Expected output:
+Ожидаемый вывод:
 ```
-safe_send_email: tx_id=5904370029:v9.4:pilot-asoik-original already sent (job_id=1wPc6y-000mCR-CG1b), skipping
+safe_send_email: tx_id=5904370029:v9.4:pilot-asoik-original уже отправлен (job_id=1wPc6y-000mCR-CG1b), пропускаем
 send result: tx_id=5904370029:v9.4:pilot-asoik-original status=sent job_id=1wPc6y-000mCR-CG1b
 ```
 
 КРИТИЧНО: НЕ должно быть строки `UniSender Go: лид 5904370029 → отправлено`. Это значит что safe_send_email защитил и не пошёл в API.
 
-- [ ] **Step 5: Smoke-test 2 — новый tx_id шлёт реальное письмо на тестовый адрес**
+- [ ] **Шаг 5: Smoke-тест 2 — новый tx_id шлёт реальное письмо на тестовый адрес**
 
-Сначала добавим тестового лида с email = m.gorbunov@aidigitalservice.ru (внутренний домен, не дублирует никого реального):
+Сначала добавим тестового лида с email = `m.gorbunov@aidigitalservice.ru` (внутренний домен, не дублирует никого реального):
 
 ```bash
 ssh aidigitalservice-aisdr 'docker exec ai-sdr-backend python -c "
 from sqlalchemy import text
 from backend.db.session import get_session
 with get_session() as s:
-    # Тестовый лид с минимальными данными
     s.execute(text(\"\"\"
         INSERT INTO leads (inn, name, stage, weights_version, features, enrichment, email, fio_director)
         VALUES (\x27TEST00001\x27, \x27ТЕСТ Idempotent Send\x27, \x27qualified\x27, \x27v2\x27, \x27{}\x27::jsonb,
                 jsonb_build_object(\x27pain_verdict\x27, jsonb_build_object(
                     \x27pitch_subject\x27, \x27[TEST] safe_send_email smoke\x27,
-                    \x27pitch_body\x27, \x27Тестовое письмо из smoke-test idempotent send pattern. Не реагировать.\x27,
+                    \x27pitch_body\x27, \x27Тестовое письмо из smoke-теста idempotent send pattern. Не реагировать.\x27,
                     \x27pain_mapper_version\x27, \x27test\x27
                 )),
                 \x27m.gorbunov@aidigitalservice.ru\x27, \x27Тестовый Тест Тестович\x27)
@@ -806,42 +812,41 @@ with get_session() as s:
 "'
 ```
 
-Теперь запустить:
+Теперь запустить отправку:
 ```bash
 ssh aidigitalservice-aisdr 'docker exec ai-sdr-backend python /app/scripts/send_pilot.py TEST00001 --batch-id smoke-1 2>&1' | grep -v "LiteLLM\|botocore\|model_prices"
 ```
 
-Expected:
+Ожидаем:
 ```
-safe_send_email: created pending tx_id=TEST00001:test:smoke-1
-UniSender Go: лид TEST00001 → отправлено, job_id=<some_uuid>
+safe_send_email: создана pending tx_id=TEST00001:test:smoke-1
+UniSender Go: лид TEST00001 → отправлено, job_id=<какой-то UUID>
 safe_send_email: tx_id=TEST00001:test:smoke-1 → status=sent ...
-send result: tx_id=TEST00001:test:smoke-1 status=sent job_id=<some_uuid>
-Lead TEST00001 stage → sent
+send result: tx_id=TEST00001:test:smoke-1 status=sent job_id=<тот же UUID>
+Лид TEST00001 stage → sent
 ```
 
-- [ ] **Step 6: Smoke-test 3 — третий запуск smoke-1 не должен слать повторно**
+- [ ] **Шаг 6: Smoke-тест 3 — повторный запуск smoke-1 НЕ должен слать снова**
 
 ```bash
 ssh aidigitalservice-aisdr 'docker exec ai-sdr-backend python /app/scripts/send_pilot.py TEST00001 --batch-id smoke-1 2>&1' | grep -v "LiteLLM\|botocore\|model_prices"
 ```
 
-Expected:
+Ожидаем:
 ```
-safe_send_email: tx_id=TEST00001:test:smoke-1 already sent (job_id=<тот же uuid из step 5>), skipping
-send result: tx_id=TEST00001:test:smoke-1 status=sent job_id=<тот же uuid>
+safe_send_email: tx_id=TEST00001:test:smoke-1 уже отправлен (job_id=<тот же UUID из шага 5>), пропускаем
+send result: tx_id=TEST00001:test:smoke-1 status=sent job_id=<тот же UUID>
 ```
 
 КРИТИЧНО: НЕТ строки `UniSender Go: лид TEST00001 → отправлено` — защита сработала.
 
-- [ ] **Step 7: Cleanup тестового лида**
+- [ ] **Шаг 7: Cleanup тестового лида**
 
 ```bash
 ssh aidigitalservice-aisdr 'docker exec ai-sdr-backend python -c "
 from sqlalchemy import text
 from backend.db.session import get_session
 with get_session() as s:
-    # Сначала удаляем outreach_attempts (FK SET NULL, но красивее)
     s.execute(text(\"DELETE FROM outreach_attempts WHERE lead_inn = \x27TEST00001\x27\"))
     s.execute(text(\"DELETE FROM leads WHERE inn = \x27TEST00001\x27\"))
     s.commit()
@@ -849,7 +854,7 @@ with get_session() as s:
 "'
 ```
 
-- [ ] **Step 8: Финальная проверка — выводим статистику outreach_attempts**
+- [ ] **Шаг 8: Финальная проверка — статистика outreach_attempts**
 
 ```bash
 ssh aidigitalservice-aisdr 'docker exec ai-sdr-backend python -c "
@@ -861,38 +866,38 @@ with get_session() as s:
 "'
 ```
 
-Expected: одна строка `('sent', 1)` — только АСОИК backfill остался.
+Ожидаем: одна строка `('sent', 1)` — только бакфилл АСОИК остался.
 
 ---
 
 ## Self-Review
 
-### 1. Spec coverage
+### 1. Покрытие spec
 
-| Spec section | Covered by task |
+| Раздел spec | Покрыт задачей |
 |---|---|
-| Таблица `outreach_attempts` (схема) | Task 1 (migration), Task 2 (ORM model) |
-| State machine (4 статуса) | Task 3 (safe_send_email обрабатывает все 4) |
-| Алгоритм safe_send_email | Task 3 (полная реализация) |
-| Контракт для вызывающего кода | Task 4 (scripts/send_pilot.py) |
-| Бакфилл АСОИК | Task 1 (INSERT в upgrade()) |
-| Smoke-тесты | Task 6 (Steps 4-6) |
-| Definition of Done | Task 6 закрывает все пункты |
+| Таблица `outreach_attempts` (схема) | Задача 1 (миграция), Задача 2 (ORM-модель) |
+| State machine (4 статуса) | Задача 3 (safe_send_email обрабатывает все 4) |
+| Алгоритм safe_send_email | Задача 3 (полная реализация) |
+| Контракт для вызывающего кода | Задача 4 (scripts/send_pilot.py) |
+| Бакфилл АСОИК | Задача 1 (INSERT в upgrade()) |
+| Smoke-тесты | Задача 6 (Шаги 4-6) |
+| Definition of Done из spec | Задача 6 закрывает все пункты |
 
-### 2. Placeholder scan
+### 2. Поиск плейсхолдеров
 
-Нет "TBD", нет "implement later". Все code-блоки полные. Все команды конкретные. ✓
+Нет "TBD", "implement later". Все code-блоки полные. Все команды конкретные. ✓
 
-### 3. Type consistency
+### 3. Согласованность типов
 
-- `OutreachAttempt.status` — String(16), значения `'pending'/'sent'/'failed'/'permanent_failure'` — used consistently across Task 1 migration, Task 2 model, Task 3 helper, Task 4 caller.
-- `safe_send_email` сигнатура: keyword-only args (`*`), match'ит вызов в Task 4 (все аргументы по имени).
-- `OutreachAttempt.provider_job_id` — то же имя в Task 1, 2, 3.
-- `tx_id` формат — описан одинаково в Task 4, Task 5, Task 6 smoke-tests.
+- `OutreachAttempt.status` — `String(16)`, значения `'pending'/'sent'/'failed'/'permanent_failure'` — используются одинаково в Задаче 1 (миграция), Задаче 2 (модель), Задаче 3 (хелпер), Задаче 4 (caller).
+- `safe_send_email` сигнатура: keyword-only args (`*`), совпадает с вызовом в Задаче 4 (все аргументы по имени).
+- `OutreachAttempt.provider_job_id` — то же имя везде в Задачах 1-3.
+- Формат `tx_id` описан одинаково в Задаче 4, Задаче 5, smoke-тестах Задачи 6.
 
 ### 4. Edge cases
 
-- `migration backfill` использует server-side `gen_random_uuid()` — это PostgreSQL extension. Доступна по умолчанию в Postgres 13+, у нас 15+ на VPS.
-- Если ORM `OutreachAttempt.id` default'ит `uuid.uuid4()` на стороне Python — конфликта с server_default нет, потому что Python default срабатывает только при INSERT через ORM, а INSERT в migration идёт через `op.execute(raw SQL)` где используется `gen_random_uuid()`. Согласованно.
+- Бакфилл-INSERT использует server-side `gen_random_uuid()` — это PostgreSQL extension. По умолчанию доступна в Postgres 13+, у нас 15+ на VPS — проблем не будет.
+- В ORM `OutreachAttempt.id` имеет `default=uuid.uuid4` (Python-сторона) + `server_default=func.gen_random_uuid()` (БД). Конфликта нет: Python default срабатывает только при INSERT через ORM, INSERT в миграции идёт через `op.execute(raw SQL)` где используется `gen_random_uuid()`.
 
 ✓ План готов к исполнению.
