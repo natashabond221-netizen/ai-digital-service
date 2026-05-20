@@ -175,9 +175,16 @@ def _personalize_url(body: str, inn: str, package: str | None = None) -> str:
     v9.3 (2026-05-20): теперь в pitch две РАЗНЫЕ ссылки — ROI на корне
     landing'а (Шаг 1) и /audit (Шаг 2). Обе подписываются ОДНОЙ парой
     exp/sig (подпись по (inn, niche_type), TTL общий — клиент пройдёт
-    оба шага в одной сессии). Порядок замены: audit_url ПЕРВЫМ, потом
-    roi — потому что roi_calculator_url является префиксом audit_url
-    (https://x.ws и https://x.ws/audit), иначе порядок ломается.
+    оба шага в одной сессии).
+
+    Тонкость: roi_calculator_url является строковым префиксом audit_url
+    (https://x.ws и https://x.ws/audit). Наивный str.replace порождает
+    re-entrancy: первая замена audit добавляет `?...&sig=...` после /audit;
+    вторая замена roi затем находит свой префикс уже-заменённого audit-URL
+    и снова туда вставляет suffix → получается битая ссылка вида
+    `https://x.ws?sig=.../audit?sig=...`. Поэтому используем placeholder-
+    замену: сначала меняем оба URL на уникальные плейсхолдеры, потом
+    плейсхолдеры разворачиваем в финальные подписанные ссылки.
 
     Поведение:
     - Если `package` неизвестен → `type` НЕ добавляется, подпись пропускается
@@ -214,11 +221,18 @@ def _personalize_url(body: str, inn: str, package: str | None = None) -> str:
         sep = "&" if "?" in url else "?"
         return f"{url}{sep}{base_suffix}"
 
-    # audit_url ПЕРВЫМ — он длиннее roi_url (является его супер-строкой).
+    # Placeholder-замена: используем непечатные маркеры, чтобы не пересечься
+    # ни с body, ни с URL'ами. Audit заменяем первым (он суперстрока roi)
+    # — после этого в body не остаётся ни одного исходного audit_url,
+    # и замена roi уже не затронет ничего внутри audit-placeholder'а.
+    PH_AUDIT = "\x00AUDIT_URL_PH\x00"
+    PH_ROI = "\x00ROI_URL_PH\x00"
     if audit_url and audit_url in body and audit_url != roi_url:
-        body = body.replace(audit_url, _personalize(audit_url))
+        body = body.replace(audit_url, PH_AUDIT)
     if roi_url in body:
-        body = body.replace(roi_url, _personalize(roi_url))
+        body = body.replace(roi_url, PH_ROI)
+    body = body.replace(PH_AUDIT, _personalize(audit_url))
+    body = body.replace(PH_ROI, _personalize(roi_url))
     return body
 
 
