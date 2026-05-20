@@ -38,6 +38,7 @@ from backend.agents.pain_mapper.prompts import (
     PACKAGE_TO_TYPE,
     SYSTEM_PROMPT,
     build_user_prompt,
+    okved_to_package,
 )
 from backend.core.audit_signing import sign as sign_audit_url
 from backend.core.llm_router import router as llm_router
@@ -77,7 +78,7 @@ LLM_SKIP_THRESHOLD = 30
 # который живёт только на backend. Tilda-форма передаёт exp+sig дальше,
 # webhook проверяет подпись и TTL. Кэш v9.1 инвалидируется — старые
 # ссылки без подписи webhook откажется принимать.
-PAIN_MAPPER_VERSION = "v9.4"
+PAIN_MAPPER_VERSION = "v9.5"
 DEFAULT_TOP_N = 5
 DEFAULT_CONCURRENCY = 2
 LLM_TASK_TYPE = "analyst"
@@ -286,16 +287,29 @@ def _validate_variants(
     return cleaned
 
 
-def _validate_verdict_payload(payload: dict[str, Any], inn: str) -> dict[str, Any]:
+def _validate_verdict_payload(
+    payload: dict[str, Any], inn: str, okved_main: str | None,
+) -> dict[str, Any]:
     """Привести payload к ожидаемой схеме (с дефолтами вместо None-фолбэков).
 
     С v4: schema принимает `variants` — массив углов. Первый вариант кладём
     в pitch_subject/pitch_body для backwards-compat. Старые модели (без
     variants) тоже принимаются — тогда variants=[].
+
+    С v9.5 (2026-05-21): поле `package` определяется ДЕТЕРМИНИРОВАННО по
+    ОКВЭДу через `okved_to_package`, а не из LLM-ответа. Это defense-in-depth:
+    даже если модель ослушалась инструкции в промпте и вернула не тот
+    пакет (как было с ТЕХНОПРОФ — ОКВЭД 70.22, LLM выбрала Авто-Пилораму),
+    мы перезаписываем package и type=<niche> в URL на корректные.
     """
-    package = payload.get("package")
-    if package not in VALID_PACKAGES:
-        package = None  # модель выдумала пятый пакет — None
+    package = okved_to_package(okved_main)
+    llm_package = payload.get("package")
+    if llm_package and llm_package != package:
+        logger.warning(
+            "Pain-Mapper: LLM вернула package={!r} для ИНН {} (ОКВЭД {!r}), "
+            "переписываю на детерминированный {!r}.",
+            llm_package, inn, okved_main, package,
+        )
 
     # package передаём в _validate_variants — оттуда в _personalize_url
     # подмешает &type=<niche> к Tilda-URL.
@@ -506,7 +520,7 @@ async def map_pain(
         _persist_verdict(inn, verdict, set_qualified=False)
         return verdict
 
-    clean = _validate_verdict_payload(parsed, inn)
+    clean = _validate_verdict_payload(parsed, inn, snapshot["okved_main"])
     clean = _enforce_qualification(clean, score)
     verdict = PainVerdict(
         **clean,

@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from loguru import logger
+
 from backend.agents.hunter.scorer import compute_score
 from backend.agents.hunter.scoring_config import WEIGHTS_VERSION_V2
 from backend.core.settings import settings
@@ -270,13 +272,95 @@ _OKVED_HINTS = {
 }
 
 
-def _resolve_niche(package_hint: str | None) -> str:
-    """package_hint → имя ниши для интро в письме.
+# ОКВЭД-классы → внутреннее имя пакета. Источник истины тот же, что в
+# backend/sources/permtpp_importer.py:DEFAULT_RUBRICS — не дублируем сам
+# importer, но повторяем правила маппинга, потому что лиды из DaData /
+# других источников приходят без enrichment.permtpp.package_hint, а решение
+# про нишу нужно делать детерминированно (см. инцидент 2026-05-21 с
+# ТЕХНОПРОФ: ОКВЭД 70.22, без package_hint → fallback в manufacturing).
+#
+# Ключи — двузначный «основной класс» ОКВЭД (до первой точки) ИЛИ полный
+# код вида "70.22" для точечных правил. Точный код проверяется первым,
+# класс — вторым.
+_OKVED_CLASS_TO_PACKAGE: dict[str, str] = {
+    # Юр-консалтинг и бухгалтерия (Авто-Юрист / legal)
+    "69": "Авто-Юрист",
+    # Производство (Авто-Пилорама / manufacturing)
+    "16": "Авто-Пилорама",
+    "25": "Авто-Пилорама",
+    "27": "Авто-Пилорама",
+    "28": "Авто-Пилорама",
+    "29": "Авто-Пилорама",
+    "30": "Авто-Пилорама",
+    "31": "Авто-Пилорама",
+    # Опт и снабжение (Авто-Сейлз / wholesale)
+    "46": "Авто-Сейлз",
+}
 
-    Если пакет неизвестен — fallback production (нейтрально подходит
-    под большинство SMB-производственных кейсов).
+# Точечные исключения: коды, для которых маппинг по классу даёт неверный
+# ответ. 70.22 (управленческий консалтинг) — legal, хотя класс 70 целиком
+# к юристам не относится.
+_OKVED_EXACT_TO_PACKAGE: dict[str, str] = {
+    "70.22": "Авто-Юрист",
+}
+
+
+def okved_to_package(okved_main: str | None) -> str:
+    """ОКВЭД → внутренний пакет (детерминированно, без LLM).
+
+    Логика:
+    1. Если `okved_main` пуст или некорректен — fallback Авто-Сервис.
+    2. Точное совпадение по `_OKVED_EXACT_TO_PACKAGE` (например, 70.22).
+       Сравнение по первым 5 символам — этого хватает для XX.YY-кодов
+       и не задевает XX.YY.Z подкоды (они сначала пробуются на match,
+       потом «срезаются»).
+    3. Совпадение по двузначному классу (до первой точки).
+    4. Иначе — Авто-Сервис (нейтральный fallback) с warning'ом в лог.
+
+    Args:
+        okved_main: основной ОКВЭД компании, как пришёл от DaData
+            (форматы "69", "69.10", "69.10.1" — все обрабатываются).
+
+    Returns:
+        Один из четырёх валидных пакетов: Авто-Юрист, Авто-Пилорама,
+        Авто-Сейлз, Авто-Сервис. Всегда валидный ключ NICHE_INTRO.
     """
-    return package_hint if package_hint in NICHE_INTRO else "Авто-Пилорама"
+    if not okved_main or not isinstance(okved_main, str):
+        logger.warning(
+            "okved_to_package: пустой/некорректный ОКВЭД ({!r}) — fallback Авто-Сервис",
+            okved_main,
+        )
+        return "Авто-Сервис"
+
+    okved = okved_main.strip()
+    # Шаг 2: проверяем "XX.YY"-префикс на точное совпадение.
+    prefix_5 = okved[:5]
+    if prefix_5 in _OKVED_EXACT_TO_PACKAGE:
+        return _OKVED_EXACT_TO_PACKAGE[prefix_5]
+
+    # Шаг 3: двузначный класс. split('.')[0] чтобы "69" и "69.10" и "69.10.1"
+    # все попали в одну ветку.
+    okved_class = okved.split(".", 1)[0]
+    if okved_class in _OKVED_CLASS_TO_PACKAGE:
+        return _OKVED_CLASS_TO_PACKAGE[okved_class]
+
+    # Шаг 4: фолбэк в нейтральный services-пакет + warning, чтобы было
+    # видно по логам, какие ОКВЭДы вылезают за нашу таблицу.
+    logger.warning(
+        "okved_to_package: ОКВЭД {!r} не покрыт правилами — fallback Авто-Сервис",
+        okved_main,
+    )
+    return "Авто-Сервис"
+
+
+def _resolve_niche(okved_main: str | None) -> str:
+    """Тонкая обёртка над `okved_to_package` для удобства промпт-логики.
+
+    Раньше принимала `package_hint` из enrichment, но это приводило к
+    fallback в Авто-Пилораму для лидов без hint (см. ТЕХНОПРОФ). Теперь
+    источник истины — ОКВЭД, что соответствует таблице ниш в коде.
+    """
+    return okved_to_package(okved_main)
 
 
 def _yes_no(value: Any) -> str:
@@ -401,24 +485,21 @@ def build_user_prompt(
             f"в блоке эмпатии («вижу, вы расширяете команду…»), но не как главную тему."
         )
 
-    # Ниша по пакету (1-к-1 с VALID_PACKAGES).
-    # package_hint лежит в enrichment.permtpp (для пермских лидов) или
-    # в enrichment.akar (для AKAR-московских). LLM сам подтверждает или
-    # переопределяет пакет, но фразу «я автоматизирую X» берём из подсказки.
-    package_hint = (
-        (enrichment or {}).get("permtpp", {}).get("package_hint")
-        or (enrichment or {}).get("akar", {}).get("package_hint")
-    )
-    niche = _resolve_niche(package_hint)
+    # Ниша определяется детерминированно по ОКВЭДу (см. okved_to_package).
+    # package_hint из enrichment больше не используется — он часто пуст
+    # для лидов из DaData и приводил к fallback в Авто-Пилораму даже
+    # для консалтинговых компаний (инцидент 2026-05-21 с ТЕХНОПРОФ).
+    niche = _resolve_niche(okved_main)
     niche_block = (
-        f"НИША АДРЕСАТА (по ОКВЭД + источнику): {niche}\n"
+        f"НИША АДРЕСАТА (определена по ОКВЭД, менять НЕЛЬЗЯ): {niche}\n"
         f"- intro-фраза: «{NICHE_INTRO[niche]}»\n"
         f"- pain-подсказка: «{NICHE_PAIN_HINT[niche]}»\n"
         f"- product-описание: «{NICHE_PRODUCT_DESC[niche]}»\n"
         f"Используй ЭТИ формулировки в письме (можно слегка переписать, "
-        f"но СМЫСЛ и НИША — строго эти). Если ниша явно не подходит компании "
-        f"(например, package указывает на legal, а ОКВЭД явно производственный) "
-        f"— верни в JSON-поле package правильный (тот, что соответствует ОКВЭД)."
+        f"но СМЫСЛ и НИША — строго эти). В JSON-поле `package` верни ровно "
+        f"«{niche}» — НЕ переопределяй нишу по своим соображениям. "
+        f"Если digital-следы кажутся противоречащими — игнорируй их, "
+        f"ОКВЭД важнее."
     )
 
     return (
@@ -436,3 +517,42 @@ def build_user_prompt(
         f"{greeting_line}{vacancy_hint}\n\n"
         "Сгенерируй РОВНО 1 вариант (angle='personal') по схеме из system-промпта."
     )
+
+
+# ---------------------------------------------------------------------------
+# Inline self-test: запуск через `python -m backend.agents.pain_mapper.prompts`
+# покрывает критический инвариант — детерминированный маппинг ОКВЭД → niche.
+# При падении ассерта понятно, какая строка таблицы сломалась.
+def _self_test_okved_to_package() -> None:
+    cases: list[tuple[str | None, str]] = [
+        # ОКВЭД 70.22 — точечное исключение, должно идти в legal.
+        ("70.22", "Авто-Юрист"),
+        # Класс 69 целиком — legal (юристы, бухгалтерия).
+        ("69.10", "Авто-Юрист"),
+        ("69.20", "Авто-Юрист"),
+        ("69.10.1", "Авто-Юрист"),
+        # Производство (manufacturing).
+        ("28.10", "Авто-Пилорама"),
+        ("16.29.1", "Авто-Пилорама"),
+        # Опт/снабжение (wholesale).
+        ("46.41", "Авто-Сейлз"),
+        ("46.90", "Авто-Сейлз"),
+        # Розничная торговля — НЕ покрыта, должна идти в services + warning.
+        ("47.11", "Авто-Сервис"),
+        # Пустой/мусорный — services.
+        (None, "Авто-Сервис"),
+        ("", "Авто-Сервис"),
+        # Без точки — двузначный класс. "69" → legal, "47" → services.
+        ("69", "Авто-Юрист"),
+        ("47", "Авто-Сервис"),
+    ]
+    for okved, expected in cases:
+        actual = okved_to_package(okved)
+        assert actual == expected, (
+            f"okved_to_package({okved!r}) вернула {actual!r}, ожидалось {expected!r}"
+        )
+    print(f"okved_to_package self-test OK ({len(cases)} cases)")
+
+
+if __name__ == "__main__":
+    _self_test_okved_to_package()
