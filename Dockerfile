@@ -36,6 +36,8 @@ RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 COPY backend/ /app/backend/
 COPY alembic/ /app/alembic/
 COPY alembic.ini /app/alembic.ini
+# Ad-hoc-скрипты (send_pilot.py и т.д.). См. docs/sprint9_outreach_safety.md.
+COPY scripts/ /app/scripts/
 
 # Non-root юзер. uid 10001 фиксирован, чтобы права на bind-mount'ы (logs,
 # outputs) на хосте можно было предсказуемо выставить chown.
