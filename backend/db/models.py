@@ -11,6 +11,7 @@ score не материализуется (вычисляется на лету 
 """
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from enum import Enum
 
@@ -28,7 +29,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.db.session import Base
@@ -165,6 +166,61 @@ class Lead(Base):
 
     def __repr__(self) -> str:
         return f"<Lead {self.inn} {self.name!r} stage={self.stage.value}>"
+
+
+class OutreachAttempt(Base):
+    """Одна попытка outreach-отправки. Idempotency-сторож по tx_id.
+
+    Используется ad-hoc send-скриптами через
+    `backend.services.outreach_sender.safe_send_email`. Запись со
+    `status='pending'` создаётся ДО вызова UniSender API; повторный
+    запуск скрипта с тем же `tx_id` сразу видит `status='sent'` и
+    выходит без API-вызова.
+
+    `tx_id` — единственный ключ идемпотентности. Рекомендуемый формат:
+    `f"{lead_inn}:{template_version}:{batch_id}"`, например
+    `5904370029:v9.4:pilot-asoik-original`. Но safe_send_email
+    принимает любую уникальную строку.
+
+    История отправок остаётся даже если лид удалён (FK SET NULL),
+    потому что аналитика «куда мы слали» важнее ссылочной целостности.
+    """
+    __tablename__ = "outreach_attempts"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=func.gen_random_uuid(),
+    )
+    lead_inn: Mapped[str | None] = mapped_column(
+        String(12),
+        ForeignKey("leads.inn", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    tx_id: Mapped[str] = mapped_column(
+        String(128), unique=True, nullable=False
+    )
+    channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    template_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    provider_job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recipient_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        Index("ix_outreach_attempts_lead_status", "lead_inn", "status"),
+    )
 
 
 class SowDraft(Base):
