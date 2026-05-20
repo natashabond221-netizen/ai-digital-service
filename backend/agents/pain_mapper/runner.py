@@ -77,7 +77,7 @@ LLM_SKIP_THRESHOLD = 30
 # который живёт только на backend. Tilda-форма передаёт exp+sig дальше,
 # webhook проверяет подпись и TTL. Кэш v9.1 инвалидируется — старые
 # ссылки без подписи webhook откажется принимать.
-PAIN_MAPPER_VERSION = "v9.2"
+PAIN_MAPPER_VERSION = "v9.3"
 DEFAULT_TOP_N = 5
 DEFAULT_CONCURRENCY = 2
 LLM_TASK_TYPE = "analyst"
@@ -161,55 +161,65 @@ VALID_ANGLES = ("personal", "vacancy_focus", "pain_focus", "soft_pitch")
 
 
 def _personalize_url(body: str, inn: str, package: str | None = None) -> str:
-    """Добавить персонализированные параметры к ROI-ссылке в теле pitch.
+    """Добавить персонализированные параметры к ROI- и AUDIT-ссылкам.
 
-    URL получает 5 параметров:
+    Каждый URL в теле получает 5 параметров:
     - `utm_inn` — привязка submission к лиду в БД.
     - `utm_source=ai_sdr` — для аналитики Tilda.
     - `type=<niche>` (v9.1) — Tilda-страница показывает блок вопросов
       под нишу (manufacturing/legal/wholesale/services).
     - `exp` и `sig` (v9.2, 2026-05-19) — HMAC-подпись. Webhook
       `/webhooks/audit-tilda` не принимает submission без валидной
-      подписи. Это заменяет старый статический ?token=… (который
-      пришлось бы класть в публичный HTML-блок Tilda → утечка через
-      view-source). Секрет подписи живёт только на backend.
+      подписи. Секрет подписи живёт только на backend.
+
+    v9.3 (2026-05-20): теперь в pitch две РАЗНЫЕ ссылки — ROI на корне
+    landing'а (Шаг 1) и /audit (Шаг 2). Обе подписываются ОДНОЙ парой
+    exp/sig (подпись по (inn, niche_type), TTL общий — клиент пройдёт
+    оба шага в одной сессии). Порядок замены: audit_url ПЕРВЫМ, потом
+    roi — потому что roi_calculator_url является префиксом audit_url
+    (https://x.ws и https://x.ws/audit), иначе порядок ломается.
 
     Поведение:
-    - Если `package` неизвестен → `type` НЕ добавляется, и подпись тоже
-      пропускается (без type клиент попадёт на default-блок, но submit
-      сможет пройти как fallback wholesale-ветка; чтобы не путать
-      Tilda-форму — лучше отсутствие подписи, чем подпись без type).
-    - Если `audit_hmac_secret` не задан — sign() кидает RuntimeError;
-      ловим и пропускаем подпись с warning'ом, ROI-ссылка останется
-      без &sig=, webhook её отклонит. Это сознательно: лучше ошибка
+    - Если `package` неизвестен → `type` НЕ добавляется, подпись пропускается
+      (без type клиент попадёт на default-блок).
+    - Если `audit_hmac_secret` не задан — sign() кидает RuntimeError; ловим
+      и пропускаем подпись с warning'ом. Это сознательно: лучше ошибка
       на pilot-этапе, чем тихая публикация неподписанных ссылок.
-    - Идемпотентно: если `utm_inn=` уже присутствует, body не меняется.
+    - Идемпотентно: если `utm_inn=` уже присутствует — body не меняется.
     """
-    base_url = settings.roi_calculator_url.strip()
-    if not base_url or not inn:
+    roi_url = settings.roi_calculator_url.strip()
+    audit_url = settings.audit_url.strip()
+    if not roi_url or not inn:
         return body
     if "utm_inn=" in body:
         return body
-    if base_url not in body:
+    if roi_url not in body and audit_url not in body:
         return body
 
-    sep = "&" if "?" in base_url else "?"
-    suffix = f"utm_inn={inn}&utm_source=ai_sdr"
+    # Общий suffix — одна пара exp/sig для ROI и AUDIT, type из ниши.
+    base_suffix = f"utm_inn={inn}&utm_source=ai_sdr"
     niche_type = PACKAGE_TO_TYPE.get(package or "")
     if niche_type:
-        suffix += f"&type={niche_type}"
+        base_suffix += f"&type={niche_type}"
         try:
             exp, sig = sign_audit_url(inn, niche_type)
-            suffix += f"&exp={exp}&sig={sig}"
+            base_suffix += f"&exp={exp}&sig={sig}"
         except RuntimeError as exc:
-            # audit_hmac_secret не настроен. Pitch всё равно отдаём,
-            # но без подписи — webhook его отклонит. Громко логируем.
             logger.error(
                 "Pain-Mapper: не подписал audit-URL для {} ({}): {}",
                 inn, niche_type, exc,
             )
-    personalized = f"{base_url}{sep}{suffix}"
-    return body.replace(base_url, personalized)
+
+    def _personalize(url: str) -> str:
+        sep = "&" if "?" in url else "?"
+        return f"{url}{sep}{base_suffix}"
+
+    # audit_url ПЕРВЫМ — он длиннее roi_url (является его супер-строкой).
+    if audit_url and audit_url in body and audit_url != roi_url:
+        body = body.replace(audit_url, _personalize(audit_url))
+    if roi_url in body:
+        body = body.replace(roi_url, _personalize(roi_url))
+    return body
 
 
 def _decorate_body(body: str) -> str:
