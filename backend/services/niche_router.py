@@ -1,13 +1,155 @@
-"""Детерминированный routing ОКВЭД + название компании -> внутренний пакет.
+"""Детерминированный routing ОКВЭД + название компании → внутренний пакет.
 
 Вынесено из `backend.agents.pain_mapper.prompts` в Sprint 10
 (см. docs/superpowers/specs/2026-05-21-niche-routing-v10-design.md):
 функция нужна не только промптам, и `prompts.py` уже распух.
 
 Публичный API:
-- `_classify(okved, name) -> NicheClassification` - pure, для тестов.
-- `okved_to_package(okved, name=None, inn=None) -> str` - обертка с
+- `_classify(okved, name) -> NicheClassification` — pure, для тестов.
+- `okved_to_package(okved, name=None, inn=None) -> str` — обёртка с
   записью решения в БД. Возвращает имя пакета. Ошибки записи в БД
   не валят функцию (best-effort telemetry).
 """
 from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+from loguru import logger
+
+
+VALID_PACKAGES = (
+    "Авто-Сейлз",
+    "Авто-Юрист",
+    "Авто-Сервис",
+    "Авто-Пилорама",
+    "Авто-Бухгалтер",
+)
+
+
+@dataclass(frozen=True)
+class NicheClassification:
+    """Результат routing'а.
+
+    Attributes:
+        package: Внутреннее имя пакета (один из `VALID_PACKAGES`).
+        routing_path: Какой шаг сработал. Один из:
+            `exact_70_22_legal`, `exact_70_22_holding`, `exact_69_20_2`,
+            `class`, `keyword`, `fallback`.
+        keyword_matched: Какое слово в `name` сработало (только для
+            `routing_path == "keyword"`, иначе None).
+    """
+
+    package: str
+    routing_path: str
+    keyword_matched: Optional[str] = None
+
+
+# Стоп-слова для ОКВЭД 70.22: если имя компании содержит — это
+# управляющая компания холдинга, не юр-консалтинг. Сравнение через
+# casefold-подстроку (см. `_classify`).
+_HOLDING_STOPWORDS: tuple[str, ...] = (
+    "инвест",
+    "холдинг",
+    "ук ",
+    " ук",
+    "капитал",
+    "групп",
+    "менеджмент",
+)
+
+# Двузначный класс ОКВЭДа (до первой точки) → внутреннее имя пакета.
+_CLASS_TO_PACKAGE: dict[str, str] = {
+    "69": "Авто-Юрист",
+    "16": "Авто-Пилорама",
+    "25": "Авто-Пилорама",
+    "27": "Авто-Пилорама",
+    "28": "Авто-Пилорама",
+    "29": "Авто-Пилорама",
+    "30": "Авто-Пилорама",
+    "31": "Авто-Пилорама",
+    "46": "Авто-Сейлз",
+}
+
+# Keyword'ы в name → пакет. Применяются ТОЛЬКО когда EXACT и CLASS
+# не сработали. Порядок важен: первое совпадение выигрывает.
+_NAME_KEYWORDS: tuple[tuple[str, str], ...] = (
+    # Производство
+    ("завод", "Авто-Пилорама"),
+    ("производство", "Авто-Пилорама"),
+    ("комбинат", "Авто-Пилорама"),
+    ("фабрика", "Авто-Пилорама"),
+    ("лпк", "Авто-Пилорама"),
+    ("мпк", "Авто-Пилорама"),
+    # Опт
+    ("опт", "Авто-Сейлз"),
+    ("трейд", "Авто-Сейлз"),
+    ("снабжение", "Авто-Сейлз"),
+    ("торговая", "Авто-Сейлз"),
+    ("снаб", "Авто-Сейлз"),
+    # Юр
+    ("юрист", "Авто-Юрист"),
+    ("юр.", "Авто-Юрист"),
+    ("юрбюро", "Авто-Юрист"),
+    ("юридическ", "Авто-Юрист"),
+    ("адвокат", "Авто-Юрист"),
+    ("право", "Авто-Юрист"),
+    # Бух
+    ("бухгалтер", "Авто-Бухгалтер"),
+    ("бухучёт", "Авто-Бухгалтер"),
+    ("бухучет", "Авто-Бухгалтер"),
+    ("налог", "Авто-Бухгалтер"),
+)
+
+
+def _classify(okved: str | None, name: str | None) -> NicheClassification:
+    """Чистая классификация ОКВЭД + имя → пакет/path/matched-keyword.
+
+    Шаги (по очереди, первый match выигрывает):
+        1. EXACT — точечные правила (70.22 split по стоп-словам, 69.20.2).
+        2. CLASS — двузначный класс ОКВЭДа.
+        3. KEYWORD — поиск стоп-слов в `name` (только если 1 и 2 не сработали).
+        4. FALLBACK → Авто-Сервис.
+
+    Args:
+        okved: Основной ОКВЭД из ЕГРЮЛ (форматы XX, XX.YY, XX.YY.Z).
+        name: Название компании, как в ЕГРЮЛ.
+
+    Returns:
+        `NicheClassification` с `package`, `routing_path` и
+        опциональным `keyword_matched`.
+    """
+    okved_norm = (okved or "").strip()
+    name_cf = (name or "").casefold()
+
+    # --- Step 1: EXACT ---
+    prefix_5 = okved_norm[:5]
+    if prefix_5 == "70.22":
+        if any(sw in name_cf for sw in _HOLDING_STOPWORDS):
+            return NicheClassification("Авто-Сервис", "exact_70_22_holding")
+        return NicheClassification("Авто-Юрист", "exact_70_22_legal")
+
+    if okved_norm.startswith("69.20.2"):
+        return NicheClassification("Авто-Бухгалтер", "exact_69_20_2")
+
+    # --- Step 2: CLASS ---
+    okved_class = okved_norm.split(".", 1)[0]
+    if okved_class in _CLASS_TO_PACKAGE:
+        return NicheClassification(_CLASS_TO_PACKAGE[okved_class], "class")
+
+    # --- Step 3: KEYWORD (только если 1 и 2 не сработали) ---
+    if name_cf:
+        for keyword, package in _NAME_KEYWORDS:
+            if keyword in name_cf:
+                return NicheClassification(package, "keyword", keyword_matched=keyword)
+
+    # --- Step 4: FALLBACK ---
+    if not okved_norm:
+        logger.warning("niche_router: пустой ОКВЭД, name={!r} → Авто-Сервис", name)
+    else:
+        logger.warning(
+            "niche_router: ОКВЭД {!r} не покрыт правилами, name={!r} → Авто-Сервис",
+            okved,
+            name,
+        )
+    return NicheClassification("Авто-Сервис", "fallback")
