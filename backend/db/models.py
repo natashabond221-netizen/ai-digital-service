@@ -306,3 +306,44 @@ class SowDraft(Base):
             f"<SowDraft inn={self.lead_inn} v{self.version_number} "
             f"source={self.source} approved={self.approved_by_human}>"
         )
+
+
+class NicheRoutingDecision(Base):
+    """Журнал решений niche-routing'а — для дообучения правил.
+
+    Sprint 10. Каждый вызов `okved_to_package(okved, name, inn=…)` пишет
+    сюда строку: какой ОКВЭД пришёл, какое имя, какой пакет выбрали и
+    через какую ветку (EXACT / CLASS / KEYWORD / FALLBACK).
+
+    `routing_path` — один из:
+        `exact_70_22_legal`, `exact_70_22_holding`, `exact_69_20_2`,
+        `class`, `keyword`, `fallback`.
+
+    `keyword_matched` — какое слово в name сработало на шаге KEYWORD.
+    Для остальных шагов — None.
+
+    Запись best-effort: ошибка SQL не валит Pain-Mapper, логируется
+    через `logger.error`. См. `backend.services.niche_router`.
+    """
+
+    __tablename__ = "niche_routing_decisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    inn: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    okved_main: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    company_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    chosen_package: Mapped[str] = mapped_column(String(50), nullable=False)
+    routing_path: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    keyword_matched: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        index=True,
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<NicheRoutingDecision inn={self.inn} package={self.chosen_package!r} "
+            f"path={self.routing_path!r}>"
+        )
