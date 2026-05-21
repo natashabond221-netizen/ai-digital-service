@@ -1,0 +1,120 @@
+"""Тесты detеrministicного routing'а ОКВЭД → пакет.
+
+Покрытие — спецификация §3.5 (см. docs/.../2026-05-21-niche-routing-v10-design.md).
+"""
+import pytest
+
+from backend.services.niche_router import _classify, NicheClassification
+
+
+# ---- Step 1: EXACT ----
+
+def test_70_22_legal_consulting_goes_to_jurist():
+    """ТЕХНОПРОФ (ДПО, без стоп-слов) → Авто-Юрист."""
+    result = _classify("70.22", "ООО ДПО УЦ ТЕХНОПРОФ")
+    assert result.package == "Авто-Юрист"
+    assert result.routing_path == "exact_70_22_legal"
+
+
+def test_70_22_holding_management_goes_to_services():
+    """УРАЛКАЛИЙ-ИНВЕСТ (стоп-слово ИНВЕСТ) → fallback Авто-Сервис."""
+    result = _classify("70.22", "ООО УРАЛКАЛИЙ-ИНВЕСТ")
+    assert result.package == "Авто-Сервис"
+    assert result.routing_path == "exact_70_22_holding"
+
+
+@pytest.mark.parametrize("name", [
+    "ООО АЛЬФА-ХОЛДИНГ",
+    "ООО УК ПРИКАМЬЕ",
+    "ООО КАПИТАЛ ГРУПП",
+    "ООО МЕНЕДЖМЕНТ-ПЛЮС",
+])
+def test_70_22_all_stopwords(name):
+    """Все стоп-слова управляющих компаний → fallback."""
+    assert _classify("70.22", name).routing_path == "exact_70_22_holding"
+
+
+def test_69_20_2_accountant():
+    """Бух физлиц 69.20.2 → новая ниша Авто-Бухгалтер."""
+    result = _classify("69.20.2", "ИП Лопатина Я.В.")
+    assert result.package == "Авто-Бухгалтер"
+    assert result.routing_path == "exact_69_20_2"
+
+
+# ---- Step 2: CLASS ----
+
+@pytest.mark.parametrize("okved,expected", [
+    ("69.10", "Авто-Юрист"),
+    ("69.20", "Авто-Юрист"),
+    ("69.10.1", "Авто-Юрист"),
+    ("28.10", "Авто-Пилорама"),
+    ("16.29.1", "Авто-Пилорама"),
+    ("31.01", "Авто-Пилорама"),
+    ("46.41", "Авто-Сейлз"),
+    ("46.90", "Авто-Сейлз"),
+])
+def test_class_routing(okved, expected):
+    """Двузначный класс ОКВЭДа → правильный пакет."""
+    result = _classify(okved, "ООО ТЕСТ")
+    assert result.package == expected
+    assert result.routing_path == "class"
+
+
+# ---- Step 3: KEYWORD (только если 1+2 не сработали) ----
+
+@pytest.mark.parametrize("name,expected_pkg,expected_kw", [
+    ("ООО РЕКЛАМНЫЙ ЗАВОД", "Авто-Пилорама", "завод"),
+    ("ООО ИТ-ОПТ", "Авто-Сейлз", "опт"),
+    ("ООО ЮРИСТЫ ОНЛАЙН", "Авто-Юрист", "юрист"),
+    ("ООО НАЛОГ-СЕРВИС", "Авто-Бухгалтер", "налог"),
+])
+def test_keyword_fires_when_okved_not_in_table(name, expected_pkg, expected_kw):
+    """ОКВЭД вне таблицы (73.11) — keyword по имени спасает."""
+    result = _classify("73.11", name)
+    assert result.package == expected_pkg
+    assert result.routing_path == "keyword"
+    assert result.keyword_matched == expected_kw
+
+
+# ---- Step 4: ЗАЩИТНЫЙ КЕЙС — CLASS бьёт KEYWORD ----
+
+def test_class_overrides_keyword_in_name():
+    """ОКВЭД 28.41.1 (станки) + имя ЮРИСТ-СТАНКОПРОМ → Пилорама, не Юрист.
+
+    Защита от паразитных слов в названиях, когда ОКВЭД явно покрыт таблицей.
+    """
+    result = _classify("28.41.1", "ООО ЮРИСТ-СТАНКОПРОМ")
+    assert result.package == "Авто-Пилорама"
+    assert result.routing_path == "class"
+    assert result.keyword_matched is None
+
+
+# ---- Step 5: FALLBACK ----
+
+@pytest.mark.parametrize("okved,name", [
+    ("73.11", "ООО РЕКЛАМА-ПЛЮС"),    # реклама, никаких keyword'ов
+    ("62.01", "ООО СОФТ-ХАУС"),       # разработка ПО, нет совпадений
+    (None, "ООО НЕИЗВЕСТНО"),         # пусто
+    ("", "ООО НЕИЗВЕСТНО"),           # пусто
+    ("47.11", None),                  # розница без имени
+])
+def test_fallback_to_services(okved, name):
+    """Ничего не подошло → Авто-Сервис."""
+    result = _classify(okved, name)
+    assert result.package == "Авто-Сервис"
+    assert result.routing_path == "fallback"
+
+
+# ---- Step 6: Регистронезависимость ----
+
+@pytest.mark.parametrize("name", [
+    "ооо завод",                    # lowercase
+    "ООО ЗАВОД",                    # uppercase
+    "ООО «Завод»",                  # mixed + кавычки
+    "ООО Тяжмаш-Завод-Сервис",      # внутри слова
+])
+def test_keyword_case_insensitive(name):
+    """casefold() обеспечивает регистронезависимость."""
+    result = _classify("73.11", name)
+    assert result.package == "Авто-Пилорама"
+    assert result.keyword_matched == "завод"
