@@ -45,14 +45,16 @@ class NicheClassification:
     keyword_matched: Optional[str] = None
 
 
+_OKVED_PREFIX_LEN = 5  # длина префикса для exact-сравнения (напр. "70.22")
+
 # Стоп-слова для ОКВЭД 70.22: если имя компании содержит — это
 # управляющая компания холдинга, не юр-консалтинг. Сравнение через
 # casefold-подстроку (см. `_classify`).
 _HOLDING_STOPWORDS: tuple[str, ...] = (
     "инвест",
     "холдинг",
-    "ук ",
-    " ук",
+    "ук ",   # "УК Прикамье" — УК в начале слова
+    " ук",   # "ООО УК" — УК в конце
     "капитал",
     "групп",
     "менеджмент",
@@ -123,7 +125,7 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
     name_cf = (name or "").casefold()
 
     # --- Step 1: EXACT ---
-    prefix_5 = okved_norm[:5]
+    prefix_5 = okved_norm[:_OKVED_PREFIX_LEN]
     if prefix_5 == "70.22":
         if any(sw in name_cf for sw in _HOLDING_STOPWORDS):
             return NicheClassification("Авто-Сервис", "exact_70_22_holding")
