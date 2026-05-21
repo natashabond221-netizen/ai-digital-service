@@ -155,3 +155,66 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
             name,
         )
     return NicheClassification("Авто-Сервис", "fallback")
+
+
+def okved_to_package(
+    okved: str | None,
+    name: str | None = None,
+    inn: str | None = None,
+) -> str:
+    """ОКВЭД + название компании → пакет (обёртка над `_classify`).
+
+    Если передан `inn` — пишет полное решение в `niche_routing_decisions`
+    (best-effort: ошибка SQL логируется, но НЕ валит вызов). Без `inn` —
+    это self-test или legacy-вызов, запись пропускается.
+
+    Args:
+        okved: Основной ОКВЭД из ЕГРЮЛ.
+        name: Название компании.
+        inn: ИНН лида. Если None — телеметрия отключена.
+
+    Returns:
+        Внутреннее имя пакета (один из `VALID_PACKAGES`).
+    """
+    classification = _classify(okved, name)
+
+    if inn:
+        try:
+            _record_decision(inn=inn, okved=okved, name=name, c=classification)
+        except Exception as exc:  # noqa: BLE001 — telemetry не валит routing
+            logger.error(
+                "niche_router: не записал routing-decision для {} ({}): {!r}",
+                inn,
+                okved,
+                exc,
+            )
+
+    return classification.package
+
+
+def _record_decision(
+    inn: str,
+    okved: str | None,
+    name: str | None,
+    c: NicheClassification,
+) -> None:
+    """Insert одной строки в `niche_routing_decisions`.
+
+    Вынесен в отдельную функцию, чтобы тесты могли его замокать через
+    `monkeypatch.setattr(niche_router, "_record_decision", ...)`.
+    """
+    from backend.db.models import NicheRoutingDecision
+    from backend.db.session import SessionLocal
+
+    with SessionLocal() as session:
+        session.add(
+            NicheRoutingDecision(
+                inn=inn,
+                okved_main=okved,
+                company_name=name,
+                chosen_package=c.package,
+                routing_path=c.routing_path,
+                keyword_matched=c.keyword_matched,
+            )
+        )
+        session.commit()

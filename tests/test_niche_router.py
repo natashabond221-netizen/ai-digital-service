@@ -118,3 +118,44 @@ def test_keyword_case_insensitive(name):
     result = _classify("73.11", name)
     assert result.package == "Авто-Пилорама"
     assert result.keyword_matched == "завод"
+
+
+# ============================================================
+# Tests for okved_to_package() — обёртка с DB-телеметрией
+# ============================================================
+
+
+def test_okved_to_package_returns_package_string(monkeypatch):
+    """okved_to_package — тонкая обёртка над _classify, возвращает только пакет."""
+    from backend.services import niche_router
+
+    monkeypatch.setattr(niche_router, "_record_decision", lambda **kwargs: None)
+
+    assert niche_router.okved_to_package("70.22", "ООО УРАЛКАЛИЙ-ИНВЕСТ", inn="123") == "Авто-Сервис"
+    assert niche_router.okved_to_package("28.41.1", "ООО ЗАВОД АСОИК", inn="456") == "Авто-Пилорама"
+
+
+def test_okved_to_package_swallows_db_errors(monkeypatch):
+    """Ошибка записи в БД не должна валить функцию."""
+    from backend.services import niche_router
+
+    def fail(**kwargs):
+        raise RuntimeError("DB connection lost")
+
+    monkeypatch.setattr(niche_router, "_record_decision", fail)
+    # Не должно поднять — должно вернуть пакет.
+    assert niche_router.okved_to_package("70.22", "ООО АЛЬФА", inn="999") == "Авто-Юрист"
+
+
+def test_okved_to_package_no_inn_skips_db(monkeypatch):
+    """Без inn — запись в БД не вызывается (self-test / legacy)."""
+    from backend.services import niche_router
+
+    calls = []
+    monkeypatch.setattr(
+        niche_router,
+        "_record_decision",
+        lambda **kw: calls.append(kw),
+    )
+    niche_router.okved_to_package("70.22", "ООО АЛЬФА")  # без inn
+    assert calls == []
