@@ -78,7 +78,7 @@ LLM_SKIP_THRESHOLD = 30
 # который живёт только на backend. Tilda-форма передаёт exp+sig дальше,
 # webhook проверяет подпись и TTL. Кэш v9.1 инвалидируется — старые
 # ссылки без подписи webhook откажется принимать.
-PAIN_MAPPER_VERSION = "v9.7"
+PAIN_MAPPER_VERSION = "v10.0"
 DEFAULT_TOP_N = 5
 DEFAULT_CONCURRENCY = 2
 LLM_TASK_TYPE = "analyst"
@@ -86,7 +86,9 @@ LLM_TASK_TYPE = "analyst"
 # в шаблоны «Автоматизация квалификации», нужна разговорная вариативность.
 LLM_TEMPERATURE = 0.75
 
-VALID_PACKAGES = ("Авто-Сейлз", "Авто-Юрист", "Авто-Сервис", "Авто-Пилорама")
+VALID_PACKAGES = (
+    "Авто-Сейлз", "Авто-Юрист", "Авто-Сервис", "Авто-Пилорама", "Авто-Бухгалтер",
+)
 
 
 @dataclass
@@ -289,6 +291,7 @@ def _validate_variants(
 
 def _validate_verdict_payload(
     payload: dict[str, Any], inn: str, okved_main: str | None,
+    name: str | None = None,
 ) -> dict[str, Any]:
     """Привести payload к ожидаемой схеме (с дефолтами вместо None-фолбэков).
 
@@ -302,7 +305,7 @@ def _validate_verdict_payload(
     пакет (как было с ТЕХНОПРОФ — ОКВЭД 70.22, LLM выбрала Авто-Пилораму),
     мы перезаписываем package и type=<niche> в URL на корректные.
     """
-    package = okved_to_package(okved_main)
+    package = okved_to_package(okved_main, name, inn=inn)
     llm_package = payload.get("package")
     if llm_package and llm_package != package:
         logger.warning(
@@ -520,7 +523,7 @@ async def map_pain(
         _persist_verdict(inn, verdict, set_qualified=False)
         return verdict
 
-    clean = _validate_verdict_payload(parsed, inn, snapshot["okved_main"])
+    clean = _validate_verdict_payload(parsed, inn, snapshot["okved_main"], snapshot["name"])
     clean = _enforce_qualification(clean, score)
     verdict = PainVerdict(
         **clean,
