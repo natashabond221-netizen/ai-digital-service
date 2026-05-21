@@ -463,10 +463,27 @@ def render_lead_details(inn: str, name: str, show_title: bool = True) -> None:
 
         verdict = p.get("pain_verdict")
         if verdict is None:
-            st.warning(
-                "Pain-Mapper по этому лиду ещё не отрабатывал. Запусти:\n\n"
-                f"`python -m backend.agents.pain_mapper.runner {inn}`"
+            st.info(
+                "Pain-Mapper по этому лиду ещё не отрабатывал. Жми «🤖 Сгенерировать pitch» — "
+                "Researcher должен быть отработан, иначе LLM получит пустой контекст."
             )
+            if st.button(
+                "🤖 Сгенерировать pitch",
+                key=f"gen_pitch_{inn}",
+                type="primary",
+                use_container_width=True,
+                help="Зовёт Pain-Mapper (~$0.01, 30-60 сек). Если у лида ещё нет enrichment "
+                     "от Researcher, сгенерируется слабый pitch — лучше сначала прогнать "
+                     "Researcher.",
+            ):
+                try:
+                    with st.spinner("Pain-Mapper генерирует pitch… (до 60 сек)"):
+                        _api_post(f"/leads/{inn}/pitch/regenerate", {}, timeout=90.0)
+                    st.cache_data.clear()
+                    st.success("Pitch сгенерирован")
+                    st.rerun()
+                except httpx.HTTPError as e:
+                    st.error(f"Не удалось сгенерировать: {e}")
         else:
             stage = p.get("stage")
             cols = st.columns(4)
