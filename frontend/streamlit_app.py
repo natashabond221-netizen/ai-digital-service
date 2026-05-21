@@ -543,7 +543,7 @@ def render_lead_details(inn: str, name: str, show_title: bool = True) -> None:
 
             # Кнопки действий. Disabled, если ничего не сгенерировано или уже отправлено.
             already_sent = stage == "sent"
-            col_save, col_regen, col_send = st.columns([1, 1, 1])
+            col_save, col_regen, col_send, col_send_email = st.columns([1, 1, 1, 1])
             with col_save:
                 if st.button(
                     "💾 Сохранить черновик",
@@ -585,7 +585,6 @@ def render_lead_details(inn: str, name: str, show_title: bool = True) -> None:
                     "📤 Отметить «отправлено»",
                     key=f"send_{inn}",
                     disabled=already_sent,
-                    type="primary",
                     use_container_width=True,
                 ):
                     try:
@@ -597,6 +596,68 @@ def render_lead_details(inn: str, name: str, show_title: bool = True) -> None:
                         st.rerun()
                     except httpx.HTTPError as e:
                         st.error(f"Не удалось отметить: {e}")
+            with col_send_email:
+                # Двухшаговая отправка: первый клик ставит флаг в session_state,
+                # рендерит preview-блок с двумя кнопками. Второй клик
+                # «Подтвердить» — реальный POST. Защищает от случайного
+                # двойного нажатия и от инцидента с триплет-send.
+                confirm_key = f"confirm_send_email_{inn}"
+                sending_key = f"sending_email_{inn}"
+                if st.button(
+                    "📨 Отправить email",
+                    key=f"send_email_{inn}",
+                    disabled=already_sent or not edited_subject.strip() or not edited_body.strip(),
+                    type="primary",
+                    use_container_width=True,
+                    help="Реальная отправка через UniSender Go на email лида.",
+                ):
+                    st.session_state[confirm_key] = True
+
+            # Preview-блок confirm — рендерится под колонками, на всю ширину.
+            confirm_key = f"confirm_send_email_{inn}"
+            sending_key = f"sending_email_{inn}"
+            if st.session_state.get(confirm_key) and not already_sent:
+                recipient = verdict.get("recipient_email") or ""
+                st.warning(
+                    f"**Подтвердите отправку через UniSender Go**  \n"
+                    f"Получатель: `{recipient or '(email берётся из карточки лида)'}`  \n"
+                    f"Тема: «{edited_subject[:80]}…»  \n"
+                    f"Канал: `email` (реальная отправка через UniSender API)"
+                )
+                col_yes, col_no = st.columns([1, 1])
+                with col_yes:
+                    if st.button(
+                        "✅ Подтвердить отправку",
+                        key=f"confirm_yes_{inn}",
+                        type="primary",
+                        disabled=st.session_state.get(sending_key, False),
+                        use_container_width=True,
+                    ):
+                        st.session_state[sending_key] = True
+                        try:
+                            with st.spinner("Отправка через UniSender Go…"):
+                                _api_post(
+                                    f"/leads/{inn}/pitch/send",
+                                    {"channel": "email"},
+                                    timeout=30.0,
+                                )
+                            st.cache_data.clear()
+                            st.success("✅ Письмо отправлено")
+                            st.session_state.pop(confirm_key, None)
+                            st.session_state.pop(sending_key, None)
+                            st.rerun()
+                        except httpx.HTTPError as e:
+                            st.session_state.pop(sending_key, None)
+                            st.error(f"Не удалось отправить: {e}")
+                with col_no:
+                    if st.button(
+                        "❌ Отмена",
+                        key=f"confirm_no_{inn}",
+                        disabled=st.session_state.get(sending_key, False),
+                        use_container_width=True,
+                    ):
+                        st.session_state.pop(confirm_key, None)
+                        st.rerun()
 
             # Метки времени под строкой кнопок
             if already_sent:
