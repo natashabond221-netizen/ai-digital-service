@@ -298,7 +298,7 @@ _OKVED_HINTS = {
 # Re-export для backwards-compat: код, импортирующий `okved_to_package`
 # из этого модуля, продолжает работать. См.
 # docs/superpowers/specs/2026-05-21-niche-routing-v10-design.md.
-from backend.services.niche_router import okved_to_package, _classify  # noqa: E402, F401
+from backend.services.niche_router import okved_to_package  # noqa: E402
 
 
 def _resolve_niche(okved_main: str | None, name: str | None = None) -> str:
@@ -306,6 +306,9 @@ def _resolve_niche(okved_main: str | None, name: str | None = None) -> str:
 
     Теперь учитывает `name` — это важно для disambiguation ОКВЭД 70.22
     (управляющая компания холдинга vs юр-консалтинг).
+
+    `inn` намеренно не пробрасывается: телеметрия пишется один раз
+    в `_validate_verdict_payload`, чтобы не дублировать строки в БД.
     """
     return okved_to_package(okved_main, name)
 

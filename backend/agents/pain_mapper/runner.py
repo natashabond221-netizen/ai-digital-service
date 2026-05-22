@@ -40,6 +40,7 @@ from backend.agents.pain_mapper.prompts import (
     build_user_prompt,
     okved_to_package,
 )
+from backend.services.niche_router import VALID_PACKAGES  # noqa: E402
 from backend.core.audit_signing import sign as sign_audit_url
 from backend.core.llm_router import router as llm_router
 from backend.core.settings import settings
@@ -78,6 +79,9 @@ LLM_SKIP_THRESHOLD = 30
 # который живёт только на backend. Tilda-форма передаёт exp+sig дальше,
 # webhook проверяет подпись и TTL. Кэш v9.1 инвалидируется — старые
 # ссылки без подписи webhook откажется принимать.
+# v10.0 (2026-05-22): niche routing вынесен в backend.services.niche_router;
+# VALID_PACKAGES — единый источник истины из niche_router; _validate_verdict_payload
+# теперь требует `name` как обязательный параметр (без дефолта = None).
 PAIN_MAPPER_VERSION = "v10.0"
 DEFAULT_TOP_N = 5
 DEFAULT_CONCURRENCY = 2
@@ -85,10 +89,6 @@ LLM_TASK_TYPE = "analyst"
 # v5: подняли с 0.5 до 0.75 — при низкой температуре LLM сваливается
 # в шаблоны «Автоматизация квалификации», нужна разговорная вариативность.
 LLM_TEMPERATURE = 0.75
-
-VALID_PACKAGES = (
-    "Авто-Сейлз", "Авто-Юрист", "Авто-Сервис", "Авто-Пилорама", "Авто-Бухгалтер",
-)
 
 
 @dataclass
@@ -291,7 +291,7 @@ def _validate_variants(
 
 def _validate_verdict_payload(
     payload: dict[str, Any], inn: str, okved_main: str | None,
-    name: str | None = None,
+    name: str | None,
 ) -> dict[str, Any]:
     """Привести payload к ожидаемой схеме (с дефолтами вместо None-фолбэков).
 
