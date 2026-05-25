@@ -111,6 +111,24 @@ class Settings(BaseSettings):
     # webhook возвращает 410 (gone). Дефолт 30 — холодные письма обычно
     # читают в первую неделю, 30 дней — щедрый запас.
     audit_link_ttl_days: int = 30
+
+    # ==================== Sprint 12: Re-engagement Agent ====================
+    # HMAC-секрет для проверки подписи UniSender Go webhook'а. Если не задан —
+    # endpoint POST /webhooks/unisender-event отдаёт 503. Точное имя header'а
+    # настраивается отдельно (UniSender может слать X-Sender-Signature,
+    # Authorization или другое — зависит от настройки в админке).
+    unisender_webhook_header_name: str = "X-Sender-Signature"
+
+    # Re-engagement cron: kill-switch. По умолчанию OFF, чтобы первый деплой
+    # прошёл без массовых рассылок. Включается отдельной операцией после
+    # smoke-теста (см. Roll-out в spec).
+    reengagement_enabled: bool = False
+    # Лимит писем за один тик cron'а — защита от «лавины» если накопилась
+    # очередь после простоя. 50 в час = до 1200 в сутки, что для одного
+    # человека-оператора (Sprint 8 Delivery Pipeline ещё не запущен) более
+    # чем достаточно.
+    reengagement_hourly_limit: int = 50
+
     # Tilda-страница с расширенным аудитом (5-7 вопросов). Briefer-runner
     # подставляет этот URL в авто-письма и в pitch'и после ROI-калькулятора.
     audit_url: str = "https://your-landing.tilda.ws/audit"
