@@ -105,30 +105,3 @@ def test_parse_unisender_batch_empty_payload() -> None:
     assert _parse_unisender_batch({"events_by_user": [{"events": []}]}) == []
 
 
-def test_verify_unisender_signature_match() -> None:
-    import hashlib
-    import hmac as _hmac
-    from backend.api.webhooks import _verify_unisender_signature
-
-    body = b'{"events_by_user":[]}'
-    secret = "test_secret_abc"
-    sig = _hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    assert _verify_unisender_signature(body, sig, secret) is True
-
-
-def test_verify_unisender_signature_mismatch() -> None:
-    from backend.api.webhooks import _verify_unisender_signature
-    assert _verify_unisender_signature(b"body", "wrong_sig", "secret") is False
-
-
-def test_verify_unisender_signature_empty_header() -> None:
-    from backend.api.webhooks import _verify_unisender_signature
-    assert _verify_unisender_signature(b"body", None, "secret") is False
-    assert _verify_unisender_signature(b"body", "", "secret") is False
-
-
-def test_verify_unisender_signature_no_secret() -> None:
-    """Без секрета — всегда False (запрещаем работу webhook'а без HMAC-секрета)."""
-    from backend.api.webhooks import _verify_unisender_signature
-    assert _verify_unisender_signature(b"body", "anysig", None) is False
-    assert _verify_unisender_signature(b"body", "anysig", "") is False

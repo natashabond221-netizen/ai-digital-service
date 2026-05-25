@@ -9,7 +9,6 @@ def test_module_imports() -> None:
 
 def test_new_settings_defaults() -> None:
     from backend.core.settings import settings
-    assert settings.unisender_webhook_header_name == "X-Sender-Signature"
     assert settings.reengagement_enabled is False
     assert settings.reengagement_hourly_limit == 50
 

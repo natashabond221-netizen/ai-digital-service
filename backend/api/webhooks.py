@@ -441,28 +441,6 @@ _UNISENDER_EVENT_TYPES = {
 }
 
 
-def _verify_unisender_signature(
-    raw_body: bytes,
-    signature_header: str | None,
-    secret: str | None,
-) -> bool:
-    """HMAC-SHA256 от raw-body с UNISENDER_WEBHOOK_SECRET.
-
-    Returns False (а не raise), чтобы caller сам решил статус-код.
-    Сравнение через compare_digest — против тайминг-атак.
-    """
-    if not secret:
-        return False
-    if not signature_header:
-        return False
-    expected = hmac.new(
-        secret.encode("utf-8"),
-        raw_body,
-        hashlib.sha256,
-    ).hexdigest()
-    return hmac.compare_digest(expected, signature_header.strip())
-
-
 def _parse_unisender_batch(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Извлекает плоский список нормализованных событий из batch'а UniSender Go.
 

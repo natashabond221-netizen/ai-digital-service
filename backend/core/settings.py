@@ -113,12 +113,6 @@ class Settings(BaseSettings):
     audit_link_ttl_days: int = 30
 
     # ==================== Sprint 12: Re-engagement Agent ====================
-    # HMAC-секрет для проверки подписи UniSender Go webhook'а. Если не задан —
-    # endpoint POST /webhooks/unisender-event отдаёт 503. Точное имя header'а
-    # настраивается отдельно (UniSender может слать X-Sender-Signature,
-    # Authorization или другое — зависит от настройки в админке).
-    unisender_webhook_header_name: str = "X-Sender-Signature"
-
     # Re-engagement cron: kill-switch. По умолчанию OFF, чтобы первый деплой
     # прошёл без массовых рассылок. Включается отдельной операцией после
     # smoke-теста (см. Roll-out в spec).
