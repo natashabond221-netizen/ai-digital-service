@@ -64,7 +64,7 @@ DEFAULT_RUBRICS: tuple[RubricSpec, ...] = (
     RubricSpec(
         slug="auditorskie_bukhgalterskie_uslugi",
         target_okved_prefixes=("69.20", "69.10"),
-        package_hint="Авто-Юрист",
+        package_hint="Авто-Бухгалтер",
     ),
     RubricSpec(
         slug="snabzhenie_sbyt",

@@ -34,19 +34,33 @@ def test_70_22_all_stopwords(name):
     assert _classify("70.22", name).routing_path == "exact_70_22_holding"
 
 
-def test_69_20_2_accountant():
-    """Бух физлиц 69.20.2 → новая ниша Авто-Бухгалтер."""
-    result = _classify("69.20.2", "ИП Лопатина Я.В.")
+# ---- 69.10 → Юрист ----
+
+@pytest.mark.parametrize("okved", ["69.10", "69.10.1", "69.10.2", "69.10.9"])
+def test_69_10_legal(okved):
+    """Класс 69.10 «Деятельность в области права» → Авто-Юрист."""
+    result = _classify(okved, "ООО ЮРБЮРО")
+    assert result.package == "Авто-Юрист"
+    assert result.routing_path == "exact_69_10_legal"
+
+
+# ---- 69.20 → Бухгалтер (ВСЕ подпункты, не только .2) ----
+
+@pytest.mark.parametrize("okved", ["69.20", "69.20.1", "69.20.2", "69.20.9"])
+def test_69_20_accountant(okved):
+    """Класс 69.20 «Деятельность по бухучёту и аудиту» → Авто-Бухгалтер.
+
+    Включает 69.20.1 (аудит), 69.20.2 (бух физлиц), 69.20.9 (прочее).
+    До v10.1 только 69.20.2 → Бухгалтер; теперь весь 69.20.*.
+    """
+    result = _classify(okved, "ИП Лопатина Я.В.")
     assert result.package == "Авто-Бухгалтер"
-    assert result.routing_path == "exact_69_20_2"
+    assert result.routing_path == "exact_69_20_accountant"
 
 
 # ---- Step 2: CLASS ----
 
 @pytest.mark.parametrize("okved,expected", [
-    ("69.10", "Авто-Юрист"),
-    ("69.20", "Авто-Юрист"),
-    ("69.10.1", "Авто-Юрист"),
     ("28.10", "Авто-Пилорама"),
     ("16.29.1", "Авто-Пилорама"),
     ("31.01", "Авто-Пилорама"),
@@ -58,6 +72,17 @@ def test_class_routing(okved, expected):
     result = _classify(okved, "ООО ТЕСТ")
     assert result.package == expected
     assert result.routing_path == "class"
+
+
+# ---- Защитный кейс: 69.99 (несуществующий подпункт) → fallback, не Юрист ----
+
+def test_69_other_subcodes_do_not_fall_back_to_legal():
+    """ОКВЭД 69.99 (гипотетический) или класс 69 без подпункта НЕ должны
+    автоматически попадать в Авто-Юрист. До v10.1 класс 69 → Юрист, что
+    давало ложные срабатывания для 69.20 (бух). Теперь только 69.10/69.20."""
+    result = _classify("69.99", "ООО НЕИЗВЕСТНО")
+    assert result.routing_path == "fallback"
+    assert result.package == "Авто-Сервис"
 
 
 # ---- Step 3: KEYWORD (только если 1+2 не сработали) ----

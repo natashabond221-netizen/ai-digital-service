@@ -316,7 +316,8 @@ class NicheRoutingDecision(Base):
     через какую ветку (EXACT / CLASS / KEYWORD / FALLBACK).
 
     `routing_path` — один из:
-        `exact_70_22_legal`, `exact_70_22_holding`, `exact_69_20_2`,
+        `exact_70_22_legal`, `exact_70_22_holding`,
+        `exact_69_10_legal`, `exact_69_20_accountant`,
         `class`, `keyword`, `fallback`.
 
     `keyword_matched` — какое слово в name сработало на шаге KEYWORD.

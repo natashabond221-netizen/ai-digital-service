@@ -34,7 +34,8 @@ class NicheClassification:
     Attributes:
         package: Внутреннее имя пакета (один из `VALID_PACKAGES`).
         routing_path: Какой шаг сработал. Один из:
-            `exact_70_22_legal`, `exact_70_22_holding`, `exact_69_20_2`,
+            `exact_70_22_legal`, `exact_70_22_holding`,
+            `exact_69_10_legal`, `exact_69_20_accountant`,
             `class`, `keyword`, `fallback`.
         keyword_matched: Какое слово в `name` сработало (только для
             `routing_path == "keyword"`, иначе None).
@@ -61,8 +62,10 @@ _HOLDING_STOPWORDS: tuple[str, ...] = (
 )
 
 # Двузначный класс ОКВЭДа (до первой точки) → внутреннее имя пакета.
+# Класс 69 НЕ включён сюда сознательно: 69.10 («деятельность в области права»)
+# и 69.20 («бухучёт и аудит») разнесены по разным пакетам через EXACT-правила
+# в `_classify` (см. v10.1, 2026-05-25).
 _CLASS_TO_PACKAGE: dict[str, str] = {
-    "69": "Авто-Юрист",
     "16": "Авто-Пилорама",
     "25": "Авто-Пилорама",
     "27": "Авто-Пилорама",
@@ -108,7 +111,8 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
     """Чистая классификация ОКВЭД + имя → пакет/path/matched-keyword.
 
     Шаги (по очереди, первый match выигрывает):
-        1. EXACT — точечные правила (70.22 split по стоп-словам, 69.20.2).
+        1. EXACT — точечные правила (70.22 split по стоп-словам,
+           69.10 → Юрист, 69.20.* → Бухгалтер).
         2. CLASS — двузначный класс ОКВЭДа.
         3. KEYWORD — поиск стоп-слов в `name` (только если 1 и 2 не сработали).
         4. FALLBACK → Авто-Сервис.
@@ -131,8 +135,14 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
             return NicheClassification("Авто-Сервис", "exact_70_22_holding")
         return NicheClassification("Авто-Юрист", "exact_70_22_legal")
 
-    if okved_norm.startswith("69.20.2"):
-        return NicheClassification("Авто-Бухгалтер", "exact_69_20_2")
+    # 69.10 «Деятельность в области права» → Юрист.
+    # 69.20 «Деятельность по бухучёту и аудиту» (включая 69.20.1/.2/.9) → Бухгалтер.
+    # До v10.1 класс 69 целиком шёл в Юрист, что давало ложные срабатывания
+    # для бухгалтеров и аудиторов (см. project_sprint101_backlog).
+    if prefix_5 == "69.10":
+        return NicheClassification("Авто-Юрист", "exact_69_10_legal")
+    if prefix_5 == "69.20":
+        return NicheClassification("Авто-Бухгалтер", "exact_69_20_accountant")
 
     # --- Step 2: CLASS ---
     okved_class = okved_norm.split(".", 1)[0]
