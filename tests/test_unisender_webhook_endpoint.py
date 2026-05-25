@@ -208,6 +208,45 @@ def test_token_via_query_param_accepted(client, db_session_factory) -> None:
         assert row is not None
 
 
+def test_unisender_go_real_format_status_in_event_data(client, db_session_factory) -> None:
+    """UniSender Go реально шлёт event_name='transactional_email_status',
+    а конкретный статус — в event_data['status'].
+
+    Тест зафиксирован после прод-наблюдения 2026-05-25 (smoke на лидe
+    9999999999): все 4 события (accepted/delivered/sent/opened) пришли
+    с event_name='transactional_email_status'. Endpoint должен извлечь
+    подсобытие из event_data['status'] и корректно сохранить opened.
+    """
+    payload = {
+        "events_by_user": [{
+            "events": [{
+                "event_name": "transactional_email_status",
+                "event_data": {
+                    "metadata": {"inn": "1111111111"},
+                    "job_id": "job_real_uns",
+                    "email": "alive@example.ru",
+                    "event_time": "2026-05-25 17:57:00",
+                    "status": "opened",  # ← вот где UniSender кладёт подсобытие
+                },
+            }]
+        }]
+    }
+    resp = client.post(
+        f"/webhooks/unisender?token={TOKEN}",
+        content=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 200
+
+    with db_session_factory() as s:
+        # event_id отсутствовал → суррогат, ищем по inn+тип
+        rows = s.scalars(
+            select(EmailEvent).where(EmailEvent.inn == "1111111111", EmailEvent.event_type == "opened")
+        ).all()
+        assert len(rows) == 1
+        assert rows[0].event_at.year == 2026   # event_time распарсился
+
+
 def test_token_query_param_wrong_returns_401(client, db_session_factory) -> None:
     """Регрессия: невалидный query-токен тоже даёт 401, не пропускает."""
     payload = _build_payload("e_query_wrong", "opened", "1111111111")

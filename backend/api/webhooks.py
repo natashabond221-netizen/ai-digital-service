@@ -375,34 +375,89 @@ async def unisender_webhook(
         metadata = event_data.get("metadata") or event.get("metadata") or {}
         inn = (metadata.get("inn") or "").strip()
 
-        # Sprint 12 debug — раскрываем точный формат UniSender Go.
-        # UniSender использует обобщённое event_name="transactional_email_status",
-        # а конкретный статус (delivered/opened/clicked/bounce) живёт где-то
-        # в event_data. Логируем первые два уровня структуры, чтобы понять
-        # правильный путь извлечения. Уберём после определения формата.
-        try:
-            logger.info(
-                "UniSender DEBUG: event_name={!r} event_data_keys={} inn={!r} "
-                "delivery_info={!r} status_field={!r} substatus={!r}",
-                event_name,
-                sorted(event_data.keys()) if isinstance(event_data, dict) else type(event_data).__name__,
-                inn,
-                event_data.get("delivery_info") if isinstance(event_data, dict) else None,
-                event_data.get("status") if isinstance(event_data, dict) else None,
-                event_data.get("delivery_substatus") or event_data.get("event_type") if isinstance(event_data, dict) else None,
-            )
-        except Exception as _dbg_exc:  # noqa: BLE001
-            logger.warning("UniSender DEBUG log failed: {!r}", _dbg_exc)
+        # UniSender Go использует обобщённое event_name='transactional_email_status',
+        # а конкретный подсобытие живёт в event_data['status']: 'accepted',
+        # 'delivered', 'opened', 'clicked', 'hard_bounce', 'soft_bounce', 'spam',
+        # 'unsubscribed', и т.д. Берём substatus, fallback на event_name для
+        # обратной совместимости с legacy/test форматами, где статус был в имени.
+        substatus = (event_data.get("status") if isinstance(event_data, dict) else None) or ""
+        effective_status = (substatus or event_name).lower().strip()
+
         if not inn:
             # Без metadata.inn событие не привязать — пропускаем (например,
             # webhook от старых писем до Sprint 4 metadata-attach).
-            logger.info("UniSender webhook: событие {} без inn — пропуск", event_name)
+            logger.info("UniSender webhook: событие {} без inn — пропуск", effective_status)
             last_status = "unknown_event"
             continue
 
+        # === Sprint 12, вариант C: запись в email_events ВНЕ ЗАВИСИМОСТИ от
+        # того, есть ли лид в leads (Re-engagement Agent + check_domain_health
+        # читают только email_events). Если ИНН тестовый и лида нет — FK
+        # violation на insert, ловим IntegrityError, событие просто теряется
+        # (это и есть желаемое поведение для шума от тест-писем). ===
+        normalized = _map_unisender_to_event_type(effective_status)
+        if normalized:
+            ev_ts = event_data.get("event_time") or event_data.get(
+                "delivery_info", {}
+            ).get("delivery_subevent_timestamp")
+            try:
+                if isinstance(ev_ts, (int, float)):
+                    event_at_dt = datetime.fromtimestamp(ev_ts, tz=timezone.utc)
+                elif isinstance(ev_ts, str) and ev_ts:
+                    # UniSender Go шлёт ISO-формат типа "2026-05-25 17:57:00"
+                    # или с T-разделителем. fromisoformat() принимает оба.
+                    event_at_dt = datetime.fromisoformat(ev_ts.replace("Z", "+00:00"))
+                    if event_at_dt.tzinfo is None:
+                        event_at_dt = event_at_dt.replace(tzinfo=timezone.utc)
+                else:
+                    event_at_dt = datetime.now(timezone.utc)
+            except (ValueError, TypeError):
+                event_at_dt = datetime.now(timezone.utc)
+
+            email_event_id = _make_email_event_id(
+                event.get("event_id"),
+                inn,
+                event_data.get("job_id") or event.get("job_id"),
+                effective_status,
+                event_at_dt,
+            )
+            new_email_event = EmailEvent(
+                event_id=email_event_id,
+                inn=inn,
+                provider_message_id=event_data.get("job_id") or event.get("job_id"),
+                event_type=normalized,
+                event_at=event_at_dt,
+                payload=event_data,
+            )
+            sp = db.begin_nested()  # SAVEPOINT — изолируем от lead-update ниже
+            try:
+                db.add(new_email_event)
+                db.flush()
+                sp.commit()
+            except IntegrityError as ie:
+                sp.rollback()
+                # Может быть либо дубль event_id (PK), либо FK violation
+                # (inn нет в leads — тестовое письмо). Различаем по message.
+                err_text = str(ie.orig) if ie.orig else ""
+                if "leads_inn" in err_text or "ForeignKey" in err_text.lower() or "foreign key" in err_text.lower():
+                    logger.info(
+                        "email_events: inn={} нет в leads — событие {} пропущено",
+                        inn, effective_status,
+                    )
+                else:
+                    logger.debug(
+                        "email_events: дубль event_id={} — пропускаем", email_event_id
+                    )
+        else:
+            logger.debug(
+                "email_events: status={!r} не маппится → пропускаем", effective_status
+            )
+
+        # Sprint 4: lead-side обработка (enrichment.delivery_events + stage demote).
+        # Эту часть пропускаем для лидов, которых нет в БД (тестовые письма).
         lead = db.get(Lead, inn)
         if lead is None:
-            logger.warning("UniSender webhook: лид {} не найден ({})", inn, event_name)
+            logger.info("UniSender webhook: лид {} не найден ({})", inn, effective_status)
             last_status, last_inn = "lead_not_found", inn
             continue
 
@@ -410,7 +465,7 @@ async def unisender_webhook(
         # (или в новый ключ enrichment.delivery_events[], если outreach_log пустой).
         delivery_events = list((lead.enrichment or {}).get("delivery_events") or [])
         evt_record = {
-            "event_name": event_name,
+            "event_name": effective_status,
             "received_at": datetime.now(timezone.utc).isoformat(),
             "provider_job_id": (event_data.get("job_id") or event.get("job_id")),
             "email": event_data.get("email"),
@@ -418,71 +473,28 @@ async def unisender_webhook(
             "reason": event_data.get("delivery_info", {}).get("delivery_status"),
         }
         # Дедуп по (event_name, provider_job_id, received_at-минута)
-        dedup_key = (event_name, evt_record["provider_job_id"], evt_record["received_at"][:16])
+        dedup_key = (effective_status, evt_record["provider_job_id"], evt_record["received_at"][:16])
         if any(
             (e.get("event_name"), e.get("provider_job_id"), (e.get("received_at") or "")[:16]) == dedup_key
             for e in delivery_events
         ):
-            logger.info("UniSender webhook: дубль {} для {}", event_name, inn)
+            logger.info("UniSender webhook: дубль {} для {}", effective_status, inn)
             last_status, last_inn = "duplicate", inn
             continue
         delivery_events.append(evt_record)
 
-        # === Sprint 12, вариант C: параллельная запись в email_events ===
-        # Source of truth для Re-engagement Agent. lead.enrichment.delivery_events
-        # остаётся для lead-side аналитики; email_events — для funnel-level
-        # queries (open-rate, bounce-rate, кандидаты в re-engagement).
-        normalized = _map_unisender_to_event_type(event_name)
-        if normalized:
-            ev_ts = event_data.get("delivery_info", {}).get("delivery_subevent_timestamp")
-            event_at_dt = (
-                datetime.fromtimestamp(ev_ts, tz=timezone.utc)
-                if isinstance(ev_ts, (int, float))
-                else datetime.now(timezone.utc)
-            )
-            email_event_id = _make_email_event_id(
-                event.get("event_id"),
-                inn,
-                evt_record["provider_job_id"],
-                event_name,
-                event_at_dt,
-            )
-            new_email_event = EmailEvent(
-                event_id=email_event_id,
-                inn=inn,
-                provider_message_id=evt_record["provider_job_id"],
-                event_type=normalized,
-                event_at=event_at_dt,
-                payload=event_data,
-            )
-            sp = db.begin_nested()  # SAVEPOINT
-            try:
-                db.add(new_email_event)
-                db.flush()  # INSERT сейчас, чтобы поймать IntegrityError до commit
-                sp.commit()
-            except IntegrityError:
-                sp.rollback()  # откат только до SAVEPOINT, identity map и lead живут
-                logger.debug(
-                    "email_events: дубль event_id={} — пропускаем", email_event_id
-                )
-        else:
-            logger.debug(
-                "email_events: event_name={!r} не маппится → пропускаем", event_name
-            )
-        # === конец Sprint 12 блока ===
-
         # Решаем по стадии
         new_stage: LeadStage | None = None
-        if event_name in BOUNCE_EVENTS:
+        if effective_status in BOUNCE_EVENTS:
             # Письмо не доставится никогда → LOST, чтобы Outreach не пытался ретраить
             if lead.stage not in NON_DEMOTABLE_STAGES:
                 new_stage = LeadStage.LOST
-        elif event_name in SPAM_EVENTS:
+        elif effective_status in SPAM_EVENTS:
             # Жалоба — жёсткий блок навсегда
             new_stage = LeadStage.UNSUBSCRIBED
-        elif event_name in UNSUB_EVENTS:
+        elif effective_status in UNSUB_EVENTS:
             new_stage = LeadStage.UNSUBSCRIBED
-        elif event_name in CLICK_EVENTS:
+        elif effective_status in CLICK_EVENTS:
             # Клиент кликнул по ROI-ссылке → если он ещё не в DEMO_VIEWED/выше — поднимаем.
             # Tilda webhook потом поднимет до MEETING_REQUESTED, если заполнит форму.
             if lead.stage in (LeadStage.SENT, LeadStage.PITCHED, LeadStage.QUALIFIED):
@@ -502,7 +514,7 @@ async def unisender_webhook(
         last_stage = new_stage.value if new_stage else lead.stage.value
         logger.info(
             "UniSender webhook: лид {} событие={} → stage={}",
-            inn, event_name, last_stage,
+            inn, effective_status, last_stage,
         )
 
     return UnisenderEventOut(status=last_status, inn=last_inn, new_stage=last_stage)
@@ -529,7 +541,11 @@ _UNISENDER_EVENT_NAME_MAP: dict[str, str] = {
     # с hard_bounced в стадии demote.
     "bounce": "bounced",
     "bounced": "bounced",
-    # "sent" — принято MTA, это не наш бизнес-«отправлен». Пропускаем.
+    # "sent" / "accepted" — принято MTA, это не наш бизнес-«отправлен».
+    # Не пишем в email_events, чтобы не плодить шум.
+    # NB: "sent" возвращается UniSender'ом как статус доставки, а не как
+    # имя нашей бизнес-стадии. Если в будущем UniSender добавит ещё имена —
+    # допишем по факту наблюдения в DEBUG-логе.
 }
 
 
