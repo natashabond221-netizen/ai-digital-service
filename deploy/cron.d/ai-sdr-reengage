@@ -1,0 +1,22 @@
+# /etc/cron.d/ai-sdr-reengage
+#
+# Re-engagement Agent (Sprint 12): раз в час дожимает молчащих
+# лидов в окне 48-72ч одним коротким follow-up'ом.
+#
+# Время — :15 каждого часа (чтобы не конкурировать с :00-задачами).
+# Без MAILTO — логи идут в /var/log/ai-sdr/reengage.log.
+#
+# Kill-switch: REENGAGEMENT_ENABLED=false в /etc/ai-sdr/.env → агент
+# выходит сразу без действий (см. run_once в runner.py).
+#
+# Установка на VPS:
+#   sudo cp /home/aisdr/app/deploy/cron.d/ai-sdr-reengage /etc/cron.d/
+#   sudo chown root:root /etc/cron.d/ai-sdr-reengage
+#   sudo chmod 644 /etc/cron.d/ai-sdr-reengage
+#   sudo mkdir -p /var/log/ai-sdr && sudo chown aisdr:aisdr /var/log/ai-sdr
+
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=""
+
+15 * * * *  aisdr  cd /home/aisdr/app && /home/aisdr/app/.venv/bin/python -m backend.agents.re_engagement.runner >> /var/log/ai-sdr/reengage.log 2>&1
