@@ -384,6 +384,92 @@ make -f deploy/Makefile backup-list
 
 ---
 
+## H. Sprint 12 — Re-engagement Agent (~15 минут)
+
+Этот раздел применяется **после** базового деплоя из A-G. Re-engagement Agent — отдельный cron-job, не зависящий от backend-контейнера.
+
+### H.1 Symlink на прод-секреты (КРИТИЧНО)
+
+Cron-процесс читает `backend/.env` относительно `cwd`, а прод-секреты живут в `/etc/ai-sdr/.env`. Без symlink агент молча стартует с дефолтами и тихо выходит (видно по heartbeat'у, но писем не шлёт).
+
+```bash
+# Под aisdr на VPS
+ln -sf /etc/ai-sdr/.env /home/aisdr/app/backend/.env
+ls -la /home/aisdr/app/backend/.env
+# должно быть: backend/.env -> /etc/ai-sdr/.env
+```
+
+Та же команда полезна и для других на-хосте Python-задач (alembic, ручные `python -m backend...`).
+
+### H.2 Установка cron-файла
+
+```bash
+# Под root
+cp /home/aisdr/app/deploy/cron.d/ai-sdr-reengage /etc/cron.d/ai-sdr-reengage
+chown root:root /etc/cron.d/ai-sdr-reengage
+chmod 644 /etc/cron.d/ai-sdr-reengage
+
+# Проверить, что cron подхватил
+systemctl status cron --no-pager | head -5
+```
+
+### H.3 Включение в `.env`
+
+Добавить в `/etc/ai-sdr/.env`:
+
+```bash
+REENGAGEMENT_ENABLED=false      # на первый запуск ОБЯЗАТЕЛЬНО false
+REENGAGEMENT_HOURLY_LIMIT=50    # дефолт, можно опустить
+```
+
+### H.4 UniSender admin — webhook на /webhooks/unisender
+
+В админке UniSender Go → Настройки → Webhooks:
+
+- URL: `https://api.aidigitalservice.ru/webhooks/unisender`
+  (тот же endpoint, что и для bounce/delivery с Sprint 4 — теперь он ещё пишет в `email_events`)
+- Включить события: `opened`, `clicked` (по умолчанию могут быть отключены)
+
+### H.5 Smoke-test cron'а
+
+```bash
+# Под aisdr — ручной dry-run, не зависит от REENGAGEMENT_ENABLED
+cd /home/aisdr/app
+.venv/bin/python -m backend.agents.re_engagement.runner --dry-run
+
+# Должен вывести что-то вроде:
+#   reengage: запуск (dry_run=True), кандидатов=0
+#   reengage: завершён sent=0 skipped=0
+```
+
+Если падает на `DATABASE_URL` — значит symlink (H.1) не сработал. Проверь `ls -la backend/.env`.
+
+### H.6 Включение
+
+После того как H.5 отработал и в БД виден лид в окне 48-72ч:
+
+```bash
+# Под root — отредактировать /etc/ai-sdr/.env
+sed -i 's/^REENGAGEMENT_ENABLED=false/REENGAGEMENT_ENABLED=true/' /etc/ai-sdr/.env
+```
+
+Cron подхватит на следующем тике (:15 каждого часа). Первый реальный тик — мониторить:
+
+```bash
+tail -f /var/log/ai-sdr/reengage.log
+ls -la /tmp/reengage_alive   # mtime должен обновляться после каждого тика
+```
+
+### Checkpoint #8
+
+- [ ] Symlink `backend/.env → /etc/ai-sdr/.env` есть
+- [ ] cron-файл установлен и `systemctl status cron` не показывает ошибок
+- [ ] `--dry-run` отрабатывает без падений
+- [ ] UniSender админка отдаёт `opened`/`clicked` на тестовом письме (видно в `email_events`)
+- [ ] После включения `REENGAGEMENT_ENABLED=true` первый тик сработал (heartbeat-файл обновлён)
+
+---
+
 ## Откат / disaster recovery
 
 ### Откат деплоя

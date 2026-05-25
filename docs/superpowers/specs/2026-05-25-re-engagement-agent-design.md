@@ -2,8 +2,19 @@
 
 **Дата:** 2026-05-25
 **Спринт:** Sprint 12
-**Статус:** утверждено к реализации
+**Статус:** реализовано (см. раздел [Изменения после реализации](#изменения-после-реализации))
 **Базируется на:** Sprint 9 backlog (риск 1 «дыра после ROI») + новая боль «открыли, но не кликнули»
+
+## Изменения после реализации
+
+В ходе работы обнаружено, что Sprint 4 уже имеет endpoint `POST /webhooks/unisender` с X-Auth-Token авторизацией. Решено в **варианте C**: расширить существующий endpoint, добавив параллельную запись в `email_events` (см. план Task 6). Это меняет несколько решений ниже:
+
+- **URL endpoint'а:** `POST /webhooks/unisender` (не `/unisender-event`). Все упоминания `/unisender-event` в этой спеке — исторические.
+- **Авторизация:** static X-Auth-Token (не HMAC). Секрет — `settings.unisender_webhook_secret` (используется как bearer-токен).
+- **Поля настроек:** `unisender_webhook_header_name` отсутствует. Используется только `reengagement_enabled` и `reengagement_hourly_limit`.
+- **Тесты HMAC:** удалены.
+
+См. актуальную реализацию в `backend/api/webhooks.py` и `docs/superpowers/plans/2026-05-25-re-engagement-agent.md` (Task 6).
 
 ## Цель
 
@@ -36,7 +47,7 @@
                ▼
 ┌────────────────────────────────────────────────┐
 │  backend/api/webhooks.py                       │
-│  + POST /webhooks/unisender-event              │
+│  ⎯ POST /webhooks/unisender (расширен в Task 6)│
 │    - HMAC validation → 403 на mismatch         │
 │    - INSERT ON CONFLICT в email_events         │
 │    - stage → LOST на hard_bounced/spam_complaint│
@@ -84,7 +95,7 @@
 - Тесты: `tests/test_reengage_subject.py`, `tests/test_reengage_template.py`, `tests/test_reengage_classify_trigger.py`, `tests/test_unisender_webhook_parsing.py`, `tests/test_reengage_runner_query.py`, `tests/test_email_events_idempotent.py`, `tests/test_unisender_webhook_endpoint.py`
 
 ### Изменённые файлы
-- `backend/api/webhooks.py` — добавить `POST /webhooks/unisender-event`
+- `backend/api/webhooks.py` — расширить существующий `POST /webhooks/unisender` (новый endpoint не создавался; см. Task 6 в плане)
 - `backend/db/models.py` — модель `EmailEvent` + поле `OutreachAttempt.is_reengagement`
 - `backend/core/settings.py` — `unisender_webhook_secret`, `unisender_webhook_header_name`, `reengagement_enabled`, `reengagement_hourly_limit`
 - `backend/services/safe_send.py` (или где сейчас живёт `safe_send_email`) — расширить сигнатуру параметром `is_reengagement: bool = False`, который пробрасывается в `outreach_attempts.is_reengagement`. Существующие вызовы не ломаются (default).
@@ -157,7 +168,9 @@ Partial-индекс маленький, покрывает запрос «бы�
 ### Сценарий 1 — UniSender прислал событие
 
 ```
-POST /webhooks/unisender-event
+POST /webhooks/unisender    (исторически в спеке планировался /unisender-event с HMAC;
+                             фактически реализация в Task 6 — расширение Sprint 4 endpoint'а
+                             с X-Auth-Token. Блок ниже описывает изначальный замысел с HMAC.)
 Headers: X-Sender-Signature: <hmac_sha256(body, UNISENDER_WEBHOOK_SECRET)>
   ВАЖНО: точное имя header'а уточнить при настройке webhook'а в админке
   UniSender Go (может быть X-Signature / Authorization / другое). Имя
@@ -399,7 +412,7 @@ REENGAGEMENT_HOURLY_LIMIT=50
 
 1. **Локально:** миграция + endpoint + тесты → зелёный пайплайн.
 2. **Прод (VPS):** alembic upgrade, деплой кода, `REENGAGEMENT_ENABLED=false`.
-3. **UniSender admin:** включить трекинг открытий + подписать webhook на `https://api.aidigitalservice.ru/webhooks/unisender-event`.
+3. **UniSender admin:** включить трекинг открытий + подписать webhook на `https://api.aidigitalservice.ru/webhooks/unisender` (без `-event` — этот endpoint существует с Sprint 4, в Sprint 12 расширен записью в email_events).
 4. **Smoke-test:** послать тестовое письмо самому себе через существующий `send_one`, открыть, кликнуть → проверить 3 записи в `email_events`.
 5. **Включить cron:** `REENGAGEMENT_ENABLED=true`, первый запуск с `--dry-run` (печать SQL-кандидатов без отправки), затем без флага.
 6. **Мониторинг:** первые 24ч ручной SELECT по `outreach_attempts WHERE is_reengagement`, лог `reengage:` + heartbeat.

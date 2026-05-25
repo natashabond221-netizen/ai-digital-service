@@ -153,3 +153,17 @@ def test_order_by_oldest_first(db: Session) -> None:
     _seed_lead(db, "1000000033", LeadStage.SENT, sent_hours_ago=60)
     candidates = _select_candidates(db, now=NOW, limit=10)
     assert [l.inn for l in candidates] == ["1000000032", "1000000033", "1000000031"]
+
+
+def test_boundary_exactly_48h_is_candidate(db: Session) -> None:
+    """sent_at == now-48h — попадает в окно (BETWEEN-inclusive верхний край)."""
+    _seed_lead(db, "1000000048", LeadStage.SENT, sent_hours_ago=48)
+    candidates = _select_candidates(db, now=NOW, limit=50)
+    assert [l.inn for l in candidates] == ["1000000048"]
+
+
+def test_boundary_exactly_72h_is_candidate(db: Session) -> None:
+    """sent_at == now-72h — попадает в окно (BETWEEN-inclusive нижний край)."""
+    _seed_lead(db, "1000000072", LeadStage.SENT, sent_hours_ago=72)
+    candidates = _select_candidates(db, now=NOW, limit=50)
+    assert [l.inn for l in candidates] == ["1000000072"]

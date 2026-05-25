@@ -136,6 +136,23 @@ def test_spam_maps_to_spam_complaint(client, db_session_factory) -> None:
         assert row.event_type == "spam_complaint"
 
 
+def test_generic_bounce_maps_to_bounced(client, db_session_factory) -> None:
+    """Generic `bounce` без hard/soft уточнения → email_events.event_type='bounced'.
+
+    Защита от того, что UniSender где-то отдаст просто `bounce`, и событие
+    попадёт в немаппинг → молча выпадет из email_events → domain-health
+    недосчитает bounce'ы.
+    """
+    payload = _build_payload("e_bounce_generic", "bounce", "1111111111")
+    resp = client.post("/webhooks/unisender", content=json.dumps(payload).encode(), headers=_headers())
+    assert resp.status_code == 200
+
+    with db_session_factory() as s:
+        row = s.get(EmailEvent, "e_bounce_generic")
+        assert row is not None
+        assert row.event_type == "bounced"
+
+
 def test_event_without_event_id_falls_back_to_surrogate(client, db_session_factory) -> None:
     """Legacy-событие без event_id всё равно пишется (суррогат на основе ИНН+job_id+name+ts)."""
     payload = _build_payload(None, "opened", "1111111111")

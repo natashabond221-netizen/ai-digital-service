@@ -485,6 +485,11 @@ _UNISENDER_EVENT_NAME_MAP: dict[str, str] = {
     "opened": "opened",
     "clicked": "clicked",
     "delivered": "delivered",
+    # Generic bounce (UniSender может прислать без hard/soft уточнения).
+    # Сохраняем как "bounced" — отдельная категория в CHECK, не путаем
+    # с hard_bounced в стадии demote.
+    "bounce": "bounced",
+    "bounced": "bounced",
     # "sent" — принято MTA, это не наш бизнес-«отправлен». Пропускаем.
 }
 
