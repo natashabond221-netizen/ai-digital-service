@@ -46,9 +46,13 @@ def _extract_name_otchestvo(fio: str) -> str | None:
     (см. backend/sources/dadata, поле management.name).
 
     Returns:
-        "Имя Отчество" или None если строка короче 2 слов / пустая.
+        "Имя Отчество" или None если строка содержит менее 3 слов / пустая.
     """
     parts = (fio or "").split()
+    # 2-word FIO здесь намеренно даёт None (fallback на "Добрый день.").
+    # Pain-Mapper использует parts[1] в этом случае, но для re-engagement
+    # лучше нейтральное приветствие, чем "Иван, добрый день." (выглядит
+    # как баг парсинга при отсутствии отчества).
     if len(parts) < 3:
         return None
     return f"{parts[1]} {parts[2]}"

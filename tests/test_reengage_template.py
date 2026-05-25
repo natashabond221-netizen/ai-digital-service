@@ -54,7 +54,7 @@ def test_render_followup_strips_existing_re_prefix() -> None:
 
     class _Lead:
         inn = "5904370029"
-        fio_director = "Иван Иванович Иванов"
+        fio_director = "Иванов Иван Иванович"   # DaData: Фамилия Имя Отчество
 
     subject, _ = render_followup(_Lead(), "Re: Re: Тема")
     assert subject == "Re: Тема"
