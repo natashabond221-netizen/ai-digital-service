@@ -315,15 +315,24 @@ async def unisender_webhook(
 
     # HMAC-проверка (если секрет задан). Если не задан — логируем warning.
     if settings.unisender_webhook_secret:
-        # UniSender Go использует заголовок `X-Auth-Token` или поле `auth` в теле —
-        # формат меняется. Принимаем оба варианта.
+        # UniSender Go в их UI добавления webhook'а не предлагает отдельного
+        # поля для токена — кабинет принимает его как query-параметр в URL:
+        # https://api.aidigitalservice.ru/webhooks/unisender?token=<secret>
+        # На всякий случай также принимаем X-Auth-Token / Authorization
+        # (header'ы) и поле `auth` в body (это было документировано в Sprint 4
+        # и остаётся для обратной совместимости).
+        token_query = (
+            request.query_params.get("token")
+            or request.query_params.get("auth")
+            or ""
+        )
         token_hdr = request.headers.get("x-auth-token") or request.headers.get("authorization")
         try:
             body_data = json.loads(raw_body or b"{}")
         except json.JSONDecodeError:
             body_data = {}
         token_body = body_data.get("auth") if isinstance(body_data, dict) else None
-        provided = (token_hdr or token_body or "").strip()
+        provided = (token_query or token_hdr or token_body or "").strip()
         if provided != settings.unisender_webhook_secret:
             logger.warning("UniSender webhook: invalid auth token")
             raise HTTPException(status_code=401, detail="invalid_auth_token")

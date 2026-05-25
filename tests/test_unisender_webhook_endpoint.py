@@ -190,6 +190,38 @@ def test_existing_x_auth_token_rejected_if_wrong(client, db_session_factory) -> 
         assert s.get(EmailEvent, "e_006") is None  # ничего не записано
 
 
+def test_token_via_query_param_accepted(client, db_session_factory) -> None:
+    """UniSender Go в проде шлёт токен в ?token=... (поле в UI отсутствует).
+
+    Endpoint должен принимать токен из query-параметра, не только из header.
+    """
+    payload = _build_payload("e_query_token", "opened", "1111111111")
+    resp = client.post(
+        f"/webhooks/unisender?token={TOKEN}",
+        content=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},  # NB: без X-Auth-Token
+    )
+    assert resp.status_code == 200
+
+    with db_session_factory() as s:
+        row = s.get(EmailEvent, "e_query_token")
+        assert row is not None
+
+
+def test_token_query_param_wrong_returns_401(client, db_session_factory) -> None:
+    """Регрессия: невалидный query-токен тоже даёт 401, не пропускает."""
+    payload = _build_payload("e_query_wrong", "opened", "1111111111")
+    resp = client.post(
+        "/webhooks/unisender?token=wrong_secret",
+        content=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 401
+
+    with db_session_factory() as s:
+        assert s.get(EmailEvent, "e_query_wrong") is None
+
+
 def test_existing_stage_demote_still_works(client, db_session_factory) -> None:
     """Регрессионный тест: hard_bounce для лида в SENT всё ещё переводит в LOST.
 
