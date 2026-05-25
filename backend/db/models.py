@@ -229,6 +229,12 @@ class OutreachAttempt(Base):
 
     __table_args__ = (
         Index("ix_outreach_attempts_lead_status", "lead_inn", "status"),
+        Index(
+            "ix_outreach_attempts_lead_reengagement",
+            "lead_inn",
+            "is_reengagement",
+            postgresql_where=text("is_reengagement = true"),
+        ),
     )
 
 
@@ -460,7 +466,7 @@ class EmailEvent(Base):
     )
     payload: Mapped[dict[str, Any]] = mapped_column(
         SAJson().with_variant(JSONB, "postgresql"),
-        server_default=text("'{}'"),
+        server_default=text("'{}'::jsonb"),
         nullable=False,
     )
 
