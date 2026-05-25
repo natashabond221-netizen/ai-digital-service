@@ -32,12 +32,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.agents.briefer.runner import process_audit_async
 from backend.api.leads import get_db
 from backend.core.settings import settings
-from backend.db.models import Lead, LeadStage
+from backend.db.models import EmailEvent, Lead, LeadStage
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -388,6 +389,47 @@ async def unisender_webhook(
             continue
         delivery_events.append(evt_record)
 
+        # === Sprint 12, вариант C: параллельная запись в email_events ===
+        # Source of truth для Re-engagement Agent. lead.enrichment.delivery_events
+        # остаётся для lead-side аналитики; email_events — для funnel-level
+        # queries (open-rate, bounce-rate, кандидаты в re-engagement).
+        normalized = _map_unisender_to_event_type(event_name)
+        if normalized:
+            ev_ts = event_data.get("delivery_info", {}).get("delivery_subevent_timestamp")
+            event_at_dt = (
+                datetime.fromtimestamp(ev_ts, tz=timezone.utc)
+                if isinstance(ev_ts, (int, float))
+                else datetime.now(timezone.utc)
+            )
+            email_event_id = _make_email_event_id(
+                event.get("event_id"),
+                inn,
+                evt_record["provider_job_id"],
+                event_name,
+                event_at_dt,
+            )
+            new_email_event = EmailEvent(
+                event_id=email_event_id,
+                inn=inn,
+                provider_message_id=evt_record["provider_job_id"],
+                event_type=normalized,
+                event_at=event_at_dt,
+                payload=event_data,
+            )
+            try:
+                db.add(new_email_event)
+                db.flush()  # INSERT сейчас, чтобы поймать IntegrityError до commit
+            except IntegrityError:
+                db.rollback()
+                logger.debug(
+                    "email_events: дубль event_id={} — пропускаем", email_event_id
+                )
+        else:
+            logger.debug(
+                "email_events: event_name={!r} не маппится → пропускаем", event_name
+            )
+        # === конец Sprint 12 блока ===
+
         # Решаем по стадии
         new_stage: LeadStage | None = None
         if event_name in BOUNCE_EVENTS:
@@ -492,6 +534,66 @@ def _parse_unisender_batch(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 "payload": event_data,
             })
     return out
+
+
+# ---- Sprint 12, вариант C: маппинг event_name → email_events.event_type ----
+
+# UniSender Go исторически слал короткие имена (hard_bounce, spam),
+# а наша CHECK-constraint требует нормализованных (hard_bounced, spam_complaint).
+_UNISENDER_EVENT_NAME_MAP: dict[str, str] = {
+    "hard_bounce": "hard_bounced",
+    "hard_bounced": "hard_bounced",
+    "soft_bounce": "soft_bounced",
+    "soft_bounced": "soft_bounced",
+    "spam": "spam_complaint",
+    "complained": "spam_complaint",
+    "spam_complaint": "spam_complaint",
+    "unsubscribed": "unsubscribed",
+    "opened": "opened",
+    "clicked": "clicked",
+    "delivered": "delivered",
+    # "sent" — принято MTA, это не наш бизнес-«отправлен». Пропускаем.
+}
+
+
+def _map_unisender_to_event_type(event_name: str) -> str | None:
+    """Нормализует UniSender event_name → email_events.event_type или None.
+
+    Returns:
+        Строку из CHECK constraint ("opened", "hard_bounced" и т.д.)
+        или None если событие не нужно писать (например "sent" / "queued").
+    """
+    return _UNISENDER_EVENT_NAME_MAP.get((event_name or "").lower())
+
+
+def _make_email_event_id(
+    explicit: str | None,
+    inn: str,
+    provider_job_id: str | None,
+    event_name: str,
+    event_at: datetime,
+) -> str:
+    """Возвращает event_id для `email_events`.
+
+    Если UniSender Go передал `event_id` — используем его напрямую.
+    Иначе — конструируем суррогатный sha256-хеш (первые 32 hex-символа)
+    из `(inn, job_id, event_name, timestamp)`. Стабильный для одинаковых
+    событий, что гарантирует дедупликацию через PK при повторных доставках.
+
+    Args:
+        explicit: значение `event.get("event_id")` из UniSender payload.
+        inn: ИНН лида (из metadata.inn).
+        provider_job_id: job_id из event_data (UniSender рассылка).
+        event_name: оригинальное event_name до нормализации.
+        event_at: datetime события (aware UTC).
+
+    Returns:
+        Строка до 64 символов (ограничение колонки).
+    """
+    if explicit:
+        return str(explicit)
+    seed = f"{inn}:{provider_job_id or ''}:{event_name}:{int(event_at.timestamp())}".encode()
+    return hashlib.sha256(seed).hexdigest()[:32]
 
 
 # ════════════════════════════════════════════════════════════════════════
