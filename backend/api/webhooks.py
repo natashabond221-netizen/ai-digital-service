@@ -289,6 +289,17 @@ CLICK_EVENTS = {"clicked"}
 NON_DEMOTABLE_STAGES = (LeadStage.WON, LeadStage.UNSUBSCRIBED, LeadStage.LOST)
 
 
+@router.api_route("/unisender", methods=["GET", "HEAD"], include_in_schema=False)
+async def unisender_webhook_probe() -> dict[str, str]:
+    """Admin-probe от UniSender Go при сохранении webhook'а в кабинете.
+
+    UniSender Go (и некоторые провайдеры — HEAD'ом) перед сохранением
+    дёргает URL ради 200 OK. Без этой ветки сохранение в кабинете
+    проваливается, потому что POST-only endpoint отдаёт 405.
+    """
+    return {"status": "ok"}
+
+
 @router.post("/unisender", response_model=UnisenderEventOut)
 async def unisender_webhook(
     request: Request,

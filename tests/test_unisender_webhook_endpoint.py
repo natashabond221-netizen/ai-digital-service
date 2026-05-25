@@ -245,3 +245,22 @@ def test_stage_demote_survives_duplicate_email_event(client, db_session_factory)
     with db_session_factory() as s:
         lead = s.get(Lead, "1111111111")
         assert lead.stage == LeadStage.LOST  # демоут отработал поверх дубля email_event
+
+
+# ---- Admin-probe от UniSender Go при сохранении webhook'а в кабинете ----
+
+
+def test_get_probe_returns_200(client) -> None:
+    """UniSender Go дёргает GET перед сохранением webhook'а — без 200 не сохранит.
+
+    Без авторизации: probe идёт без X-Auth-Token, мы должны ответить ok.
+    """
+    resp = client.get("/webhooks/unisender")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok"}
+
+
+def test_head_probe_returns_200(client) -> None:
+    """Некоторые провайдеры используют HEAD вместо GET — страховка."""
+    resp = client.head("/webhooks/unisender")
+    assert resp.status_code == 200
