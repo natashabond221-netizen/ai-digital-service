@@ -29,7 +29,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import INET, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.db.session import Base
@@ -348,3 +348,70 @@ class NicheRoutingDecision(Base):
             f"<NicheRoutingDecision inn={self.inn} package={self.chosen_package!r} "
             f"path={self.routing_path!r}>"
         )
+
+
+class ShortLink(Base):
+    """Короткая ссылка на подписанный Tilda-URL (Sprint 11).
+
+    Длинный URL вида
+      https://start-nascent-ram.tilda.ws?utm_inn=...&exp=...&sig=...
+    воспринимается в холодном письме как трекерная ссылка и снижает
+    click-rate. Заменяем на /r/{slug}, который делает 302 редирект на
+    оригинал. HMAC-подпись Tilda-URL остаётся в `target_url` — webhook
+    /webhooks/audit-tilda продолжает работать без изменений.
+
+    Слаг — 8-символьный base62 (без 0/O/l/I, первый — буква). См.
+    `backend.services.link_shortener.generate_slug`.
+    """
+
+    __tablename__ = "short_links"
+
+    slug: Mapped[str] = mapped_column(String(16), primary_key=True)
+    inn: Mapped[str] = mapped_column(String(12), nullable=False, index=True)
+    target_url: Mapped[str] = mapped_column(Text, nullable=False)
+    pain_mapper_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        index=True,
+    )
+
+    def __repr__(self) -> str:
+        return f"<ShortLink slug={self.slug!r} inn={self.inn}>"
+
+
+class LinkClick(Base):
+    """Один клик по короткой ссылке (Sprint 11).
+
+    Записывается в `redirect_short_link` endpoint'е, ЕСЛИ user-agent не
+    выглядит как email-preview бот (Outlook SafeLinks, YandexBot,
+    WhatsApp/Telegram link preview и т.п.). Это даёт чистую воронку:
+    sent → human-clicked → audit_started → briefed.
+
+    `slug` денормализован вместо FK на short_links, потому что
+    short_link никогда не удаляется. `inn` тоже денормализован для
+    быстрых join'ов с `leads` без второго JOIN'а через short_links.
+    """
+
+    __tablename__ = "link_clicks"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=func.gen_random_uuid(),
+    )
+    slug: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    inn: Mapped[str] = mapped_column(String(12), nullable=False, index=True)
+    ip: Mapped[str | None] = mapped_column(INET, nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(Text, nullable=True)
+    clicked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        index=True,
+    )
+
+    def __repr__(self) -> str:
+        return f"<LinkClick slug={self.slug!r} inn={self.inn} at={self.clicked_at}>"
