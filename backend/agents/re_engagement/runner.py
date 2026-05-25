@@ -11,7 +11,13 @@ safe_send_email → пометка enrichment.reengagement_log.
 """
 from __future__ import annotations
 
-from typing import Iterable, Literal
+from datetime import datetime, timedelta
+from typing import Iterable, List, Literal
+
+from sqlalchemy import func, not_, select
+from sqlalchemy.orm import Session
+
+from backend.db.models import EmailEvent, Lead, LeadStage, OutreachAttempt
 
 # Допустимые значения trigger_event, которые мы кладём в
 # enrichment.reengagement_log.trigger_event для последующей аналитики.
@@ -34,3 +40,103 @@ def _classify_trigger(events: Iterable[dict]) -> TriggerEvent:
         if ev.get("event_type") == "opened":
             seen_opened = True
     return "opened" if seen_opened else "no_event"
+
+
+# Стадии, кандидаты которых мы дожимаем. Вариант B из спеки —
+# OPENED/CLICKED в enum НЕ добавляем (технические события живут в
+# email_events). Здесь только SENT и MEETING_REQUESTED (Sprint 9 backlog
+# риск 1 — клиент попросил встречу и пропал).
+_REENGAGE_STAGES = (LeadStage.SENT, LeadStage.MEETING_REQUESTED)
+
+# События, наличие которых отсекает лида от дожима (мёртвый адрес).
+_DEAD_EVENTS = ("hard_bounced", "spam_complaint", "unsubscribed")
+
+
+def _select_candidates(
+    db: Session,
+    *,
+    now: datetime,
+    limit: int,
+) -> List[Lead]:
+    """SELECT лидов для дожима в окне 48-72ч.
+
+    Окно `last_sent_at BETWEEN now-72h AND now-48h`:
+      - cron бежит раз в час → лид с sent_at=50h попадёт через час после
+        нижней границы;
+      - верхняя граница не даёт «оживить» лида с sent_at=30 дней назад
+        (если cron долго не работал), что выглядело бы как спам.
+
+    Дополнительные фильтры:
+      - stage IN (sent, meeting_requested) — вариант B из спеки;
+      - email IS NOT NULL — слать нечего без адреса;
+      - НЕ дожимали раньше (enrichment.reengagement_log отсутствует);
+      - НЕТ ни одного hard_bounced/spam_complaint/unsubscribed события.
+
+    ORDER BY last_sent_at ASC — FIFO в окне (старые в окне идут первыми).
+
+    Args:
+        db: открытая SQLAlchemy-сессия (sync).
+        now: текущий момент в UTC (передаётся явно для тестируемости).
+        limit: верхняя граница числа кандидатов в одном тике.
+
+    Returns:
+        Список Lead, отсортированных по last_sent_at ASC.
+    """
+    upper = now - timedelta(hours=48)
+    lower = now - timedelta(hours=72)
+
+    # Подзапрос: последняя `sent`-попытка для каждого лида (НЕ reengagement),
+    # её sent_at должна попасть в окно.
+    last_sent_subq = (
+        select(
+            OutreachAttempt.lead_inn,
+            func.max(OutreachAttempt.sent_at).label("last_sent_at"),
+        )
+        .where(
+            OutreachAttempt.status == "sent",
+            OutreachAttempt.is_reengagement.is_(False),
+        )
+        .group_by(OutreachAttempt.lead_inn)
+        .subquery()
+    )
+
+    # EXISTS для «есть хотя бы одно мёртвое событие» — каноничнее, чем
+    # LEFT JOIN + IS NULL, и явно выражает суть фильтра.
+    dead_event_exists = (
+        select(EmailEvent.event_id)
+        .where(
+            EmailEvent.inn == Lead.inn,
+            EmailEvent.event_type.in_(_DEAD_EVENTS),
+        )
+        .exists()
+    )
+
+    # Проверка "enrichment не содержит ключ reengagement_log" работает
+    # по-разному в Postgres (оператор `?`) и SQLite (json_extract). На
+    # уровне SQLAlchemy получаем диалект из bind движка сессии.
+    dialect_name = db.bind.dialect.name if db.bind is not None else ""
+    if dialect_name == "postgresql":
+        # JSONB-оператор `?` через has_key
+        no_reengagement = not_(Lead.enrichment.has_key("reengagement_log"))  # noqa: W601
+    else:
+        # SQLite (тесты): JSON-функция json_extract возвращает NULL
+        # если ключа нет.
+        no_reengagement = func.json_extract(
+            Lead.enrichment, "$.reengagement_log"
+        ).is_(None)
+
+    stmt = (
+        select(Lead)
+        .join(last_sent_subq, last_sent_subq.c.lead_inn == Lead.inn)
+        .where(
+            Lead.stage.in_(_REENGAGE_STAGES),
+            Lead.email.is_not(None),
+            last_sent_subq.c.last_sent_at >= lower,
+            last_sent_subq.c.last_sent_at <= upper,
+            no_reengagement,
+            not_(dead_event_exists),
+        )
+        .order_by(last_sent_subq.c.last_sent_at.asc())
+        .limit(limit)
+    )
+    return list(db.scalars(stmt).all())
