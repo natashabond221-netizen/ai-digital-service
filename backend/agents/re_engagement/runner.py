@@ -11,13 +11,22 @@ safe_send_email → пометка enrichment.reengagement_log.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import argparse
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Iterable, List, Literal
 
+from loguru import logger
 from sqlalchemy import func, not_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
+from backend.agents.re_engagement.templates import REENGAGEMENT_VERSION, render_followup
+from backend.core.settings import settings
 from backend.db.models import EmailEvent, Lead, LeadStage, OutreachAttempt
+from backend.db.session import SessionLocal
+from backend.services.outreach_sender import safe_send_email
 
 # Допустимые значения trigger_event, которые мы кладём в
 # enrichment.reengagement_log.trigger_event для последующей аналитики.
@@ -143,3 +152,125 @@ def _select_candidates(
         .limit(limit)
     )
     return list(db.scalars(stmt).all())
+
+
+HEARTBEAT_PATH = "/tmp/reengage_alive"
+
+
+def _events_for(db: Session, inn: str) -> list[dict]:
+    """Все события для лида в формате [{event_type, event_at}, ...]."""
+    rows = db.scalars(
+        select(EmailEvent).where(EmailEvent.inn == inn)
+    ).all()
+    return [{"event_type": r.event_type, "event_at": r.event_at} for r in rows]
+
+
+def _last_sent_subject(db: Session, inn: str) -> str:
+    """Subject последнего успешного `sent`-attempt'а (не reengagement)."""
+    row = db.scalar(
+        select(OutreachAttempt)
+        .where(
+            OutreachAttempt.lead_inn == inn,
+            OutreachAttempt.status == "sent",
+            OutreachAttempt.is_reengagement.is_(False),
+        )
+        .order_by(OutreachAttempt.sent_at.desc())
+        .limit(1)
+    )
+    return (row.subject if row and row.subject else "") or ""
+
+
+def run_once(*, dry_run: bool = False) -> dict:
+    """Один тик cron'а. Возвращает счётчики для лога/тестов."""
+    if not settings.reengagement_enabled and not dry_run:
+        logger.info("reengage: REENGAGEMENT_ENABLED=false → выход без действий")
+        return {"enabled": False, "sent": 0, "skipped": 0}
+
+    now = datetime.now(timezone.utc)
+
+    with SessionLocal() as db:
+        candidates = _select_candidates(
+            db, now=now, limit=settings.reengagement_hourly_limit
+        )
+        logger.info("reengage: запуск (dry_run={}), кандидатов={}", dry_run, len(candidates))
+
+        sent_count = 0
+        skipped_count = 0
+
+        for lead in candidates:
+            trigger = _classify_trigger(_events_for(db, lead.inn))
+            subject, body = render_followup(lead, _last_sent_subject(db, lead.inn))
+
+            if dry_run:
+                logger.info(
+                    "reengage[dry]: lead={} trigger={} subject={!r}",
+                    lead.inn, trigger, subject,
+                )
+                skipped_count += 1
+                continue
+
+            tx_id = f"{lead.inn}:{REENGAGEMENT_VERSION}:reengage"
+            result = safe_send_email(
+                db=db,
+                lead_inn=lead.inn,
+                tx_id=tx_id,
+                subject=subject,
+                body=body,
+                recipient_email=lead.email,
+                recipient_name=lead.name,
+                fio_director=lead.fio_director,
+                template_version=REENGAGEMENT_VERSION,
+                is_reengagement=True,
+            )
+
+            if result.status != "sent":
+                logger.warning(
+                    "reengage: lead={} → пропуск, status={} err={!r}",
+                    lead.inn, result.status, result.error,
+                )
+                skipped_count += 1
+                continue
+
+            # Помечаем enrichment.reengagement_log — главный источник
+            # идемпотентности (помимо tx_id в outreach_attempts).
+            log_entry = {
+                "sent_at": now.isoformat(),
+                "version": REENGAGEMENT_VERSION,
+                "provider_message_id": result.provider_job_id,
+                "trigger_event": trigger,
+            }
+            # SQLAlchemy не видит мутации dict без flag_modified
+            lead.enrichment = dict(lead.enrichment or {})
+            lead.enrichment["reengagement_log"] = log_entry
+            flag_modified(lead, "enrichment")
+            db.commit()
+
+            sent_count += 1
+            logger.info(
+                "reengage: lead={} trigger={} → отправлено job_id={}",
+                lead.inn, trigger, result.provider_job_id,
+            )
+
+    # Heartbeat
+    try:
+        Path(HEARTBEAT_PATH).touch()
+    except OSError as exc:
+        logger.warning("reengage: heartbeat write failed: {!r}", exc)
+
+    logger.info("reengage: завершён sent={} skipped={}", sent_count, skipped_count)
+    return {"enabled": True, "sent": sent_count, "skipped": skipped_count}
+
+
+def _main() -> int:
+    parser = argparse.ArgumentParser(description="Re-engagement Agent — Sprint 12")
+    parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Печатает кандидатов и subject без отправки. Игнорирует REENGAGEMENT_ENABLED.",
+    )
+    args = parser.parse_args()
+    run_once(dry_run=args.dry_run)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main())
