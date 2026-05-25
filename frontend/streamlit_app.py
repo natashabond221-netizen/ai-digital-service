@@ -588,12 +588,12 @@ def render_lead_details(inn: str, name: str, show_title: bool = True) -> None:
                     use_container_width=True,
                 ):
                     try:
-                        with st.spinner("Pain-Mapper генерирует 3 новых варианта… (до 60 сек)"):
+                        with st.spinner("Pain-Mapper генерирует новый pitch… (до 60 сек)"):
                             # 90 сек — Pain-Mapper зовёт OpenRouter (DeepSeek/Gemini)
                             # с цепочкой fallback'ов; одна модель может думать 30-50 сек.
                             _api_post(f"/leads/{inn}/pitch/regenerate", {}, timeout=90.0)
                         st.cache_data.clear()
-                        st.success("Сгенерированы новые варианты")
+                        st.success("Сгенерирован новый pitch")
                         st.rerun()
                     except httpx.HTTPError as e:
                         st.error(f"Не удалось перегенерировать: {e}")
