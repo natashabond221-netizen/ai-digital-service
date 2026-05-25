@@ -38,16 +38,41 @@ from backend.agents.pain_mapper.runner import (
     _validate_verdict_payload,
     llm_router,
 )
-from backend.db.models import Lead, OutreachAttempt
+from backend.db.models import Lead, LeadStage, OutreachAttempt
 from backend.db.session import SessionLocal
 from backend.services import niche_router
 
 
-def _select_inns_auto(limit: int) -> list[str]:
-    """Лиды с enrichment, БЕЗ записей в outreach_attempts (не отправлены).
+# Стадии, в которых лиду НЕЛЬЗЯ отправлять повторно: либо уже отправлено,
+# либо уже в активной коммуникации/завершено. Cold-leads сидят в DISCOVERED
+# и ENRICHED — только их и берёт автоподбор.
+_STAGES_ALREADY_TOUCHED = (
+    LeadStage.SENT,
+    LeadStage.REPLIED_WARM,
+    LeadStage.REPLIED_HOT,
+    LeadStage.DEMO_VIEWED,
+    LeadStage.MEETING_REQUESTED,
+    LeadStage.PENDING_REVIEW,
+    LeadStage.BRIEFED,
+    LeadStage.UNDER_QUALIFIED,
+    LeadStage.SOW_GENERATED,
+    LeadStage.WON,
+    LeadStage.LOST,
+    LeadStage.UNSUBSCRIBED,
+    LeadStage.REJECTED_BY_ICP,
+)
 
-    Сортируем по score (через features) — не строго, но в первом приближении
-    берём те, у кого есть данные. Свежие сверху.
+
+def _select_inns_auto(limit: int) -> list[str]:
+    """Cold-лиды с enrichment, которым ещё не отправляли pitch.
+
+    Фильтры:
+    1. Есть enrichment (иначе Pain-Mapper не сможет работать).
+    2. Stage НЕ в `_STAGES_ALREADY_TOUCHED` — отсекает старые отправки
+       до Sprint 9 (когда outreach_attempts ещё не было) и активные
+       переписки.
+    3. ИНН не светится в outreach_attempts со status='sent' — двойная
+       страховка для свежих отправок через safe_send_email.
     """
     with SessionLocal() as s:
         sent_inns_subq = s.query(OutreachAttempt.lead_inn).filter(
@@ -56,6 +81,7 @@ def _select_inns_auto(limit: int) -> list[str]:
         rows = (
             s.query(Lead.inn)
             .filter(Lead.enrichment.isnot(None))
+            .filter(Lead.stage.notin_(_STAGES_ALREADY_TOUCHED))
             .filter(Lead.inn.notin_(sent_inns_subq))
             .order_by(Lead.updated_at.desc().nullslast() if hasattr(Lead, "updated_at") else Lead.inn)
             .limit(limit)
@@ -92,7 +118,11 @@ async def _dry_run_one(snap: dict[str, Any]) -> None:
     print(f"Name:     {snap['name']}")
     print(f"ОКВЭД:    {snap['okved_main']}")
     print(f"Email:    {snap['email']}")
-    print(f"Stage:    {snap['stage']}")
+    print(f"Stage:    {snap['stage']}", end="")
+    if snap["stage"] in {st.value for st in _STAGES_ALREADY_TOUCHED}:
+        print("   ⚠️  ЛИДУ УЖЕ ОТПРАВЛЯЛИ / АКТИВНАЯ КОММУНИКАЦИЯ — НЕ ОТПРАВЛЯТЬ ПОВТОРНО")
+    else:
+        print()
     print(f"FIO:      {snap['fio_director']}")
 
     classification = niche_router._classify(snap["okved_main"], snap["name"])
