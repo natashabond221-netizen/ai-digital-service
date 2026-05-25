@@ -86,7 +86,7 @@
 ### Изменённые файлы
 - `backend/api/webhooks.py` — добавить `POST /webhooks/unisender-event`
 - `backend/db/models.py` — модель `EmailEvent` + поле `OutreachAttempt.is_reengagement`
-- `backend/config/settings.py` — `UNISENDER_WEBHOOK_SECRET`, `REENGAGEMENT_ENABLED`, `REENGAGEMENT_HOURLY_LIMIT`
+- `backend/core/settings.py` — `unisender_webhook_secret`, `unisender_webhook_header_name`, `reengagement_enabled`, `reengagement_hourly_limit`
 - `backend/services/safe_send.py` (или где сейчас живёт `safe_send_email`) — расширить сигнатуру параметром `is_reengagement: bool = False`, который пробрасывается в `outreach_attempts.is_reengagement`. Существующие вызовы не ломаются (default).
 
 ### Не трогаем
