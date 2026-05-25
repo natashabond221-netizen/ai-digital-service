@@ -374,6 +374,25 @@ async def unisender_webhook(
         event_data = event.get("event_data") or event
         metadata = event_data.get("metadata") or event.get("metadata") or {}
         inn = (metadata.get("inn") or "").strip()
+
+        # Sprint 12 debug — раскрываем точный формат UniSender Go.
+        # UniSender использует обобщённое event_name="transactional_email_status",
+        # а конкретный статус (delivered/opened/clicked/bounce) живёт где-то
+        # в event_data. Логируем первые два уровня структуры, чтобы понять
+        # правильный путь извлечения. Уберём после определения формата.
+        try:
+            logger.info(
+                "UniSender DEBUG: event_name={!r} event_data_keys={} inn={!r} "
+                "delivery_info={!r} status_field={!r} substatus={!r}",
+                event_name,
+                sorted(event_data.keys()) if isinstance(event_data, dict) else type(event_data).__name__,
+                inn,
+                event_data.get("delivery_info") if isinstance(event_data, dict) else None,
+                event_data.get("status") if isinstance(event_data, dict) else None,
+                event_data.get("delivery_substatus") or event_data.get("event_type") if isinstance(event_data, dict) else None,
+            )
+        except Exception as _dbg_exc:  # noqa: BLE001
+            logger.warning("UniSender DEBUG log failed: {!r}", _dbg_exc)
         if not inn:
             # Без metadata.inn событие не привязать — пропускаем (например,
             # webhook от старых писем до Sprint 4 metadata-attach).
