@@ -14,20 +14,24 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from enum import Enum
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum as SAEnum,
     Float,
     ForeignKey,
     Index,
     Integer,
+    JSON as SAJson,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import INET, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -216,6 +220,11 @@ class OutreachAttempt(Base):
     )
     sent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    is_reengagement: Mapped[bool] = mapped_column(
+        Boolean,
+        server_default=text("false"),
+        nullable=False,
     )
 
     __table_args__ = (
@@ -415,3 +424,57 @@ class LinkClick(Base):
 
     def __repr__(self) -> str:
         return f"<LinkClick slug={self.slug!r} inn={self.inn} at={self.clicked_at}>"
+
+
+class EmailEvent(Base):
+    """Событие UniSender Go (delivered/opened/clicked/bounced/...).
+
+    Sprint 12. Источник — webhook POST /webhooks/unisender-event.
+    Идемпотентность — через event_id (PK), на конфликтах
+    INSERT ... ON CONFLICT DO NOTHING.
+
+    На bounce/spam_complaint webhook может поменять lead.stage → LOST,
+    но ТОЛЬКО для лидов в ранних стадиях (sent/discovered/pitched).
+    Re-engagement Agent читает email_events чтобы:
+      1) фильтровать "мёртвые" адреса (hard_bounced/spam_complaint/
+         unsubscribed) — таких НЕ дожимаем;
+      2) для телеметрии заносить trigger_event в reengagement_log.
+    """
+    __tablename__ = "email_events"
+
+    event_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    inn: Mapped[str] = mapped_column(
+        String(12),
+        ForeignKey("leads.inn", ondelete="CASCADE"),
+        nullable=False,
+    )
+    provider_message_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    event_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(
+        SAJson().with_variant(JSONB, "postgresql"),
+        server_default=text("'{}'"),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ("
+            "'delivered','opened','clicked','bounced',"
+            "'unsubscribed','spam_complaint','soft_bounced','hard_bounced'"
+            ")",
+            name="email_events_event_type_check",
+        ),
+        Index("ix_email_events_inn_event_at", "inn", text("event_at DESC")),
+        Index("ix_email_events_type_at", "event_type", text("event_at DESC")),
+    )
+
+    def __repr__(self) -> str:
+        return f"<EmailEvent event_id={self.event_id!r} inn={self.inn} type={self.event_type!r}>"
