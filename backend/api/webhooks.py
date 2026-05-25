@@ -425,6 +425,97 @@ async def unisender_webhook(
     return UnisenderEventOut(status=last_status, inn=last_inn, new_stage=last_stage)
 
 
+# ====================== UniSender Go webhook (Sprint 12) ======================
+
+# Маппинг event_name из UniSender → допустимые значения нашего CHECK'а.
+# Если UniSender пришлёт что-то новое — пропускаем (не валим webhook).
+_UNISENDER_EVENT_TYPES = {
+    "delivered",
+    "opened",
+    "clicked",
+    "bounced",
+    "unsubscribed",
+    "spam_complaint",
+    "soft_bounced",
+    "hard_bounced",
+}
+
+
+def _verify_unisender_signature(
+    raw_body: bytes,
+    signature_header: str | None,
+    secret: str | None,
+) -> bool:
+    """HMAC-SHA256 от raw-body с UNISENDER_WEBHOOK_SECRET.
+
+    Returns False (а не raise), чтобы caller сам решил статус-код.
+    Сравнение через compare_digest — против тайминг-атак.
+    """
+    if not secret:
+        return False
+    if not signature_header:
+        return False
+    expected = hmac.new(
+        secret.encode("utf-8"),
+        raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature_header.strip())
+
+
+def _parse_unisender_batch(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Извлекает плоский список нормализованных событий из batch'а UniSender Go.
+
+    Пропускает:
+      - события без metadata.inn (orphan — не наши отправки);
+      - события с неизвестным event_name (за пределами _UNISENDER_EVENT_TYPES).
+
+    Returns:
+        Список dict'ов с полями event_id, inn, event_type, provider_message_id,
+        event_at (datetime aware), payload (исходный event_data).
+    """
+    out: list[dict[str, Any]] = []
+    for user_block in payload.get("events_by_user", []) or []:
+        for ev in user_block.get("events", []) or []:
+            event_id = ev.get("event_id")
+            event_name = ev.get("event_name")
+            event_data = ev.get("event_data") or {}
+            metadata = event_data.get("metadata") or {}
+            inn = metadata.get("inn")
+
+            if not event_id or not event_name or not inn:
+                logger.warning(
+                    "unisender_webhook: orphan event "
+                    "(event_id={!r}, event_name={!r}, inn={!r})",
+                    event_id, event_name, inn,
+                )
+                continue
+            if event_name not in _UNISENDER_EVENT_TYPES:
+                logger.warning(
+                    "unisender_webhook: unknown event_name={!r} event_id={!r}",
+                    event_name, event_id,
+                )
+                continue
+
+            delivery_info = event_data.get("delivery_info") or {}
+            ts = delivery_info.get("delivery_subevent_timestamp")
+            event_at = (
+                datetime.fromtimestamp(ts, tz=timezone.utc)
+                if isinstance(ts, (int, float))
+                else datetime.now(timezone.utc)
+            )
+
+            out.append({
+                "event_id": str(event_id),
+                "inn": str(inn),
+                "event_type": event_name,
+                "provider_message_id": event_data.get("job_id"),
+                "event_at": event_at,
+                "payload": event_data,
+            })
+    return out
+
+
 # ════════════════════════════════════════════════════════════════════════
 # Tilda Audit (Sprint 5 — Briefer)
 # ════════════════════════════════════════════════════════════════════════
