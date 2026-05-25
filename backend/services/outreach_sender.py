@@ -52,6 +52,7 @@ def safe_send_email(
     recipient_name: str,
     fio_director: str | None,
     template_version: str,
+    is_reengagement: bool = False,
 ) -> OutreachAttempt:
     """Идемпотентная отправка одного письма через UniSender Go.
 
@@ -68,6 +69,9 @@ def safe_send_email(
         recipient_name: имя/название компании для логов.
         fio_director: ФИО директора (для блока «Кому» в письме).
         template_version: версия Pain-Mapper/шаблона (для аналитики).
+        is_reengagement: True для дожимающего письма (Sprint 12). Помечает
+            запись в outreach_attempts для аналитики. Идемпотентность всё
+            равно через tx_id — этот флаг только для отчётности.
 
     Returns:
         OutreachAttempt — финальное состояние записи в БД. Caller
@@ -89,6 +93,7 @@ def safe_send_email(
         status="pending",
         recipient_email=recipient_email,
         subject=subject,
+        is_reengagement=is_reengagement,
     )
     try:
         db.add(new_attempt)
