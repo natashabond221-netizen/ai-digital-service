@@ -114,7 +114,10 @@ def _select_candidates(
     # Проверка "enrichment не содержит ключ reengagement_log" работает
     # по-разному в Postgres (оператор `?`) и SQLite (json_extract). На
     # уровне SQLAlchemy получаем диалект из bind движка сессии.
-    dialect_name = db.bind.dialect.name if db.bind is not None else ""
+    # SA 2.x: get_bind() — поддерживаемый API. Если bind отсутствует
+    # (некорректно собранная Session), get_bind() кинет UnboundExecutionError —
+    # это лучше, чем тихий fallback в SQLite-ветку на проде.
+    dialect_name = db.get_bind().dialect.name
     if dialect_name == "postgresql":
         # JSONB-оператор `?` через has_key
         no_reengagement = not_(Lead.enrichment.has_key("reengagement_log"))  # noqa: W601
