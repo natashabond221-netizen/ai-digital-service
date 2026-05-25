@@ -650,7 +650,10 @@ git commit -m "feat(db): email_events + outreach_attempts.is_reengagement (Sprin
 
 ---
 
-## Task 5: HMAC-валидация и парсинг UniSender webhook (pure-функции)
+## Task 5: Парсинг UniSender webhook (pure-функции)
+
+> **Update 2026-05-25:** изначально Task 5 включал HMAC-валидацию. Обнаружено, что Sprint 4 уже имеет endpoint `/webhooks/unisender` с **статическим X-Auth-Token** (settings.unisender_webhook_secret). Решено в варианте C: расширяем существующий endpoint, HMAC не делаем. HMAC-функция и её тесты удалены коммитом `5726492`. Ниже — что осталось в Task 5.
+
 
 **Files:**
 - Modify: `backend/api/webhooks.py`
@@ -917,28 +920,61 @@ git commit -m "feat(webhook): UniSender HMAC + parser (pure functions)"
 
 ---
 
-## Task 6: Endpoint `POST /webhooks/unisender-event`
+## Task 6: Расширить существующий endpoint `POST /webhooks/unisender` (запись в email_events)
+
+> **REWRITTEN 2026-05-25:** Изначально Task 6 создавал новый endpoint `/webhooks/unisender-event` с HMAC. Обнаружено, что Sprint 4 уже имеет `/webhooks/unisender` с X-Auth-Token авторизацией + delivery_events в enrichment + stage-логикой на bounce/spam/click. Выбран вариант C: **расширяем существующий endpoint**, добавляя параллельную запись в `email_events`. Новых URL'ов и HMAC нет.
 
 **Files:**
-- Modify: `backend/api/webhooks.py`
+- Modify: `backend/api/webhooks.py` — в существующий `unisender_webhook` добавить INSERT в email_events
 - Create: `tests/test_unisender_webhook_endpoint.py`
+
+**Что менять в существующем endpoint'е:**
+
+Внутри цикла `for event in events:` после строки `delivery_events.append(evt_record)` (примерно строка 389) ДОБАВИТЬ параллельную запись в `email_events`. Существующая логика записи в `enrichment.delivery_events` ОСТАЁТСЯ — это lead-side история, и она ценная для аналитики. Новая таблица `email_events` — это funnel-side источник истины для Re-engagement Agent.
+
+Существующая X-Auth-Token авторизация (строки 304-321) — НЕ ТРОГАТЬ.
+Существующий stage demote (BOUNCE_EVENTS/SPAM/UNSUB/CLICK) — НЕ ТРОГАТЬ.
+Существующий dedup по `delivery_events` — НЕ ТРОГАТЬ (он защищает от дубль-вставок в lead.enrichment; для email_events дедуп на уровне PK).
+
+**Маппинг event_name → email_events.event_type:**
+
+Sprint 4 endpoint использует имена событий из UniSender Go (`event_name`: `hard_bounce`, `spam`, `complained`, `clicked`, `opened`, `delivered`, `unsubscribed`, `sent`).
+`_UNISENDER_EVENT_TYPES` (Task 5) ожидает: `delivered/opened/clicked/bounced/unsubscribed/spam_complaint/soft_bounced/hard_bounced`.
+
+Маппинг (в новом helper'е `_map_unisender_to_event_type`):
+- `hard_bounce` / `hard_bounced` → `hard_bounced`
+- `soft_bounce` / `soft_bounced` → `soft_bounced`
+- `spam` / `complained` → `spam_complaint`
+- `unsubscribed` → `unsubscribed`
+- `opened` → `opened`
+- `clicked` → `clicked`
+- `delivered` → `delivered`
+- `sent` (от UniSender — accepted by MTA) → пропускаем (это не наш sent в смысле бизнеса)
+- что-то ещё → пропускаем, лог warning
+
+**Извлечение event_id для email_events.PK:**
+
+UniSender Go отдаёт `event_id` внутри события (см. формат в Task 5). Существующий endpoint его не использует. Достаём его как `event.get("event_id")`. Если отсутствует — конструируем суррогатный из `(inn, provider_job_id, event_name, timestamp)` хешем sha256 (первые 16 байт hex). Это нужно, чтобы дедупликация работала и для legacy-событий без event_id.
 
 - [ ] **Step 6.1: Написать failing-тесты на endpoint**
 
 `tests/test_unisender_webhook_endpoint.py`:
 
 ```python
-"""Endpoint POST /webhooks/unisender-event с TestClient."""
+"""Существующий /webhooks/unisender теперь пишет в email_events.
+
+Эти тесты проверяют только новый поведенческий слой (запись в email_events
++ маппинг event_name). Существующая авторизация X-Auth-Token и stage-логика
+из Sprint 4 покрываются отдельным test-suite — мы не дублируем.
+"""
 from __future__ import annotations
 
-import hashlib
-import hmac as _hmac
 import json
 from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.api.leads import get_db
@@ -947,7 +983,7 @@ from backend.db.models import Base, EmailEvent, Lead, LeadStage
 from backend.main import app
 
 
-SECRET = "test_unisender_secret_abc123"
+TOKEN = "test_unisender_token_abc123"
 
 
 @pytest.fixture()
@@ -959,7 +995,7 @@ def db_session_factory():
         s.add_all([
             Lead(inn="1111111111", name="Жив-ООО", stage=LeadStage.SENT,
                  email="alive@example.ru"),
-            Lead(inn="2222222222", name="Замок", stage=LeadStage.REPLIED_HOT,
+            Lead(inn="2222222222", name="Горячий", stage=LeadStage.REPLIED_HOT,
                  email="hot@example.ru"),
         ])
         s.commit()
@@ -968,8 +1004,7 @@ def db_session_factory():
 
 @pytest.fixture()
 def client(db_session_factory, monkeypatch) -> TestClient:
-    monkeypatch.setattr(settings, "unisender_webhook_secret", SECRET)
-    monkeypatch.setattr(settings, "unisender_webhook_header_name", "X-Sender-Signature")
+    monkeypatch.setattr(settings, "unisender_webhook_secret", TOKEN)
 
     def _get_db():
         with db_session_factory() as s:
@@ -980,229 +1015,270 @@ def client(db_session_factory, monkeypatch) -> TestClient:
     app.dependency_overrides.clear()
 
 
-def _sign(body: bytes) -> str:
-    return _hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
-
-
-def _build_payload(event_id: str, event_name: str, inn: str) -> dict:
-    return {
-        "events_by_user": [{
-            "events": [{
-                "event_id": event_id,
-                "event_name": event_name,
-                "event_data": {
-                    "metadata": {"inn": inn},
-                    "job_id": "job_xyz",
-                    "delivery_info": {
-                        "delivery_subevent_timestamp": int(
-                            datetime(2026, 5, 25, 12, 0, tzinfo=timezone.utc).timestamp()
-                        ),
-                    },
-                },
-            }]
-        }]
+def _build_payload(event_id: str | None, event_name: str, inn: str) -> dict:
+    """UniSender Go batch формат. event_id может быть None для legacy-событий."""
+    ev: dict = {
+        "event_name": event_name,
+        "event_data": {
+            "metadata": {"inn": inn, "lead_name": "Тест"},
+            "job_id": "job_xyz",
+            "email": "test@example.ru",
+            "delivery_info": {
+                "delivery_subevent_timestamp": int(
+                    datetime(2026, 5, 25, 12, 0, tzinfo=timezone.utc).timestamp()
+                ),
+            },
+        },
     }
+    if event_id is not None:
+        ev["event_id"] = event_id
+    return {"events_by_user": [{"events": [ev]}]}
 
 
-def test_valid_hmac_inserts_event(client: TestClient, db_session_factory) -> None:
+def _headers() -> dict:
+    return {"X-Auth-Token": TOKEN, "Content-Type": "application/json"}
+
+
+def test_opened_event_inserts_to_email_events(client, db_session_factory) -> None:
     payload = _build_payload("e_001", "opened", "1111111111")
-    body = json.dumps(payload).encode()
-    resp = client.post(
-        "/webhooks/unisender-event",
-        content=body,
-        headers={"X-Sender-Signature": _sign(body), "Content-Type": "application/json"},
-    )
+    resp = client.post("/webhooks/unisender", content=json.dumps(payload).encode(), headers=_headers())
     assert resp.status_code == 200
 
     with db_session_factory() as s:
-        assert s.get(EmailEvent, "e_001") is not None
+        row = s.get(EmailEvent, "e_001")
+        assert row is not None
+        assert row.event_type == "opened"
+        assert row.inn == "1111111111"
 
 
-def test_invalid_hmac_returns_403_no_body(client: TestClient, db_session_factory) -> None:
+def test_duplicate_event_id_no_second_insert(client, db_session_factory) -> None:
     payload = _build_payload("e_002", "opened", "1111111111")
     body = json.dumps(payload).encode()
-    resp = client.post(
-        "/webhooks/unisender-event",
-        content=body,
-        headers={"X-Sender-Signature": "wrong", "Content-Type": "application/json"},
-    )
-    assert resp.status_code == 403
-    assert resp.content == b""  # пустое тело, без подсказок атакующему
+    r1 = client.post("/webhooks/unisender", content=body, headers=_headers())
+    r2 = client.post("/webhooks/unisender", content=body, headers=_headers())
+    assert r1.status_code == 200 and r2.status_code == 200
 
     with db_session_factory() as s:
-        assert s.get(EmailEvent, "e_002") is None  # ничего не записано
+        rows = s.scalars(select(EmailEvent).where(EmailEvent.event_id == "e_002")).all()
+        assert len(rows) == 1
 
 
-def test_duplicate_event_id_idempotent(client: TestClient, db_session_factory) -> None:
-    payload = _build_payload("e_003", "opened", "1111111111")
-    body = json.dumps(payload).encode()
-    sig = _sign(body)
-    headers = {"X-Sender-Signature": sig, "Content-Type": "application/json"}
-
-    r1 = client.post("/webhooks/unisender-event", content=body, headers=headers)
-    r2 = client.post("/webhooks/unisender-event", content=body, headers=headers)
-    assert r1.status_code == 200
-    assert r2.status_code == 200
+def test_hard_bounce_maps_to_hard_bounced_event_type(client, db_session_factory) -> None:
+    """UniSender Sprint-4-style имя `hard_bounce` → email_events.event_type='hard_bounced'."""
+    payload = _build_payload("e_003", "hard_bounce", "1111111111")
+    resp = client.post("/webhooks/unisender", content=json.dumps(payload).encode(), headers=_headers())
+    assert resp.status_code == 200
 
     with db_session_factory() as s:
-        from sqlalchemy import select
-        rows = s.scalars(select(EmailEvent).where(EmailEvent.event_id == "e_003")).all()
-        assert len(rows) == 1  # дубль не создал второй строки
+        row = s.get(EmailEvent, "e_003")
+        assert row is not None
+        assert row.event_type == "hard_bounced"
 
 
-def test_hard_bounce_demotes_sent_to_lost(client: TestClient, db_session_factory) -> None:
-    payload = _build_payload("e_004", "hard_bounced", "1111111111")
-    body = json.dumps(payload).encode()
+def test_spam_maps_to_spam_complaint(client, db_session_factory) -> None:
+    payload = _build_payload("e_004", "spam", "1111111111")
+    resp = client.post("/webhooks/unisender", content=json.dumps(payload).encode(), headers=_headers())
+    assert resp.status_code == 200
+
+    with db_session_factory() as s:
+        row = s.get(EmailEvent, "e_004")
+        assert row is not None
+        assert row.event_type == "spam_complaint"
+
+
+def test_event_without_event_id_falls_back_to_surrogate(client, db_session_factory) -> None:
+    """Legacy-событие без event_id всё равно пишется (суррогат на основе ИНН+job_id+name+ts)."""
+    payload = _build_payload(None, "opened", "1111111111")
+    resp = client.post("/webhooks/unisender", content=json.dumps(payload).encode(), headers=_headers())
+    assert resp.status_code == 200
+
+    with db_session_factory() as s:
+        rows = s.scalars(select(EmailEvent).where(EmailEvent.inn == "1111111111")).all()
+        assert len(rows) == 1
+        assert rows[0].event_id  # суррогатный, но не пустой
+
+
+def test_unknown_event_name_skips_email_events(client, db_session_factory) -> None:
+    """Сегодня UniSender может добавить что-то новое (например 'queued') — email_events его не примет."""
+    payload = _build_payload("e_005", "queued", "1111111111")
+    resp = client.post("/webhooks/unisender", content=json.dumps(payload).encode(), headers=_headers())
+    # Endpoint всё равно 200 (старая логика не валит). Но в email_events ничего нет.
+    assert resp.status_code == 200
+
+    with db_session_factory() as s:
+        assert s.get(EmailEvent, "e_005") is None
+
+
+def test_existing_x_auth_token_rejected_if_wrong(client, db_session_factory) -> None:
+    """Регрессионный тест: существующая X-Auth-Token защита продолжает работать."""
+    payload = _build_payload("e_006", "opened", "1111111111")
     resp = client.post(
-        "/webhooks/unisender-event",
-        content=body,
-        headers={"X-Sender-Signature": _sign(body), "Content-Type": "application/json"},
+        "/webhooks/unisender",
+        content=json.dumps(payload).encode(),
+        headers={"X-Auth-Token": "wrong", "Content-Type": "application/json"},
     )
+    assert resp.status_code == 401
+
+    with db_session_factory() as s:
+        assert s.get(EmailEvent, "e_006") is None  # ничего не записано
+
+
+def test_existing_stage_demote_still_works(client, db_session_factory) -> None:
+    """Регрессионный тест: hard_bounce для лида в SENT всё ещё переводит в LOST.
+
+    (Это поведение Sprint 4 — не должно сломаться от нашего добавления.)
+    """
+    payload = _build_payload("e_007", "hard_bounce", "1111111111")
+    resp = client.post("/webhooks/unisender", content=json.dumps(payload).encode(), headers=_headers())
     assert resp.status_code == 200
 
     with db_session_factory() as s:
         lead = s.get(Lead, "1111111111")
         assert lead.stage == LeadStage.LOST
-
-
-def test_hard_bounce_does_not_demote_replied_hot(client: TestClient, db_session_factory) -> None:
-    """Hard bounce для уже-горячего лида — стадию НЕ меняем (его кнопка спама)."""
-    payload = _build_payload("e_005", "hard_bounced", "2222222222")
-    body = json.dumps(payload).encode()
-    resp = client.post(
-        "/webhooks/unisender-event",
-        content=body,
-        headers={"X-Sender-Signature": _sign(body), "Content-Type": "application/json"},
-    )
-    assert resp.status_code == 200
-
-    with db_session_factory() as s:
-        lead = s.get(Lead, "2222222222")
-        assert lead.stage == LeadStage.REPLIED_HOT  # не понизили
-
-
-def test_no_secret_returns_503(monkeypatch, db_session_factory) -> None:
-    """Если UNISENDER_WEBHOOK_SECRET не задан в проде — 503."""
-    monkeypatch.setattr(settings, "unisender_webhook_secret", None)
-
-    def _get_db():
-        with db_session_factory() as s:
-            yield s
-
-    app.dependency_overrides[get_db] = _get_db
-    try:
-        c = TestClient(app)
-        resp = c.post(
-            "/webhooks/unisender-event",
-            content=b"{}",
-            headers={"X-Sender-Signature": "x", "Content-Type": "application/json"},
-        )
-        assert resp.status_code == 503
-    finally:
-        app.dependency_overrides.clear()
 ```
 
 - [ ] **Step 6.2: Запустить — должны fail**
 
-Run: `pytest tests/test_unisender_webhook_endpoint.py -v`
-Expected: FAIL — endpoint `/webhooks/unisender-event` не существует, 404.
+Run: `.venv/bin/pytest tests/test_unisender_webhook_endpoint.py -v`
+Expected: FAIL — `email_events` записи нет (некоторые тесты), либо `event_name=hard_bounce` → `event_type=hard_bounce` вместо `hard_bounced` (неверный маппинг).
 
-- [ ] **Step 6.3: Реализовать endpoint**
+Конкретно: первый тест (`test_opened_event_inserts_to_email_events`) упадёт с `AssertionError: row is None` — мы ещё не вставляем в email_events.
 
-В `backend/api/webhooks.py`, в конец файла:
+- [ ] **Step 6.3: Реализовать маппинг и вставку в email_events**
+
+Открыть `backend/api/webhooks.py`. Найти существующий endpoint `unisender_webhook` (строка ~291). Не трогать его внешний контракт. Внутри цикла `for event in events:`, после `delivery_events.append(evt_record)` (~строка 389), добавить новый блок.
+
+**Сначала** — добавить наверху файла helper `_map_unisender_to_event_type` рядом с уже существующим `_parse_unisender_batch` (после него, перед `# UniSender Go webhook (Sprint 12)` или внутри той же секции):
 
 ```python
-# Стадии лида, в которых hard_bounce/spam_complaint понижает до LOST.
-# Если лид уже REPLIED_*/BRIEFED/SOW_GENERATED — бэкап в спам это уже
-# действие живого человека, не наша забота.
-_BOUNCE_DEMOTABLE_STAGES = {
-    LeadStage.DISCOVERED,
-    LeadStage.PITCHED,
-    LeadStage.APPROVED,
-    LeadStage.SENT,
+# Маппинг event_name из Sprint 4 endpoint'а → допустимые значения CHECK'а
+# в email_events. UniSender Go исторически слал короткие имена (hard_bounce,
+# spam), но в нашей таблице мы храним нормализованные (hard_bounced,
+# spam_complaint), совпадающие с CHECK constraint в миграции.
+_UNISENDER_EVENT_NAME_MAP = {
+    "hard_bounce": "hard_bounced",
+    "hard_bounced": "hard_bounced",
+    "soft_bounce": "soft_bounced",
+    "soft_bounced": "soft_bounced",
+    "spam": "spam_complaint",
+    "complained": "spam_complaint",
+    "spam_complaint": "spam_complaint",
+    "unsubscribed": "unsubscribed",
+    "opened": "opened",
+    "clicked": "clicked",
+    "delivered": "delivered",
+    # "sent" из UniSender Sprint 4 = "accepted by MTA" — это не наша
+    # стадия SENT (отправка). Пропускаем, не пишем в email_events.
 }
 
 
-@router.post("/unisender-event", status_code=200)
-async def unisender_webhook(request: Request, db: Session = Depends(get_db)) -> dict:
-    """Webhook UniSender Go: events delivered/opened/clicked/bounced/...
+def _map_unisender_to_event_type(event_name: str) -> str | None:
+    """Нормализует UniSender event_name → email_events.event_type или None.
 
-    Безопасность:
-      - Без UNISENDER_WEBHOOK_SECRET — 503 (конфиг-ошибка).
-      - HMAC mismatch — 403 без тела.
-
-    Семантика:
-      - Парсим batch, для каждого валидного события INSERT ON CONFLICT
-        (event_id) DO NOTHING.
-      - hard_bounced/spam_complaint для лида в ранних стадиях → LOST.
-      - Всегда возвращаем 200 (даже если все события дубли), чтобы
-        UniSender не ретраил.
+    None означает «не пишем» (например, "sent" / "queued" / unknown).
     """
-    if not settings.unisender_webhook_secret:
-        raise HTTPException(status_code=503, detail="unisender_webhook_not_configured")
+    return _UNISENDER_EVENT_NAME_MAP.get((event_name or "").lower())
 
-    raw = await request.body()
-    sig_header = request.headers.get(settings.unisender_webhook_header_name)
-    if not _verify_unisender_signature(raw, sig_header, settings.unisender_webhook_secret):
-        client_ip = request.client.host if request.client else "?"
-        logger.warning("unisender_webhook: HMAC mismatch from {}", client_ip)
-        # Пустое тело, никаких подсказок атакующему
-        from fastapi import Response
-        return Response(status_code=403)
 
-    try:
-        payload = json.loads(raw or b"{}")
-    except json.JSONDecodeError as exc:
-        logger.error("unisender_webhook: bad json: {!r}", exc)
-        return {"status": "bad_json"}  # 200, UniSender не ретраит
+def _make_email_event_id(
+    explicit: str | None,
+    inn: str,
+    provider_job_id: str | None,
+    event_name: str,
+    event_at: datetime,
+) -> str:
+    """event_id для email_events.
 
-    if not isinstance(payload, dict):
-        logger.error("unisender_webhook: payload not a dict")
-        return {"status": "bad_payload"}
+    UniSender Go отдаёт event_id, но для совместимости с легси-payload'ами
+    (где event_id мог быть пропущен) делаем суррогатный sha256-первые-16-hex
+    от (inn, job_id, event_name, timestamp). Стабильный для одинаковых
+    событий → дедуп через PK всё равно работает.
+    """
+    if explicit:
+        return str(explicit)
+    seed = f"{inn}:{provider_job_id or ''}:{event_name}:{int(event_at.timestamp())}".encode()
+    return hashlib.sha256(seed).hexdigest()[:32]
+```
 
-    events = _parse_unisender_batch(payload)
-    inserted = 0
-    demoted = 0
+`hashlib` уже импортирован в webhooks.py.
 
-    for ev in events:
-        # Идемпотентный insert через PG: ON CONFLICT (event_id) DO NOTHING.
-        # На sqlite (тесты) — пытаемся insert, ловим IntegrityError.
-        new_row = EmailEvent(
-            event_id=ev["event_id"],
-            inn=ev["inn"],
-            provider_message_id=ev["provider_message_id"],
-            event_type=ev["event_type"],
-            event_at=ev["event_at"],
-            payload=ev["payload"],
-        )
-        try:
-            db.add(new_row)
-            db.commit()
-            inserted += 1
-        except IntegrityError:
-            db.rollback()
-            logger.debug(
-                "unisender_webhook: дубль event_id={} (pre-existing)", ev["event_id"]
+**Затем** — внутри существующего `for event in events:` цикла, СРАЗУ ПОСЛЕ `delivery_events.append(evt_record)` (примерно строка 389-390), добавить:
+
+```python
+        # === Sprint 12: параллельная запись в email_events ===
+        # Source of truth для Re-engagement Agent. lead.enrichment.delivery_events
+        # остаётся для lead-side аналитики; email_events — для funnel-level
+        # queries (opened без клика, bounce-rate по нише и т.п.).
+        normalized = _map_unisender_to_event_type(event_name)
+        if normalized:
+            event_at_dt = datetime.now(timezone.utc)
+            ts = event_data.get("delivery_info", {}).get("delivery_subevent_timestamp")
+            if isinstance(ts, (int, float)):
+                event_at_dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+
+            event_id = _make_email_event_id(
+                event.get("event_id"),
+                inn,
+                evt_record["provider_job_id"],
+                event_name,
+                event_at_dt,
             )
 
-        # Демоушн стадии на hard_bounce / spam_complaint
-        if ev["event_type"] in ("hard_bounced", "spam_complaint"):
-            lead = db.get(Lead, ev["inn"])
-            if lead and lead.stage in _BOUNCE_DEMOTABLE_STAGES:
-                lead.stage = LeadStage.LOST
-                db.commit()
-                demoted += 1
-                logger.info(
-                    "unisender_webhook: lead={} stage→LOST ({})",
-                    ev["inn"], ev["event_type"],
+            new_email_event = EmailEvent(
+                event_id=event_id,
+                inn=inn,
+                provider_message_id=evt_record["provider_job_id"],
+                event_type=normalized,
+                event_at=event_at_dt,
+                payload=event_data,
+            )
+            try:
+                db.add(new_email_event)
+                db.flush()  # forces INSERT, ловим конфликт сразу
+            except IntegrityError:
+                db.rollback()
+                logger.debug(
+                    "email_events: дубль event_id={} (pre-existing)", event_id
                 )
+                # Откат не отменяет ранее накопленные изменения lead.enrichment,
+                # но текущая UPDATE Lead ниже в цикле прокатывается отдельным
+                # db.execute(update(...)).commit() — так что rollback() здесь
+                # безопасен. Главное — не плодим дубли в email_events.
+        else:
+            logger.debug(
+                "email_events: event_name={!r} не маппится → пропускаем", event_name
+            )
+        # === конец Sprint 12 блока ===
+```
 
-        logger.info(
-            "unisender_webhook: inn={} event={} event_id={}",
-            ev["inn"], ev["event_type"], ev["event_id"],
-        )
+**Импорт `EmailEvent`** — добавить в существующий импорт `from backend.db.models import ...` в начале файла.
 
-    return {"status": "ok", "inserted": inserted, "demoted": demoted}
+**Импорт `IntegrityError`** — добавить `from sqlalchemy.exc import IntegrityError` (проверь, нет ли уже).
+
+- [ ] **Step 6.4: Запустить тесты endpoint'а**
+
+```
+.venv/bin/pytest tests/test_unisender_webhook_endpoint.py -v
+```
+Expected: 8 passed.
+
+Возможные подводные камни:
+- Существующий код после `delivery_events.append(...)` делает `db.execute(update(Lead)...)` и `db.commit()`. Наш `db.add(new_email_event); db.flush()` встраивается перед этим update — если flush падает с IntegrityError на дубль, `db.rollback()` откатывает только текущую транзакцию sessions. Существующая логика update'а тоже в рамках той же transaction, так что нужно убедиться что после rollback'а update Lead всё ещё работает.
+
+Если вылезут краевые случаи — STOP и report BLOCKED. Не пытайся самостоятельно решать race-conditions с транзакциями.
+
+- [ ] **Step 6.5: Прогнать ВСЕ тесты — ничего не сломали**
+
+```
+.venv/bin/pytest -q
+```
+Expected: всё зелёное, новый счёт = предыдущий 87 + 8 = 95.
+
+- [ ] **Step 6.6: Commit**
+
+```bash
+git add backend/api/webhooks.py tests/test_unisender_webhook_endpoint.py
+git commit -m "feat(webhook): /webhooks/unisender пишет в email_events (Sprint 12, вариант C)"
 ```
 
 Импорты сверху файла дополнить (если их нет):
