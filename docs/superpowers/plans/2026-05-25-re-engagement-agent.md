@@ -812,6 +812,8 @@ Expected: FAIL — ImportError на `_parse_unisender_batch` и `_verify_unisend
 
 - [ ] **Step 5.4: Реализовать helper'ы в `backend/api/webhooks.py`**
 
+> **Update Task 6 fix-up commit:** `_UNISENDER_EVENT_TYPES`, `_parse_unisender_batch` и секция-заголовок `# === UniSender Go webhook (Sprint 12) ===` были удалены как мёртвый код. Вариант C не использует `_parse_unisender_batch` — он работает через `_map_unisender_to_event_type` и `_make_email_event_id` внутри существующего endpoint'а. Тестовый файл `tests/test_unisender_webhook_parsing.py` (5 тестов) также удалён в том же fix-up коммите.
+
 В конец файла (после существующих хелперов):
 
 ```python

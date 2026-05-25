@@ -185,3 +185,46 @@ def test_existing_stage_demote_still_works(client, db_session_factory) -> None:
     with db_session_factory() as s:
         lead = s.get(Lead, "1111111111")
         assert lead.stage == LeadStage.LOST
+
+
+def test_surrogate_is_deterministic_deduplicates(client, db_session_factory) -> None:
+    """Без явного event_id суррогат должен быть стабильным,
+    чтобы UniSender retry того же события не плодил дубли в email_events."""
+    payload = _build_payload(None, "opened", "1111111111")
+    body = json.dumps(payload).encode()
+    client.post("/webhooks/unisender", content=body, headers=_headers())
+    client.post("/webhooks/unisender", content=body, headers=_headers())
+
+    with db_session_factory() as s:
+        rows = s.scalars(select(EmailEvent).where(EmailEvent.inn == "1111111111")).all()
+        # Второй POST должен попасть на тот же суррогат event_id и упасть с IntegrityError
+        # → email_events содержит ровно одну строку
+        assert len(rows) == 1
+
+
+def test_stage_demote_survives_duplicate_email_event(client, db_session_factory) -> None:
+    """Если email_event — дубль (IntegrityError на SAVEPOINT), stage-demote всё равно должен сработать.
+
+    Контракт: запись в email_events идёт в савепойнте, его откат не сносит
+    основную транзакцию. Lead → LOST должен примениться.
+    """
+    # Первый POST: email_event вставляется, lead → LOST (hard_bounce)
+    payload1 = _build_payload("e_dup_bounce", "hard_bounce", "1111111111")
+    body1 = json.dumps(payload1).encode()
+    client.post("/webhooks/unisender", content=body1, headers=_headers())
+
+    # Возвращаем стадию обратно в SENT, чтобы проверить второй вызов на чистой стадии
+    with db_session_factory() as s:
+        lead = s.get(Lead, "1111111111")
+        lead.stage = LeadStage.SENT
+        # Также сбрасываем delivery_events, чтобы не сработал content-dedup
+        lead.enrichment = {}
+        s.commit()
+
+    # Второй POST с тем же event_id — email_events INSERT падает на IntegrityError,
+    # SAVEPOINT откатывается, но Lead update должен примениться:
+    client.post("/webhooks/unisender", content=body1, headers=_headers())
+
+    with db_session_factory() as s:
+        lead = s.get(Lead, "1111111111")
+        assert lead.stage == LeadStage.LOST  # демоут отработал поверх дубля email_event

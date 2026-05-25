@@ -416,11 +416,13 @@ async def unisender_webhook(
                 event_at=event_at_dt,
                 payload=event_data,
             )
+            sp = db.begin_nested()  # SAVEPOINT
             try:
                 db.add(new_email_event)
                 db.flush()  # INSERT сейчас, чтобы поймать IntegrityError до commit
+                sp.commit()
             except IntegrityError:
-                db.rollback()
+                sp.rollback()  # откат только до SAVEPOINT, identity map и lead живут
                 logger.debug(
                     "email_events: дубль event_id={} — пропускаем", email_event_id
                 )
@@ -465,75 +467,6 @@ async def unisender_webhook(
         )
 
     return UnisenderEventOut(status=last_status, inn=last_inn, new_stage=last_stage)
-
-
-# ====================== UniSender Go webhook (Sprint 12) ======================
-
-# Маппинг event_name из UniSender → допустимые значения нашего CHECK'а.
-# Если UniSender пришлёт что-то новое — пропускаем (не валим webhook).
-_UNISENDER_EVENT_TYPES = {
-    "delivered",
-    "opened",
-    "clicked",
-    "bounced",
-    "unsubscribed",
-    "spam_complaint",
-    "soft_bounced",
-    "hard_bounced",
-}
-
-
-def _parse_unisender_batch(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Извлекает плоский список нормализованных событий из batch'а UniSender Go.
-
-    Пропускает:
-      - события без metadata.inn (orphan — не наши отправки);
-      - события с неизвестным event_name (за пределами _UNISENDER_EVENT_TYPES).
-
-    Returns:
-        Список dict'ов с полями event_id, inn, event_type, provider_message_id,
-        event_at (datetime aware), payload (исходный event_data).
-    """
-    out: list[dict[str, Any]] = []
-    for user_block in payload.get("events_by_user", []) or []:
-        for ev in user_block.get("events", []) or []:
-            event_id = ev.get("event_id")
-            event_name = ev.get("event_name")
-            event_data = ev.get("event_data") or {}
-            metadata = event_data.get("metadata") or {}
-            inn = metadata.get("inn")
-
-            if not event_id or not event_name or not inn:
-                logger.warning(
-                    "unisender_webhook: orphan event "
-                    "(event_id={!r}, event_name={!r}, inn={!r})",
-                    event_id, event_name, inn,
-                )
-                continue
-            if event_name not in _UNISENDER_EVENT_TYPES:
-                logger.warning(
-                    "unisender_webhook: unknown event_name={!r} event_id={!r}",
-                    event_name, event_id,
-                )
-                continue
-
-            delivery_info = event_data.get("delivery_info") or {}
-            ts = delivery_info.get("delivery_subevent_timestamp")
-            event_at = (
-                datetime.fromtimestamp(ts, tz=timezone.utc)
-                if isinstance(ts, (int, float))
-                else datetime.now(timezone.utc)
-            )
-
-            out.append({
-                "event_id": str(event_id),
-                "inn": str(inn),
-                "event_type": event_name,
-                "provider_message_id": event_data.get("job_id"),
-                "event_at": event_at,
-                "payload": event_data,
-            })
-    return out
 
 
 # ---- Sprint 12, вариант C: маппинг event_name → email_events.event_type ----
