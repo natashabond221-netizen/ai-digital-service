@@ -114,6 +114,10 @@ class Settings(BaseSettings):
     # Tilda-страница с расширенным аудитом (5-7 вопросов). Briefer-runner
     # подставляет этот URL в авто-письма и в pitch'и после ROI-калькулятора.
     audit_url: str = "https://your-landing.tilda.ws/audit"
+    # База нашего публичного API (без хвостового /). Используется для сборки
+    # коротких ссылок /r/{slug} (Sprint 11). Если пусто — link-shortener
+    # отключается и pitch отдаёт оригинальные длинные Tilda-URL.
+    api_base_url: str = "https://api.aidigitalservice.ru"
     # Briefer: порог score для перехода в BRIEFED. Ниже — UNDER_QUALIFIED.
     # 0-10 шкала, см. backend/agents/briefer/runner.py::calculate_score.
     briefer_score_threshold: int = 6
