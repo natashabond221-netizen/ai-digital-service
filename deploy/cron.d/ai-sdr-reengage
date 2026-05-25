@@ -6,6 +6,13 @@
 # Время — :15 каждого часа (чтобы не конкурировать с :00-задачами).
 # Без MAILTO — логи идут в /var/log/ai-sdr/reengage.log.
 #
+# Окружение: запускаем в ОДНОРАЗОВОМ docker-контейнере через
+# `docker compose run --rm backend`. Это даёт нам:
+#   - тот же образ (ai-sdr-backend:latest), что и API
+#   - те же зависимости (alembic, sqlalchemy, loguru)
+#   - тот же .env через `env_file: /etc/ai-sdr/.env` в docker-compose.prod.yml
+# Хост-Python не нужен.
+#
 # Kill-switch: REENGAGEMENT_ENABLED=false в /etc/ai-sdr/.env → агент
 # выходит сразу без действий (см. run_once в runner.py).
 #
@@ -19,4 +26,4 @@ SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 MAILTO=""
 
-15 * * * *  aisdr  cd /home/aisdr/app && /home/aisdr/app/.venv/bin/python -m backend.agents.re_engagement.runner >> /var/log/ai-sdr/reengage.log 2>&1
+15 * * * *  aisdr  cd /home/aisdr/app && docker compose -f docker-compose.prod.yml run --rm --no-deps backend python -m backend.agents.re_engagement.runner >> /var/log/ai-sdr/reengage.log 2>&1
