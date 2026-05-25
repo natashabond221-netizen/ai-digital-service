@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.api.admin import router as admin_router
 from backend.api.leads import router as leads_router
+from backend.api.redirects import router as redirects_router
 from backend.api.sow import router as sow_router
 from backend.api.webhooks import router as webhooks_router
 from backend.core.settings import settings
@@ -29,6 +30,7 @@ app.include_router(leads_router)
 app.include_router(sow_router)
 app.include_router(webhooks_router)
 app.include_router(admin_router)
+app.include_router(redirects_router)
 
 
 @app.get("/")
