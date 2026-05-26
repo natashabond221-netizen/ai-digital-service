@@ -21,20 +21,36 @@ TenChat, hh.ru-вакансии и т.п.) добавит Researcher в Спри
 from __future__ import annotations
 
 import asyncio
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from loguru import logger
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import func, text
 
 from backend.agents.hunter.icp_filter import FilterDecision, IcpThresholds, passes_icp
 from backend.agents.hunter.scorer import compute_score
 from backend.agents.hunter.scoring_config import WEIGHTS_VERSION
 from backend.core.settings import settings
 from backend.db.models import Lead, LeadStage
-from backend.db.session import SessionLocal
+from backend.db import session as _session_module
 from backend.sources.dadata import DaDataClient, get_dadata_client
+
+def _select_insert_dialect(session):
+    """Return the right insert() factory for the current dialect.
+
+    Hunter._upsert_lead runs against PostgreSQL in prod and SQLite in tests.
+    Both dialects expose `.on_conflict_do_update(index_elements=, set_=)` with
+    identical semantics — only the import path differs.
+    """
+    dialect_name = session.bind.dialect.name
+    if dialect_name == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+        return sqlite_insert
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    return pg_insert
+
 
 # Доменные суффиксы публичных почтовых сервисов — для признака corp_email
 PUBLIC_EMAIL_DOMAINS = (
@@ -71,6 +87,15 @@ def _extract_lead_from_dadata(suggestion: dict[str, Any]) -> dict[str, Any] | No
     name_obj = data.get("name") or {}
     state = data.get("state") or {}
     address_obj = data.get("address") or {}
+    address_data = address_obj.get("data") or {}
+    region_name = address_data.get("region_with_type") or address_data.get("region")
+    city = (
+        address_data.get("city_with_type")
+        or address_data.get("city")
+        or address_data.get("settlement_with_type")
+        or address_data.get("settlement")
+    )
+    region_kladr = address_data.get("region_kladr_id")
     opf = data.get("opf") or {}
 
     reg_ts = state.get("registration_date")
@@ -95,6 +120,9 @@ def _extract_lead_from_dadata(suggestion: dict[str, Any]) -> dict[str, Any] | No
         "state_status": state.get("status"),
         "registration_date_iso": reg_iso,
         "address": (address_obj.get("value") or address_obj.get("unrestricted_value")),
+        "region_kladr": region_kladr,
+        "region_name": region_name,
+        "city": city,
         "phones_raw": data.get("phones") or [],
         "emails_raw": data.get("emails") or [],
         "revenue_rub": _safe_int((data.get("finance") or {}).get("income")),
@@ -268,14 +296,19 @@ def _upsert_lead(
     lead: dict[str, Any],
     decision: FilterDecision,
     features: dict[str, bool] | None,
+    job_id: uuid.UUID | None = None,
 ) -> None:
-    """Идемпотентный upsert по inn. Один лид = одна строка."""
-    stage = LeadStage.DISCOVERED if decision.passed else LeadStage.REJECTED_BY_ICP
+    """Идемпотентный upsert по inn с защитой воронки.
+
+    См. spec «Защита от регресса воронки» —
+    docs/superpowers/specs/2026-05-26-hunter-ui-and-db-expansion-design.md
+    """
+    target_stage = LeadStage.DISCOVERED if decision.passed else LeadStage.REJECTED_BY_ICP
 
     reg_iso = lead.get("registration_date_iso")
     reg_dt = datetime.fromisoformat(reg_iso) if reg_iso else None
 
-    payload = {
+    insert_payload = {
         "inn": lead["inn"],
         "name": lead.get("name") or "",
         "name_full": lead.get("name_full"),
@@ -286,6 +319,9 @@ def _upsert_lead(
         "okveds_extra": lead.get("okveds_extra"),
         "revenue_rub": lead.get("revenue_rub"),
         "employees": lead.get("employees"),
+        "region_kladr": lead.get("region_kladr"),
+        "region_name": lead.get("region_name"),
+        "city": lead.get("city"),
         "address": lead.get("address"),
         "phone": _first_phone(lead),
         "email": _first_email(lead),
@@ -294,21 +330,78 @@ def _upsert_lead(
         "fio_director": lead.get("fio_director"),
         "features": features or {},
         "weights_version": WEIGHTS_VERSION,
-        "stage": stage,
+        "stage": target_stage,
         "is_potential_reseller": _is_potential_reseller(lead.get("okved")),
+        "source": "hunter:dadata",
+        "source_run_id": job_id,
     }
 
-    stmt = pg_insert(Lead).values(**payload)
-    stmt = stmt.on_conflict_do_update(
-        index_elements=["inn"],
-        set_={
-            k: stmt.excluded[k]
-            for k in payload
-            if k != "inn"
-        },
-    )
+    with _session_module.SessionLocal() as session:
+        insert_factory = _select_insert_dialect(session)
+        stmt = insert_factory(Lead).values(**insert_payload)
 
-    with SessionLocal() as session:
+        always_update = {
+            "name": stmt.excluded.name,
+            "name_full": stmt.excluded.name_full,
+            "ogrn": stmt.excluded.ogrn,
+            "kpp": stmt.excluded.kpp,
+            "opf_short": stmt.excluded.opf_short,
+            "okved_main": stmt.excluded.okved_main,
+            "okveds_extra": stmt.excluded.okveds_extra,
+            "revenue_rub": stmt.excluded.revenue_rub,
+            "employees": stmt.excluded.employees,
+            "region_kladr": stmt.excluded.region_kladr,
+            "region_name": stmt.excluded.region_name,
+            "city": stmt.excluded.city,
+            "address": stmt.excluded.address,
+            "state_status": stmt.excluded.state_status,
+            "registration_date": stmt.excluded.registration_date,
+            "features": stmt.excluded.features,
+            "weights_version": stmt.excluded.weights_version,
+            "is_potential_reseller": stmt.excluded.is_potential_reseller,
+        }
+
+        only_if_null = {
+            "phone": func.coalesce(Lead.phone, stmt.excluded.phone),
+            "email": func.coalesce(Lead.email, stmt.excluded.email),
+            "fio_director": func.coalesce(Lead.fio_director, stmt.excluded.fio_director),
+        }
+
+        advanced_stages = ", ".join(
+            f"'{s.value}'"
+            for s in LeadStage
+            if s not in (LeadStage.DISCOVERED, LeadStage.REJECTED_BY_ICP)
+        )
+        stage_update = {
+            "stage": text(
+                f"CASE WHEN leads.stage IN ({advanced_stages}) "
+                f"THEN leads.stage ELSE excluded.stage END"
+            )
+        }
+
+        source_run_id_update = {
+            "source_run_id": text(
+                "CASE "
+                "WHEN leads.stage = 'rejected_by_icp' AND excluded.stage = 'discovered' "
+                "  THEN excluded.source_run_id "
+                "WHEN leads.stage = 'discovered' AND leads.last_outreach_at IS NULL "
+                "  THEN excluded.source_run_id "
+                "ELSE leads.source_run_id END"
+            )
+        }
+
+        update_set = {
+            **always_update,
+            **only_if_null,
+            **stage_update,
+            **source_run_id_update,
+        }
+
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["inn"],
+            set_=update_set,
+        )
+
         session.execute(stmt)
         session.commit()
 
