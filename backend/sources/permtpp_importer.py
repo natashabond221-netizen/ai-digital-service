@@ -272,6 +272,7 @@ def _upsert_permtpp_lead(
                 features=base_features,
                 weights_version=WEIGHTS_VERSION,
                 stage=LeadStage.DISCOVERED,
+                source="permtpp",
                 enrichment={"permtpp": permtpp_enrichment},
             )
             session.execute(stmt)
