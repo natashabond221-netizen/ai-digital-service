@@ -66,6 +66,7 @@ class HunterStats:
     accepted: int = 0
     enriched: int = 0
     errors: int = 0
+    already_contacted_skipped: int = 0
     rejection_reasons: dict[str, int] = field(default_factory=dict)
 
     def add_rejection(self, reason: str) -> None:
@@ -220,6 +221,25 @@ def _is_corporate_email(email: str | None) -> bool:
         return False
     low = email.lower()
     return not any(low.endswith(d) for d in PUBLIC_EMAIL_DOMAINS)
+
+
+def _check_already_contacted(inn: str) -> bool:
+    """True, если по этому ИНН уже идёт работа.
+
+    «Уже идёт работа» = stage не Discovered ИЛИ есть успешная outreach-отправка.
+    Используется Hunter для UI-счётчика `already_contacted_skipped`.
+    Сам лид всё равно upsert'ится — свежие контакты от DaData полезны.
+    """
+    from sqlalchemy import select
+
+    with _session_module.SessionLocal() as session:
+        row = session.execute(
+            select(Lead.stage, Lead.last_outreach_at).where(Lead.inn == inn)
+        ).first()
+    if row is None:
+        return False
+    stage, last_outreach_at = row
+    return stage != LeadStage.DISCOVERED or last_outreach_at is not None
 
 
 def _build_features(lead: dict[str, Any]) -> dict[str, bool]:
@@ -487,6 +507,9 @@ async def _process_one(
     if not lead:
         stats.errors += 1
         return
+
+    if _check_already_contacted(lead["inn"]):
+        stats.already_contacted_skipped += 1
 
     if enrich:
         try:
