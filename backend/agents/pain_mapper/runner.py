@@ -40,6 +40,7 @@ from backend.agents.pain_mapper.prompts import (
     build_user_prompt,
     okved_to_package,
 )
+from backend.services.niche_router import VALID_PACKAGES  # noqa: E402
 from backend.core.audit_signing import sign as sign_audit_url
 from backend.core.llm_router import router as llm_router
 from backend.core.settings import settings
@@ -78,15 +79,16 @@ LLM_SKIP_THRESHOLD = 30
 # который живёт только на backend. Tilda-форма передаёт exp+sig дальше,
 # webhook проверяет подпись и TTL. Кэш v9.1 инвалидируется — старые
 # ссылки без подписи webhook откажется принимать.
-PAIN_MAPPER_VERSION = "v9.7"
+# v10.0 (2026-05-22): niche routing вынесен в backend.services.niche_router;
+# VALID_PACKAGES — единый источник истины из niche_router; _validate_verdict_payload
+# теперь требует `name` как обязательный параметр (без дефолта = None).
+PAIN_MAPPER_VERSION = "v10.2"
 DEFAULT_TOP_N = 5
 DEFAULT_CONCURRENCY = 2
 LLM_TASK_TYPE = "analyst"
 # v5: подняли с 0.5 до 0.75 — при низкой температуре LLM сваливается
 # в шаблоны «Автоматизация квалификации», нужна разговорная вариативность.
 LLM_TEMPERATURE = 0.75
-
-VALID_PACKAGES = ("Авто-Сейлз", "Авто-Юрист", "Авто-Сервис", "Авто-Пилорама")
 
 
 @dataclass
@@ -222,6 +224,33 @@ def _personalize_url(body: str, inn: str, package: str | None = None) -> str:
         sep = "&" if "?" in url else "?"
         return f"{url}{sep}{base_suffix}"
 
+    def _shorten(full_url: str) -> str:
+        """Заменить длинный подписанный URL на короткую /r/{slug}.
+
+        Best-effort: если short-link создать не удалось (нет БД, нет
+        api_base_url) — возвращаем оригинальный длинный URL. Письмо
+        в любом случае рабочее, просто без сокращения.
+        """
+        api_base = (settings.api_base_url or "").rstrip("/")
+        if not api_base:
+            return full_url
+        try:
+            from backend.services.link_shortener import create_short_link
+
+            slug = create_short_link(
+                target_url=full_url,
+                inn=inn,
+                pain_mapper_version=PAIN_MAPPER_VERSION,
+            )
+            return f"{api_base}/r/{slug}"
+        except Exception as exc:  # noqa: BLE001 — fallback на длинную ссылку
+            logger.error(
+                "link_shortener: не сократил URL для ИНН {}: {!r}. "
+                "Fallback на длинный URL.",
+                inn, exc,
+            )
+            return full_url
+
     # Placeholder-замена: используем непечатные маркеры, чтобы не пересечься
     # ни с body, ни с URL'ами. Audit заменяем первым (он суперстрока roi)
     # — после этого в body не остаётся ни одного исходного audit_url,
@@ -232,8 +261,8 @@ def _personalize_url(body: str, inn: str, package: str | None = None) -> str:
         body = body.replace(audit_url, PH_AUDIT)
     if roi_url in body:
         body = body.replace(roi_url, PH_ROI)
-    body = body.replace(PH_AUDIT, _personalize(audit_url))
-    body = body.replace(PH_ROI, _personalize(roi_url))
+    body = body.replace(PH_AUDIT, _shorten(_personalize(audit_url)))
+    body = body.replace(PH_ROI, _shorten(_personalize(roi_url)))
     return body
 
 
@@ -289,6 +318,7 @@ def _validate_variants(
 
 def _validate_verdict_payload(
     payload: dict[str, Any], inn: str, okved_main: str | None,
+    name: str | None,
 ) -> dict[str, Any]:
     """Привести payload к ожидаемой схеме (с дефолтами вместо None-фолбэков).
 
@@ -302,7 +332,7 @@ def _validate_verdict_payload(
     пакет (как было с ТЕХНОПРОФ — ОКВЭД 70.22, LLM выбрала Авто-Пилораму),
     мы перезаписываем package и type=<niche> в URL на корректные.
     """
-    package = okved_to_package(okved_main)
+    package = okved_to_package(okved_main, name, inn=inn)
     llm_package = payload.get("package")
     if llm_package and llm_package != package:
         logger.warning(
@@ -520,7 +550,7 @@ async def map_pain(
         _persist_verdict(inn, verdict, set_qualified=False)
         return verdict
 
-    clean = _validate_verdict_payload(parsed, inn, snapshot["okved_main"])
+    clean = _validate_verdict_payload(parsed, inn, snapshot["okved_main"], snapshot["name"])
     clean = _enforce_qualification(clean, score)
     verdict = PainVerdict(
         **clean,

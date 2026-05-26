@@ -111,9 +111,25 @@ class Settings(BaseSettings):
     # webhook возвращает 410 (gone). Дефолт 30 — холодные письма обычно
     # читают в первую неделю, 30 дней — щедрый запас.
     audit_link_ttl_days: int = 30
+
+    # ==================== Sprint 12: Re-engagement Agent ====================
+    # Re-engagement cron: kill-switch. По умолчанию OFF, чтобы первый деплой
+    # прошёл без массовых рассылок. Включается отдельной операцией после
+    # smoke-теста (см. Roll-out в spec).
+    reengagement_enabled: bool = False
+    # Лимит писем за один тик cron'а — защита от «лавины» если накопилась
+    # очередь после простоя. 50 в час = до 1200 в сутки, что для одного
+    # человека-оператора (Sprint 8 Delivery Pipeline ещё не запущен) более
+    # чем достаточно.
+    reengagement_hourly_limit: int = 50
+
     # Tilda-страница с расширенным аудитом (5-7 вопросов). Briefer-runner
     # подставляет этот URL в авто-письма и в pitch'и после ROI-калькулятора.
     audit_url: str = "https://your-landing.tilda.ws/audit"
+    # База нашего публичного API (без хвостового /). Используется для сборки
+    # коротких ссылок /r/{slug} (Sprint 11). Если пусто — link-shortener
+    # отключается и pitch отдаёт оригинальные длинные Tilda-URL.
+    api_base_url: str = "https://api.aidigitalservice.ru"
     # Briefer: порог score для перехода в BRIEFED. Ниже — UNDER_QUALIFIED.
     # 0-10 шкала, см. backend/agents/briefer/runner.py::calculate_score.
     briefer_score_threshold: int = 6

@@ -14,22 +14,26 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from enum import Enum
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum as SAEnum,
     Float,
     ForeignKey,
     Index,
     Integer,
+    JSON as SAJson,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import INET, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.db.session import Base
@@ -88,6 +92,8 @@ class Lead(Base):
 
     # --- Адрес и контакты ---
     region_kladr: Mapped[str | None] = mapped_column(String(13), index=True)
+    region_name: Mapped[str | None] = mapped_column(String(255))
+    city: Mapped[str | None] = mapped_column(String(255))
     address: Mapped[str | None] = mapped_column(Text)
     phone: Mapped[str | None] = mapped_column(String(64))
     email: Mapped[str | None] = mapped_column(String(255))
@@ -140,6 +146,19 @@ class Lead(Base):
 
     # Реселлерская модель: для 73.11 ставим True (см. ICP §11)
     is_potential_reseller: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    # --- Source attribution ---
+    # 'hunter:dadata' / 'akar' / 'permtpp' / 'manual'
+    source: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default="manual"
+    )
+    # FK на hunter_jobs.id; SET NULL при удалении job.
+    source_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("hunter_jobs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     # --- Outreach-таймстемп ---
     # Заполняется Outreach-узлом при УСПЕШНОЙ отправке. Не путать с
@@ -217,9 +236,20 @@ class OutreachAttempt(Base):
     sent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    is_reengagement: Mapped[bool] = mapped_column(
+        Boolean,
+        server_default=text("false"),
+        nullable=False,
+    )
 
     __table_args__ = (
         Index("ix_outreach_attempts_lead_status", "lead_inn", "status"),
+        Index(
+            "ix_outreach_attempts_lead_reengagement",
+            "lead_inn",
+            "is_reengagement",
+            postgresql_where=text("is_reengagement = true"),
+        ),
     )
 
 
@@ -306,3 +336,224 @@ class SowDraft(Base):
             f"<SowDraft inn={self.lead_inn} v{self.version_number} "
             f"source={self.source} approved={self.approved_by_human}>"
         )
+
+
+class NicheRoutingDecision(Base):
+    """Журнал решений niche-routing'а — для дообучения правил.
+
+    Sprint 10. Каждый вызов `okved_to_package(okved, name, inn=…)` пишет
+    сюда строку: какой ОКВЭД пришёл, какое имя, какой пакет выбрали и
+    через какую ветку (EXACT / CLASS / KEYWORD / FALLBACK).
+
+    `routing_path` — один из:
+        `exact_70_22_legal`, `exact_70_22_holding`,
+        `exact_69_10_legal`, `exact_69_20_accountant`,
+        `class`, `keyword`, `fallback`.
+
+    `keyword_matched` — какое слово в name сработало на шаге KEYWORD.
+    Для остальных шагов — None.
+
+    Запись best-effort: ошибка SQL не валит Pain-Mapper, логируется
+    через `logger.error`. См. `backend.services.niche_router`.
+    """
+
+    __tablename__ = "niche_routing_decisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    inn: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    okved_main: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    company_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    chosen_package: Mapped[str] = mapped_column(String(50), nullable=False)
+    routing_path: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    keyword_matched: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        index=True,
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<NicheRoutingDecision inn={self.inn} package={self.chosen_package!r} "
+            f"path={self.routing_path!r}>"
+        )
+
+
+class ShortLink(Base):
+    """Короткая ссылка на подписанный Tilda-URL (Sprint 11).
+
+    Длинный URL вида
+      https://start-nascent-ram.tilda.ws?utm_inn=...&exp=...&sig=...
+    воспринимается в холодном письме как трекерная ссылка и снижает
+    click-rate. Заменяем на /r/{slug}, который делает 302 редирект на
+    оригинал. HMAC-подпись Tilda-URL остаётся в `target_url` — webhook
+    /webhooks/audit-tilda продолжает работать без изменений.
+
+    Слаг — 8-символьный base62 (без 0/O/l/I, первый — буква). См.
+    `backend.services.link_shortener.generate_slug`.
+    """
+
+    __tablename__ = "short_links"
+
+    slug: Mapped[str] = mapped_column(String(16), primary_key=True)
+    inn: Mapped[str] = mapped_column(String(12), nullable=False, index=True)
+    target_url: Mapped[str] = mapped_column(Text, nullable=False)
+    pain_mapper_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        index=True,
+    )
+
+    def __repr__(self) -> str:
+        return f"<ShortLink slug={self.slug!r} inn={self.inn}>"
+
+
+class LinkClick(Base):
+    """Один клик по короткой ссылке (Sprint 11).
+
+    Записывается в `redirect_short_link` endpoint'е, ЕСЛИ user-agent не
+    выглядит как email-preview бот (Outlook SafeLinks, YandexBot,
+    WhatsApp/Telegram link preview и т.п.). Это даёт чистую воронку:
+    sent → human-clicked → audit_started → briefed.
+
+    `slug` денормализован вместо FK на short_links, потому что
+    short_link никогда не удаляется. `inn` тоже денормализован для
+    быстрых join'ов с `leads` без второго JOIN'а через short_links.
+    """
+
+    __tablename__ = "link_clicks"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=func.gen_random_uuid(),
+    )
+    slug: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    inn: Mapped[str] = mapped_column(String(12), nullable=False, index=True)
+    ip: Mapped[str | None] = mapped_column(INET, nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(Text, nullable=True)
+    clicked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        index=True,
+    )
+
+    def __repr__(self) -> str:
+        return f"<LinkClick slug={self.slug!r} inn={self.inn} at={self.clicked_at}>"
+
+
+class EmailEvent(Base):
+    """Событие UniSender Go (delivered/opened/clicked/bounced/...).
+
+    Sprint 12. Источник — webhook POST /webhooks/unisender-event.
+    Идемпотентность — через event_id (PK), на конфликтах
+    INSERT ... ON CONFLICT DO NOTHING.
+
+    На bounce/spam_complaint webhook может поменять lead.stage → LOST,
+    но ТОЛЬКО для лидов в ранних стадиях (sent/discovered/pitched).
+    Re-engagement Agent читает email_events чтобы:
+      1) фильтровать "мёртвые" адреса (hard_bounced/spam_complaint/
+         unsubscribed) — таких НЕ дожимаем;
+      2) для телеметрии заносить trigger_event в reengagement_log.
+    """
+    __tablename__ = "email_events"
+
+    event_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    inn: Mapped[str] = mapped_column(
+        String(12),
+        ForeignKey("leads.inn", ondelete="CASCADE"),
+        nullable=False,
+    )
+    provider_message_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    event_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(
+        SAJson().with_variant(JSONB, "postgresql"),
+        server_default=text("'{}'::jsonb"),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ("
+            "'delivered','opened','clicked','bounced',"
+            "'unsubscribed','spam_complaint','soft_bounced','hard_bounced'"
+            ")",
+            name="email_events_event_type_check",
+        ),
+        Index("ix_email_events_inn_event_at", "inn", text("event_at DESC")),
+        Index("ix_email_events_type_at", "event_type", text("event_at DESC")),
+    )
+
+    def __repr__(self) -> str:
+        return f"<EmailEvent event_id={self.event_id!r} inn={self.inn} type={self.event_type!r}>"
+
+
+class HunterJob(Base):
+    """Один запуск Hunter — параметры, статистика, heartbeat.
+
+    Лиды, найденные в этом запуске, ссылаются через
+    `leads.source_run_id`. При удалении job — `source_run_id` SET NULL,
+    сами лиды остаются.
+
+    `last_seen_at` обновляется на каждом flush прогресса
+    (см. `backend.agents.hunter.jobs.make_flush_callback`). Используется
+    sanation на старте FastAPI: если `running` job не дёргался
+    более 2 минут — он считается мёртвым.
+    """
+    __tablename__ = "hunter_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    # 'running' / 'done' / 'failed'
+
+    params: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # {okveds:[...], region_kladr:"...", count_per_okved:int, enrich:bool}
+
+    stats: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    # {fetched, accepted, rejected_by_icp, errors, enriched,
+    #  already_contacted_skipped, rejection_reasons:{bucket:count}}
+
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    error_msg: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running','done','failed')",
+            name="hunter_jobs_status_check",
+        ),
+    )
+
+    def __repr__(self) -> str:
+        return f"<HunterJob {self.id} status={self.status}>"
+
+
+class Region(Base):
+    """Справочник субъектов РФ для dropdown в Hunter UI."""
+    __tablename__ = "regions"
+
+    kladr_id: Mapped[str] = mapped_column(String(13), primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    federal_district: Mapped[str | None] = mapped_column(String(64))

@@ -384,6 +384,87 @@ make -f deploy/Makefile backup-list
 
 ---
 
+## H. Sprint 12 — Re-engagement Agent (~15 минут)
+
+Этот раздел применяется **после** базового деплоя из A-G. Re-engagement Agent — отдельный cron-job, который запускает агент через одноразовый docker-контейнер (тот же образ `ai-sdr-backend:latest`, что и API). Хостовый Python и venv не нужны.
+
+### H.1 Установка cron-файла
+
+```bash
+# Под root
+cp /home/aisdr/app/deploy/cron.d/ai-sdr-reengage /etc/cron.d/ai-sdr-reengage
+chown root:root /etc/cron.d/ai-sdr-reengage
+chmod 644 /etc/cron.d/ai-sdr-reengage
+
+# Проверить, что cron подхватил
+systemctl status cron --no-pager | head -5
+```
+
+### H.2 Включение в `.env`
+
+Добавить в `/etc/ai-sdr/.env`:
+
+```bash
+REENGAGEMENT_ENABLED=false      # на первый запуск ОБЯЗАТЕЛЬНО false
+REENGAGEMENT_HOURLY_LIMIT=50    # дефолт, можно опустить
+```
+
+### H.3 UniSender admin — webhook на /webhooks/unisender
+
+В админке UniSender Go → Настройки → Webhooks:
+
+- URL: `https://api.aidigitalservice.ru/webhooks/unisender`
+  (тот же endpoint, что и для bounce/delivery с Sprint 4 — теперь он ещё пишет в `email_events`)
+- Включить события: `opened`, `clicked`, `hard_bounce`, `soft_bounce`, `spam`, `unsubscribed`, `delivered`
+
+### H.4 Smoke-test runner'а (через docker)
+
+```bash
+# Под aisdr — ручной dry-run в одноразовом контейнере.
+# dry_run=True игнорирует REENGAGEMENT_ENABLED.
+cd /home/aisdr/app
+docker compose -f docker-compose.prod.yml run --rm --no-deps backend \
+    python -m backend.agents.re_engagement.runner --dry-run
+
+# Ожидаемый вывод:
+#   reengage: запуск (dry_run=True), кандидатов=N
+#   reengage: завершён sent=0 skipped=N
+# (N = 0 на пустом проде; если уже есть лиды в окне 48-72h — будет >0)
+```
+
+Если падает на `DATABASE_URL` — `.env` не подхватился из `/etc/ai-sdr/.env`. Проверь `cat docker-compose.prod.yml | grep env_file`.
+
+### H.5 Включение
+
+После того как H.4 отработал:
+
+```bash
+# Под root — переключить REENGAGEMENT_ENABLED в /etc/ai-sdr/.env
+sudo sed -i 's/^REENGAGEMENT_ENABLED=false/REENGAGEMENT_ENABLED=true/' /etc/ai-sdr/.env
+```
+
+Cron подхватит на следующем тике (:15 каждого часа). Можно дёрнуть руками сразу:
+
+```bash
+cd /home/aisdr/app
+docker compose -f docker-compose.prod.yml run --rm --no-deps backend \
+    python -m backend.agents.re_engagement.runner
+
+# Мониторинг
+tail -f /var/log/ai-sdr/reengage.log
+```
+
+Heartbeat-файл `/tmp/reengage_alive` создаётся **внутри одноразового контейнера** и исчезает с его остановкой — поэтому на хосте его нет. Признак живости вместо heartbeat'а — свежие записи в `/var/log/ai-sdr/reengage.log` после каждого :15 тика (cron перенаправляет stdout/stderr).
+
+### Checkpoint #8
+
+- [ ] cron-файл установлен и `systemctl status cron` не показывает ошибок
+- [ ] `--dry-run` (H.4) отрабатывает без падений
+- [ ] UniSender админка отдаёт события на webhook (видно в `email_events` после тестового письма)
+- [ ] После включения `REENGAGEMENT_ENABLED=true` первый тик сработал (новые строки `reengage:` в /var/log/ai-sdr/reengage.log)
+
+---
+
 ## Откат / disaster recovery
 
 ### Откат деплоя

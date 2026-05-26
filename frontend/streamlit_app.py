@@ -143,6 +143,16 @@ def render_inbox() -> None:
         st.caption(f"API: `{API_BASE}`")
 
     params: dict[str, Any] = {"limit": 500, "min_score": min_score}
+
+    active_filter = st.session_state.get("inbox_filter_source_run_id")
+    if active_filter:
+        with st.sidebar:
+            st.info(f"Фильтр по запуску Hunter: `{active_filter[:8]}`")
+            if st.button("Сбросить фильтр запуска"):
+                st.session_state["inbox_filter_source_run_id"] = None
+                st.rerun()
+        params["source_run_id"] = active_filter
+
     # quick_view стадии задают конкретный stage-фильтр (если не «Все»)
     active_replies_stages = {
         "replied_hot", "replied_warm", "demo_viewed", "meeting_requested",
@@ -588,12 +598,12 @@ def render_lead_details(inn: str, name: str, show_title: bool = True) -> None:
                     use_container_width=True,
                 ):
                     try:
-                        with st.spinner("Pain-Mapper генерирует 3 новых варианта… (до 60 сек)"):
+                        with st.spinner("Pain-Mapper генерирует новый pitch… (до 60 сек)"):
                             # 90 сек — Pain-Mapper зовёт OpenRouter (DeepSeek/Gemini)
                             # с цепочкой fallback'ов; одна модель может думать 30-50 сек.
                             _api_post(f"/leads/{inn}/pitch/regenerate", {}, timeout=90.0)
                         st.cache_data.clear()
-                        st.success("Сгенерированы новые варианты")
+                        st.success("Сгенерирован новый pitch")
                         st.rerun()
                     except httpx.HTTPError as e:
                         st.error(f"Не удалось перегенерировать: {e}")
@@ -917,6 +927,117 @@ def render_weights_tuner() -> None:
             st.caption(f"Изменены веса: {weights_changed}")
 
 
+@st.fragment(run_every="2s")
+def render_hunter_progress(active_id: str) -> None:
+    """Зона прогресса Hunter-запуска. Авто-обновляется каждые 2с
+    через нативный st.fragment — без перезагрузки всей страницы.
+    """
+    job = _api_get(f"/hunter/jobs/{active_id}")
+    if not job:
+        return
+
+    stats = job.get("stats") or {}
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Найдено", stats.get("fetched", 0))
+    c2.metric("Прошли ICP", stats.get("accepted", 0))
+    c3.metric("Отсеяно", stats.get("rejected_by_icp", 0))
+    c4.metric("Уже в работе", stats.get("already_contacted_skipped", 0))
+    c5.metric("Ошибок", stats.get("errors", 0))
+
+    reasons = stats.get("rejection_reasons") or {}
+    if reasons:
+        with st.expander("Топ причин отсева"):
+            for k, v in sorted(reasons.items(), key=lambda kv: kv[1], reverse=True)[:10]:
+                st.write(f"- **{k}**: {v}")
+
+    if job["status"] == "done":
+        st.success("Готово")
+        if st.button("Открыть в Inbox с фильтром по этому запуску"):
+            st.session_state["inbox_filter_source_run_id"] = active_id
+            st.session_state["hunter_active_job_id"] = None
+            st.rerun(scope="app")
+    elif job["status"] == "failed":
+        st.error(f"Запуск упал: {job.get('error_msg') or 'unknown'}")
+        if st.button("Закрыть"):
+            st.session_state["hunter_active_job_id"] = None
+            st.rerun(scope="app")
+
+
+def render_hunter() -> None:
+    """Таб «Hunter» — запуск поиска лидов из UI."""
+    st.title("Hunter — поиск лидов")
+
+    # --- Форма ---
+    col_form, col_history = st.columns([2, 1])
+
+    with col_form:
+        st.subheader("Новый запуск")
+
+        presets = _api_get("/hunter/niche-presets") or []
+        preset_options = ["— выбрать пресет —"] + [p["label"] for p in presets] + ["Свой набор ОКВЭДов"]
+        chosen_label = st.selectbox("Ниша", preset_options, key="hunter_preset_choice")
+
+        if chosen_label == "— выбрать пресет —":
+            okveds_input: list[str] = []
+        elif chosen_label == "Свой набор ОКВЭДов":
+            raw = st.text_input("ОКВЭДы через запятую", placeholder="69.10, 45.20", key="hunter_okveds_raw")
+            okveds_input = [s.strip() for s in raw.split(",") if s.strip()]
+        else:
+            chosen_preset = next(p for p in presets if p["label"] == chosen_label)
+            okveds_input = chosen_preset["okveds"]
+            st.caption(f"ОКВЭДы: {', '.join(okveds_input)} · {chosen_preset['description']}")
+
+        regions = _api_get("/hunter/regions") or []
+        region_labels = [f"{r['name']} ({r['federal_district']})" for r in regions]
+        region_idx = st.selectbox(
+            "Регион",
+            options=range(len(regions)),
+            format_func=lambda i: region_labels[i] if i < len(region_labels) else "—",
+            key="hunter_region_idx",
+        )
+        region_kladr = regions[region_idx]["kladr_id"] if regions else None
+
+        count = st.number_input(
+            "Лидов на ОКВЭД (1–1000)", min_value=1, max_value=1000, value=100, key="hunter_count"
+        )
+        enrich = st.checkbox("Обогащать через find-party (дороже, но даёт finance + employees)",
+                             value=True, key="hunter_enrich")
+
+        running_jobs = _api_get("/hunter/jobs", params={"status": "running", "limit": 1}) or []
+        is_running = bool(running_jobs)
+        if is_running:
+            st.warning(f"Уже идёт запуск: `{running_jobs[0]['id'][:8]}`")
+            st.session_state["hunter_active_job_id"] = running_jobs[0]["id"]
+
+        if st.button("Запустить поиск", disabled=is_running or not okveds_input or not region_kladr):
+            resp = _api_post("/hunter/run", {
+                "okveds": okveds_input,
+                "region_kladr": region_kladr,
+                "count_per_okved": int(count),
+                "enrich": enrich,
+            })
+            if resp and "job_id" in resp:
+                st.session_state["hunter_active_job_id"] = resp["job_id"]
+                st.rerun()
+
+    # --- Зона прогресса (фрагмент авто-обновляется каждые 2с) ---
+    active_id = st.session_state.get("hunter_active_job_id")
+    if active_id:
+        st.divider()
+        st.subheader(f"Прогресс запуска `{active_id[:8]}`")
+        render_hunter_progress(active_id)
+
+    # --- История ---
+    with col_history:
+        st.subheader("История")
+        jobs = _api_get("/hunter/jobs", params={"limit": 20}) or []
+        for j in jobs:
+            params = j.get("params", {})
+            okveds_str = ", ".join(params.get("okveds", []))
+            badge = {"running": "🟡", "done": "🟢", "failed": "🔴"}.get(j["status"], "⚪")
+            st.write(f"{badge} `{j['id'][:8]}` · {okveds_str} · {j['status']}")
+
+
 # ────────────────────────────────────────────────────────────── main
 
 st.set_page_config(page_title="AI-SDR Inbox", page_icon="📋", layout="wide")
@@ -924,8 +1045,8 @@ st.title("AI Digital Service — Inbox")
 
 render_health_warning()
 
-tab_inbox, tab_review, tab_weights = st.tabs(
-    ["📋 Inbox", "🔔 Требует внимания", "⚖️ Веса"]
+tab_inbox, tab_review, tab_weights, tab_hunter = st.tabs(
+    ["📋 Inbox", "🔔 Требует внимания", "⚖️ Веса", "🔎 Hunter"]
 )
 with tab_inbox:
     render_inbox()
@@ -933,3 +1054,5 @@ with tab_review:
     render_pending_review()
 with tab_weights:
     render_weights_tuner()
+with tab_hunter:
+    render_hunter()

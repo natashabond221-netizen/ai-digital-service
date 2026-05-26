@@ -49,7 +49,8 @@ from backend.channels import (
     get_channel,
 )
 from backend.core.settings import settings
-from backend.db.models import Lead, LeadStage
+from backend.db.models import EmailEvent, Lead, LeadStage
+from backend.db.models import OutreachAttempt as OutreachAttemptRow
 from backend.db.session import SessionLocal
 
 # Бэкофф между попытками: 1h → 6h → 24h. После 4-й попытки — permanent_fail.
@@ -60,6 +61,18 @@ RETRY_BACKOFFS = (
 )
 MAX_ATTEMPTS = len(RETRY_BACKOFFS) + 1  # 4 = первая попытка + 3 ретрая
 DEFAULT_CONCURRENCY = 1
+
+# Health-check email-домена: пороги «грязной» статистики за 30 дней.
+# Абсолютные числа, не доли — на наших объёмах (16 писем/6 дней) доля
+# даёт ложные срабатывания: 1 случайный bounce = 6% > 2% порога.
+DOMAIN_HEALTH_WINDOW_DAYS = 30
+DOMAIN_HEALTH_MAX_BOUNCES = 3
+DOMAIN_HEALTH_MAX_SPAM = 1
+
+# Какие event_type'ы из email_events считаем bounce-сигналом.
+# `unsubscribed` НЕ включаем — это не «грязно», а нормальное «не пишите».
+EMAIL_BOUNCE_EVENT_TYPES = ("bounced", "hard_bounced", "soft_bounced")
+EMAIL_SPAM_EVENT_TYPES = ("spam_complaint",)
 
 
 @dataclass
@@ -93,6 +106,117 @@ class OutreachAttempt:
 
 
 # ---------------------------------------------------------------- helpers
+
+
+@dataclass
+class DomainHealth:
+    """Результат проверки «грязная ли статистика домена-отправителя».
+
+    `ok=False` означает, что batch-отправку запускать нельзя — есть риск
+    бана домена / попадания в спам-листы.
+    """
+    ok: bool
+    reason: str | None
+    sent: int
+    bounces: int
+    spam_complaints: int
+    window_days: int
+
+
+def check_domain_health() -> DomainHealth:
+    """Страховка от бана: считает «грязную» статистику за 30 дней.
+
+    Два источника, оба учитываются:
+
+    1. `outreach_attempts` — наш собственный лог попыток отправки.
+       status='sent' → успех; status='permanent_failure' → UniSender API
+       сразу отказал (плохой адрес, отключённый домен и т.п.).
+
+    2. `email_events` (Sprint 12) — события UniSender Go webhook'а,
+       приходят постфактум.
+         - 'bounced' / 'hard_bounced' / 'soft_bounced' → bounces
+         - 'spam_complaint' → spam_complaints
+         - 'unsubscribed' НЕ считаем (это не «грязно»).
+       Пока webhook не подключён в проде, таблица будет пустой —
+       источник просто вернёт нули. После подключения health-check
+       начнёт видеть настоящий bounce/spam-сигнал без правки кода.
+
+    Возможен двойной счёт (UniSender API отдал permanent_failure, а
+    позже webhook прислал bounced для того же письма). На наших
+    объёмах это пренебрежимо; абсолютные пороги (3/1) защищают от
+    случайного срабатывания.
+
+    Returns:
+        DomainHealth — ok=True если можно слать, иначе reason поясняет почему.
+    """
+    window_start = datetime.now(timezone.utc) - timedelta(days=DOMAIN_HEALTH_WINDOW_DAYS)
+
+    with SessionLocal() as session:
+        # outreach_attempts: считаем sent и permanent_failure отдельно.
+        attempt_rows = session.execute(
+            select(
+                OutreachAttemptRow.status,
+                func.count(OutreachAttemptRow.id),
+            ).where(
+                OutreachAttemptRow.created_at >= window_start,
+                OutreachAttemptRow.channel == "email_unisender",
+            ).group_by(OutreachAttemptRow.status)
+        ).all()
+
+        # email_events: bounce/spam по event_type.
+        event_rows = session.execute(
+            select(
+                EmailEvent.event_type,
+                func.count(EmailEvent.event_id),
+            ).where(
+                EmailEvent.event_at >= window_start,
+            ).group_by(EmailEvent.event_type)
+        ).all()
+
+    sent = 0
+    bounces = 0
+    for status, cnt in attempt_rows:
+        if status == "sent":
+            sent += int(cnt)
+        elif status == "permanent_failure":
+            bounces += int(cnt)
+
+    spam_complaints = 0
+    for event_type, cnt in event_rows:
+        if event_type in EMAIL_BOUNCE_EVENT_TYPES:
+            bounces += int(cnt)
+        elif event_type in EMAIL_SPAM_EVENT_TYPES:
+            spam_complaints += int(cnt)
+
+    if bounces >= DOMAIN_HEALTH_MAX_BOUNCES:
+        reason = (
+            f"bounces={bounces} >= {DOMAIN_HEALTH_MAX_BOUNCES} "
+            f"за {DOMAIN_HEALTH_WINDOW_DAYS}д"
+        )
+        logger.error("HEALTH CHECK FAILED: {}", reason)
+        return DomainHealth(
+            ok=False, reason=reason,
+            sent=sent, bounces=bounces, spam_complaints=spam_complaints,
+            window_days=DOMAIN_HEALTH_WINDOW_DAYS,
+        )
+
+    if spam_complaints >= DOMAIN_HEALTH_MAX_SPAM:
+        reason = (
+            f"spam_complaints={spam_complaints} >= {DOMAIN_HEALTH_MAX_SPAM} "
+            f"за {DOMAIN_HEALTH_WINDOW_DAYS}д"
+        )
+        logger.error("HEALTH CHECK FAILED: {}", reason)
+        return DomainHealth(
+            ok=False, reason=reason,
+            sent=sent, bounces=bounces, spam_complaints=spam_complaints,
+            window_days=DOMAIN_HEALTH_WINDOW_DAYS,
+        )
+
+    return DomainHealth(
+        ok=True, reason=None,
+        sent=sent, bounces=bounces, spam_complaints=spam_complaints,
+        window_days=DOMAIN_HEALTH_WINDOW_DAYS,
+    )
 
 
 def _sent_today_count() -> int:
@@ -392,6 +516,20 @@ async def run_pending(
     месте и не дублировалась.
     """
     stats = OutreachStats()
+
+    # Страховка от бана: если домен «грязный» — батч не запускаем.
+    # Точка применения — только run_pending (batch + warmup), ручную
+    # отправку через send_one из UI не блокируем: там человек принимает
+    # риск осознанно.
+    health = check_domain_health()
+    if not health.ok:
+        logger.error(
+            "HEALTH CHECK FAILED: {} (sent={} bounces={} spam={} за {}д) — "
+            "batch-отправка ЗАБЛОКИРОВАНА",
+            health.reason, health.sent, health.bounces,
+            health.spam_complaints, health.window_days,
+        )
+        return stats
 
     with SessionLocal() as session:
         rows = session.execute(

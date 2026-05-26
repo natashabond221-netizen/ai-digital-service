@@ -10,6 +10,7 @@ REST API для лидов — GET /leads и GET /leads/{inn}/score-breakdown.
 """
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Any
 
@@ -43,6 +44,10 @@ class LeadOut(BaseModel):
     revenue_rub: int | None = None
     employees: int | None = None
     region_kladr: str | None = None
+    region_name: str | None = None
+    city: str | None = None
+    source: str
+    source_run_id: uuid.UUID | None = None
     phone: str | None = None
     email: str | None = None
     website: str | None = None
@@ -188,6 +193,10 @@ def _serialize_lead(lead: Lead) -> LeadOut:
         revenue_rub=lead.revenue_rub,
         employees=lead.employees,
         region_kladr=lead.region_kladr,
+        region_name=lead.region_name,
+        city=lead.city,
+        source=lead.source,
+        source_run_id=lead.source_run_id,
         phone=lead.phone,
         email=lead.email,
         website=lead.website,
@@ -211,6 +220,7 @@ def list_leads(
     okved: str | None = Query(None, description="Фильтр по префиксу ОКВЭДа (например, 73.11)"),
     min_score: int | None = Query(None, ge=0, le=200, description="Минимальный score (вычисляется на лету)"),
     is_potential_reseller: bool | None = Query(None, description="Фильтр по флагу реселлера"),
+    source_run_id: uuid.UUID | None = Query(None, description="Лиды только из конкретного запуска Hunter"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -227,6 +237,8 @@ def list_leads(
         stmt = stmt.where(Lead.okved_main.like(f"{okved}%"))
     if is_potential_reseller is not None:
         stmt = stmt.where(Lead.is_potential_reseller == is_potential_reseller)
+    if source_run_id is not None:
+        stmt = stmt.where(Lead.source_run_id == source_run_id)
 
     leads = db.execute(stmt.order_by(Lead.updated_at.desc())).scalars().all()
 

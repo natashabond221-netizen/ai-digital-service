@@ -216,6 +216,7 @@ def _upsert_akar_lead(
                 features=base_features,
                 weights_version=WEIGHTS_VERSION,
                 stage=LeadStage.DISCOVERED,
+                source="akar",
                 enrichment={"akar": {
                     "description": member.description,
                     "logo_url": member.logo_url,

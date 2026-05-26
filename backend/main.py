@@ -1,12 +1,27 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.agents.hunter.jobs import sanate_stale_jobs
+from backend.api.admin import router as admin_router
+from backend.api.hunter import router as hunter_router
 from backend.api.leads import router as leads_router
+from backend.api.redirects import router as redirects_router
 from backend.api.sow import router as sow_router
 from backend.api.webhooks import router as webhooks_router
 from backend.core.settings import settings
 
 app = FastAPI(title="AI Digital Service API")
+
+
+@app.on_event("startup")
+async def _sanate_hunter_jobs_on_startup() -> None:
+    """При старте FastAPI санируем зависшие Hunter-задачи."""
+    try:
+        sanate_stale_jobs()
+    except Exception:
+        # Не блокируем старт сервиса, если БД временно недоступна.
+        from loguru import logger
+        logger.exception("Hunter sanation on startup failed, продолжаю")
 
 # CORS: allowlist из Settings + regex для всех *.tilda.ws / *.tilda.cc
 # (Tilda публикует страницы на поддоменах вида project-xxx.tilda.ws).
@@ -24,9 +39,12 @@ app.add_middleware(
 )
 
 
+app.include_router(hunter_router)
 app.include_router(leads_router)
 app.include_router(sow_router)
 app.include_router(webhooks_router)
+app.include_router(admin_router)
+app.include_router(redirects_router)
 
 
 @app.get("/")
