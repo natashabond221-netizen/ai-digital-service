@@ -24,7 +24,7 @@ import asyncio
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 from loguru import logger
 from sqlalchemy import func, text
@@ -433,6 +433,8 @@ async def run_hunter(
     region_kladr: str | None = None,
     count_per_okved: int = 100,
     enrich: bool = True,
+    job_id: uuid.UUID | None = None,
+    on_progress: Callable[["HunterStats"], None] | None = None,
 ) -> HunterStats:
     """Запустить Hunter по списку ОКВЭДов в одном регионе.
 
@@ -480,7 +482,10 @@ async def run_hunter(
                     if inn:
                         seen_inns.add(inn)
                     try:
-                        await _process_one(s, client, thresholds, stats, enrich=enrich)
+                        await _process_one(
+                            s, client, thresholds, stats,
+                            enrich=enrich, job_id=job_id, on_progress=on_progress,
+                        )
                     except Exception:
                         stats.errors += 1
                         logger.exception("Hunter: ошибка на одной компании, пропускаю")
@@ -502,6 +507,8 @@ async def _process_one(
     thresholds: IcpThresholds,
     stats: HunterStats,
     enrich: bool,
+    job_id: uuid.UUID | None = None,
+    on_progress: Callable[[HunterStats], None] | None = None,
 ) -> None:
     lead = _extract_lead_from_dadata(suggestion)
     if not lead:
@@ -539,7 +546,12 @@ async def _process_one(
         stats.rejected_by_icp += 1
         for r in decision.reasons:
             stats.add_rejection(_reason_bucket(r))
-        _upsert_lead(lead, decision, features=None)
+        _upsert_lead(lead, decision, features=None, job_id=job_id)
+        if on_progress is not None:
+            try:
+                on_progress(stats)
+            except Exception:
+                logger.exception("Hunter: on_progress callback failed, продолжаю")
         return
 
     features = _build_features(lead)
@@ -549,7 +561,12 @@ async def _process_one(
         lead["inn"], lead.get("name"), score_result.score, score_result.max_possible,
     )
     stats.accepted += 1
-    _upsert_lead(lead, decision, features=features)
+    _upsert_lead(lead, decision, features=features, job_id=job_id)
+    if on_progress is not None:
+        try:
+            on_progress(stats)
+        except Exception:
+            logger.exception("Hunter: on_progress callback failed, продолжаю")
 
 
 def _reason_bucket(reason: str) -> str:
