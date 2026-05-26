@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.agents.hunter.jobs import sanate_stale_jobs
 from backend.api.admin import router as admin_router
+from backend.api.hunter import router as hunter_router
 from backend.api.leads import router as leads_router
 from backend.api.redirects import router as redirects_router
 from backend.api.sow import router as sow_router
@@ -38,6 +39,7 @@ app.add_middleware(
 )
 
 
+app.include_router(hunter_router)
 app.include_router(leads_router)
 app.include_router(sow_router)
 app.include_router(webhooks_router)
