@@ -143,6 +143,16 @@ def render_inbox() -> None:
         st.caption(f"API: `{API_BASE}`")
 
     params: dict[str, Any] = {"limit": 500, "min_score": min_score}
+
+    active_filter = st.session_state.get("inbox_filter_source_run_id")
+    if active_filter:
+        with st.sidebar:
+            st.info(f"Фильтр по запуску Hunter: `{active_filter[:8]}`")
+            if st.button("Сбросить фильтр запуска"):
+                st.session_state["inbox_filter_source_run_id"] = None
+                st.rerun()
+        params["source_run_id"] = active_filter
+
     # quick_view стадии задают конкретный stage-фильтр (если не «Все»)
     active_replies_stages = {
         "replied_hot", "replied_warm", "demo_viewed", "meeting_requested",
