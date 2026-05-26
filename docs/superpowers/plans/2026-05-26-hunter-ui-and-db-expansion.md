@@ -4,9 +4,9 @@
 
 **Goal:** Дать оператору запускать Hunter из Streamlit с прогрессом и историей, добавить читаемое гео и атрибуцию запуска в `leads`, защитить воронку от регресса при повторных Hunter-прогонах.
 
-**Architecture:** FastAPI `POST /hunter/run` ставит запись в новую таблицу `hunter_jobs` и запускает `BackgroundTasks`; Hunter из CLI и из API делят общий код, callback батчит прогресс (10 лидов / 5с) в БД с обновлением `last_seen_at`. Lifespan-handler санирует зависшие `running`-job'ы при старте FastAPI. Streamlit показывает таб «Hunter» с пресетами ниш, dropdown регионов и прогрессом через `streamlit-autorefresh`. UPSERT в `_upsert_lead` асимметричный — продвинутые стадии воронки и оригинальный `source_run_id` не затираются.
+**Architecture:** FastAPI `POST /hunter/run` ставит запись в новую таблицу `hunter_jobs` и запускает `BackgroundTasks`; Hunter из CLI и из API делят общий код, callback батчит прогресс (10 лидов / 5с) в БД с обновлением `last_seen_at`. Lifespan-handler санирует зависшие `running`-job'ы при старте FastAPI. Streamlit показывает таб «Hunter» с пресетами ниш, dropdown регионов и прогрессом через нативный `@st.fragment(run_every="2s")`. UPSERT в `_upsert_lead` асимметричный — продвинутые стадии воронки и оригинальный `source_run_id` не затираются.
 
-**Tech Stack:** FastAPI, SQLAlchemy 2.x, Alembic, PostgreSQL, Pydantic v2, Streamlit, `streamlit-autorefresh`, `pytest`.
+**Tech Stack:** FastAPI, SQLAlchemy 2.x, Alembic, PostgreSQL, Pydantic v2, Streamlit ≥1.37 (нативный `st.fragment`), `pytest`.
 
 **Spec:** `docs/superpowers/specs/2026-05-26-hunter-ui-and-db-expansion-design.md`
 
@@ -1975,28 +1975,59 @@ git commit -m "feat(sprint13): LeadOut + source_run_id фильтр в GET /lead
 - Modify: `frontend/streamlit_app.py`
 - Modify: `frontend/requirements.txt`
 
-- [ ] **Step 1: Добавить streamlit-autorefresh**
+- [ ] **Step 1: Поднять минимальную версию streamlit до 1.37**
 
-В `frontend/requirements.txt` добавить строку:
+`@st.fragment(run_every=...)` доступен с Streamlit 1.37. В `frontend/requirements.txt` заменить строку `streamlit>=1.36` на:
 
 ```
-streamlit-autorefresh==1.0.1
+streamlit>=1.37
 ```
+
+Никаких новых зависимостей не добавляем — `st.fragment` встроен в Streamlit.
 
 - [ ] **Step 2: Добавить render_hunter в frontend/streamlit_app.py**
 
 В `frontend/streamlit_app.py` после `render_weights_tuner` (около строки 843, перед `st.set_page_config`) добавить:
 
 ```python
+@st.fragment(run_every="2s")
+def render_hunter_progress(active_id: str) -> None:
+    """Зона прогресса Hunter-запуска. Авто-обновляется каждые 2с
+    через нативный st.fragment — без перезагрузки всей страницы.
+    """
+    job = _api_get(f"/hunter/jobs/{active_id}")
+    if not job:
+        return
+
+    stats = job.get("stats") or {}
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Найдено", stats.get("fetched", 0))
+    c2.metric("Прошли ICP", stats.get("accepted", 0))
+    c3.metric("Отсеяно", stats.get("rejected_by_icp", 0))
+    c4.metric("Уже в работе", stats.get("already_contacted_skipped", 0))
+    c5.metric("Ошибок", stats.get("errors", 0))
+
+    reasons = stats.get("rejection_reasons") or {}
+    if reasons:
+        with st.expander("Топ причин отсева"):
+            for k, v in sorted(reasons.items(), key=lambda kv: kv[1], reverse=True)[:10]:
+                st.write(f"- **{k}**: {v}")
+
+    if job["status"] == "done":
+        st.success("Готово")
+        if st.button("Открыть в Inbox с фильтром по этому запуску"):
+            st.session_state["inbox_filter_source_run_id"] = active_id
+            st.session_state["hunter_active_job_id"] = None
+            st.rerun(scope="app")
+    elif job["status"] == "failed":
+        st.error(f"Запуск упал: {job.get('error_msg') or 'unknown'}")
+        if st.button("Закрыть"):
+            st.session_state["hunter_active_job_id"] = None
+            st.rerun(scope="app")
+
+
 def render_hunter() -> None:
     """Таб «Hunter» — запуск поиска лидов из UI."""
-    import uuid as _uuid
-
-    try:
-        from streamlit_autorefresh import st_autorefresh
-    except ImportError:
-        st_autorefresh = None
-
     st.title("Hunter — поиск лидов")
 
     # --- Форма ---
@@ -2052,41 +2083,12 @@ def render_hunter() -> None:
                 st.session_state["hunter_active_job_id"] = resp["job_id"]
                 st.rerun()
 
-    # --- Зона прогресса ---
+    # --- Зона прогресса (фрагмент авто-обновляется каждые 2с) ---
     active_id = st.session_state.get("hunter_active_job_id")
     if active_id:
         st.divider()
         st.subheader(f"Прогресс запуска `{active_id[:8]}`")
-
-        if st_autorefresh is not None:
-            st_autorefresh(interval=2000, key="hunter_progress_autorefresh", limit=None)
-        else:
-            st.info("Установите `streamlit-autorefresh` для авто-обновления прогресса.")
-
-        job = _api_get(f"/hunter/jobs/{active_id}")
-        if job:
-            stats = job.get("stats") or {}
-            c1, c2, c3, c4, c5 = st.columns(5)
-            c1.metric("Найдено", stats.get("fetched", 0))
-            c2.metric("Прошли ICP", stats.get("accepted", 0))
-            c3.metric("Отсеяно", stats.get("rejected_by_icp", 0))
-            c4.metric("Уже в работе", stats.get("already_contacted_skipped", 0))
-            c5.metric("Ошибок", stats.get("errors", 0))
-
-            reasons = stats.get("rejection_reasons") or {}
-            if reasons:
-                with st.expander("Топ причин отсева"):
-                    for k, v in sorted(reasons.items(), key=lambda kv: kv[1], reverse=True)[:10]:
-                        st.write(f"- **{k}**: {v}")
-
-            if job["status"] == "done":
-                st.success("Готово")
-                if st.button("Открыть в Inbox с фильтром по этому запуску"):
-                    st.session_state["inbox_filter_source_run_id"] = active_id
-                    st.session_state["hunter_active_job_id"] = None
-                    st.rerun()
-            elif job["status"] == "failed":
-                st.error(f"Запуск упал: {job.get('error_msg') or 'unknown'}")
+        render_hunter_progress(active_id)
 
     # --- История ---
     with col_history:
