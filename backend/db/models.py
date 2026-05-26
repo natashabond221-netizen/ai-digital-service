@@ -92,6 +92,8 @@ class Lead(Base):
 
     # --- Адрес и контакты ---
     region_kladr: Mapped[str | None] = mapped_column(String(13), index=True)
+    region_name: Mapped[str | None] = mapped_column(String(255))
+    city: Mapped[str | None] = mapped_column(String(255))
     address: Mapped[str | None] = mapped_column(Text)
     phone: Mapped[str | None] = mapped_column(String(64))
     email: Mapped[str | None] = mapped_column(String(255))
@@ -144,6 +146,19 @@ class Lead(Base):
 
     # Реселлерская модель: для 73.11 ставим True (см. ICP §11)
     is_potential_reseller: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    # --- Source attribution ---
+    # 'hunter:dadata' / 'akar' / 'permtpp' / 'manual'
+    source: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default="manual"
+    )
+    # FK на hunter_jobs.id; SET NULL при удалении job.
+    source_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("hunter_jobs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     # --- Outreach-таймстемп ---
     # Заполняется Outreach-узлом при УСПЕШНОЙ отправке. Не путать с
@@ -484,3 +499,61 @@ class EmailEvent(Base):
 
     def __repr__(self) -> str:
         return f"<EmailEvent event_id={self.event_id!r} inn={self.inn} type={self.event_type!r}>"
+
+
+class HunterJob(Base):
+    """Один запуск Hunter — параметры, статистика, heartbeat.
+
+    Лиды, найденные в этом запуске, ссылаются через
+    `leads.source_run_id`. При удалении job — `source_run_id` SET NULL,
+    сами лиды остаются.
+
+    `last_seen_at` обновляется на каждом flush прогресса
+    (см. `backend.agents.hunter.jobs.make_flush_callback`). Используется
+    sanation на старте FastAPI: если `running` job не дёргался
+    более 2 минут — он считается мёртвым.
+    """
+    __tablename__ = "hunter_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    # 'running' / 'done' / 'failed'
+
+    params: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # {okveds:[...], region_kladr:"...", count_per_okved:int, enrich:bool}
+
+    stats: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    # {fetched, accepted, rejected_by_icp, errors, enriched,
+    #  already_contacted_skipped, rejection_reasons:{bucket:count}}
+
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    error_msg: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running','done','failed')",
+            name="hunter_jobs_status_check",
+        ),
+    )
+
+    def __repr__(self) -> str:
+        return f"<HunterJob {self.id} status={self.status}>"
+
+
+class Region(Base):
+    """Справочник субъектов РФ для dropdown в Hunter UI."""
+    __tablename__ = "regions"
+
+    kladr_id: Mapped[str] = mapped_column(String(13), primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    federal_district: Mapped[str | None] = mapped_column(String(64))
