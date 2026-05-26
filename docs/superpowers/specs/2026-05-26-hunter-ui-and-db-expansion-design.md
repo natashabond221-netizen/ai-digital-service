@@ -87,6 +87,83 @@ Streamlit (streamlit-autorefresh каждые 2с, только зона про�
 
 Простая: SELECT по `WHERE status='running'`. Гонка двух одновременных POST маловероятна (один оператор), но если случится — частичное unique-нарушение не страшно (две job'ы выполнятся параллельно, дедуп по INN внутри `run_hunter` через `seen_inns` локален, но Postgres-уровневая дедупликация при upsert по INN всё равно сработает). На MVP принимаем риск; если станет проблемой — добавим Postgres advisory lock.
 
+## Защита от регресса воронки при повторном Hunter-запуске
+
+Hunter — идемпотентен по `inn`. Повторный запуск по тем же ОКВЭД+регион встречает компании, по которым мы уже ведём работу. Текущий `_upsert_lead()` (`backend/agents/hunter/runner.py:301`) бесконтрольно перезаписывает `stage`, что ломает воронку: лид со `stage=REPLIED_HOT` после повторного Hunter-прогона получит обратно `stage=DISCOVERED`, и Re-engagement Agent / outreach попытаются дожать его как нового.
+
+### Правило 1. Селективный UPSERT — сохраняем состояние воронки
+
+`_upsert_lead()` в `ON CONFLICT (inn) DO UPDATE` обновляет:
+
+- **Всегда (свежие данные DaData полезны):**
+  - `name`, `name_full`, `okved_main`, `okveds_extra`, `state_status`
+  - `revenue_rub`, `employees`, `registration_date`
+  - `region_kladr`, `region_name`, `city`, `address`
+  - `phone`, `email` — но только если новое значение непустое **и** старое было NULL (не затираем актуальные контакты, добытые Researcher'ом)
+  - `features` — пересчитываем заново
+  - `fio_director` — если новое непустое и старое было NULL
+  - `weights_version`, `is_potential_reseller`
+
+- **С условием — `stage`:**
+  ```python
+  stage = excluded.stage WHERE leads.stage IN ('discovered', 'rejected_by_icp')
+  ```
+  Разрешённые переходы:
+  - `DISCOVERED → DISCOVERED` (no-op)
+  - `REJECTED_BY_ICP → DISCOVERED` (компания «исправилась», прошла ICP — даём шанс)
+  - `DISCOVERED → REJECTED_BY_ICP` (компания деградировала по ICP)
+  - `REJECTED_BY_ICP → REJECTED_BY_ICP` (no-op)
+
+  Любое значение `stage` ∉ {DISCOVERED, REJECTED_BY_ICP} **не трогаем**. Это `BRIEFED, MEETING_REQUESTED, SOW_GENERATED, REPLIED_HOT, REPLIED_COLD, EXCLUDED, ...` — всё, что значит «с лидом начали работу».
+
+- **С условием — `source_run_id`:**
+  ```python
+  source_run_id = excluded.source_run_id
+    WHERE leads.stage = 'discovered' AND leads.last_outreach_at IS NULL
+  ```
+  Если с лидом ещё не начали работу — привязываем к свежему запуску. Иначе оригинальная атрибуция первого запуска сохраняется (это важно для аналитики «какой Hunter-запуск принёс конверсию»).
+
+- **Никогда не трогаем (живут своей жизнью):**
+  - `last_outreach_at` (управляется `safe_send_email`)
+  - `enrichment` (мерж только аккуратный, тут — оставляем существующий)
+  - `created_at`
+  - `source` (тоже оригинальное — лид мог быть `akar`, и переход на `hunter:dadata` неправдив)
+
+### Правило 2. Счётчик `already_contacted_skipped`
+
+В `HunterStats` добавляется поле:
+
+```python
+@dataclass
+class HunterStats:
+    fetched: int = 0
+    rejected_by_icp: int = 0
+    accepted: int = 0
+    enriched: int = 0
+    errors: int = 0
+    already_contacted_skipped: int = 0   # NEW
+    rejection_reasons: dict[str, int] = field(default_factory=dict)
+```
+
+Перед `_upsert_lead()` `_process_one` дёргает быстрый SELECT по INN — если найден и
+```python
+already_contacted = (
+    existing.stage != LeadStage.DISCOVERED  # не Discovered/Rejected — в работе
+    or existing.last_outreach_at is not None  # либо хоть одно письмо ушло
+)
+```
+то `stats.already_contacted_skipped += 1`. **Лид всё равно upsert'ится** (свежие контакты полезны), счётчик — для UI-видимости.
+
+В Streamlit на форме прогресса — пятая metric-карточка «Уже в работе: X».
+
+### Что вынесено за рамки Sprint 13
+
+**90-day email dedup перед отправкой** — отдельный пункт backlog для расширения Sprint 9 `safe_send_email` (`backend/services/outreach_sender.py`):
+
+> Перед INSERT в `outreach_attempts` и вызовом UniSender API — SELECT 1 FROM `outreach_attempts` WHERE `to_email = :email` AND `sent_at > now() - interval '90 days'` AND `status='sent'`. Если найдено — log warning + return без отправки.
+
+Причина выноса: в Sprint 13 мы не строим «селектор очереди рассылки». Отправка писем сейчас идёт через UI-кнопку `POST /leads/{inn}/pitch/send`, скрипт `scripts/send_pilot.py` и Re-engagement Agent — у каждого свой селектор. Универсальный dedup правильнее делать на уровне `safe_send_email`, через который рано или поздно пройдут все три пути (Re-engagement уже использует, остальные — техдолг, см. `feedback_send_pitch_techdebt.md`).
+
 ## Компоненты
 
 ### 1. БД: новая таблица `hunter_jobs`
@@ -104,6 +181,7 @@ class HunterJob(Base):
 
     stats: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     # {fetched:int, accepted:int, rejected_by_icp:int, errors:int, enriched:int,
+    #  already_contacted_skipped:int,
     #  rejection_reasons:{bucket:count}}
 
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -201,11 +279,12 @@ with tab_hunter:
         st_autorefresh(interval=2000, key="hunter_progress")
         job = api_get(f"/hunter/jobs/{active_job_id}")
         st.progress(job["stats"]["fetched"] / total_planned)
-        col1, col2, col3, col4 = st.columns(4)
+        col1, col2, col3, col4, col5 = st.columns(5)
         col1.metric("Найдено", job["stats"]["fetched"])
         col2.metric("Прошли ICP", job["stats"]["accepted"])
         col3.metric("Отсеяно", job["stats"]["rejected_by_icp"])
-        col4.metric("Ошибок", job["stats"]["errors"])
+        col4.metric("Уже в работе", job["stats"]["already_contacted_skipped"])
+        col5.metric("Ошибок", job["stats"]["errors"])
         # Топ-5 причин отсева
         ...
         if job["status"] == "done":
@@ -252,7 +331,7 @@ CLI-режим (`__main__`) продолжает работать без изм�
 4. Жмёт «Запустить» → POST /hunter/run.
 5. Сервер вставляет hunter_jobs (status=running) и стартует BackgroundTask.
 6. Streamlit начинает поллить GET /hunter/jobs/{id}, прогресс растёт.
-7. Внутри Hunter каждый принятый/отсеянный лид upsert'ится в `leads` с `source_run_id=<job_id>`, `region_name='Пермский край'`, `city='Пермь'`.
+7. Внутри Hunter каждый принятый/отсеянный лид upsert'ится в `leads`. Перед upsert — SELECT по INN: если лид уже существует и (`stage NOT IN (discovered, rejected_by_icp)` ИЛИ `last_outreach_at IS NOT NULL`) → инкремент `already_contacted_skipped`. UPSERT работает по правилам раздела «Защита от регресса воронки»: обновляются контакты + гео + features, `stage` перезаписывается только из {DISCOVERED, REJECTED_BY_ICP}, `source_run_id` — только если лид в DISCOVERED без outreach.
 8. Каждые 10 suggestion'ов (или 5с) — UPDATE hunter_jobs SET stats=..., last_seen_at=now().
 9. Hunter завершается → finally: status=done.
 10. Streamlit видит status=done → показывает кнопку «Открыть в Inbox с фильтром».
@@ -303,6 +382,7 @@ CLI-режим (`__main__`) продолжает работать без изм�
 - Параллельные запуски — отложено, оператор один.
 - Cancel-кнопка («остановить запуск») — отложено; вручную через UPDATE при необходимости.
 - DaData autocomplete для ОКВЭДов — отложено, пресеты + free-text покрывают 90% случаев.
+- **90-day email dedup в `safe_send_email`** — выносится в отдельный backlog-пункт (расширение Sprint 9). См. раздел «Защита от регресса воронки → Что вынесено за рамки Sprint 13». Причина: в Sprint 13 не строится «селектор очереди рассылки»; dedup правильнее на уровне `safe_send_email`, через который рано или поздно пройдут все три текущих пути отправки.
 
 ## Контрольный чек-лист готовности
 
@@ -314,3 +394,6 @@ CLI-режим (`__main__`) продолжает работать без изм�
 - [ ] При искусственном ребуте FastAPI посреди запуска — после рестарта job в `failed`.
 - [ ] В карточке лида в Inbox видно регион + город по-человечески, и из какого запуска он пришёл.
 - [ ] Кнопка «Открыть в Inbox» после завершения фильтрует список по `source_run_id`.
+- [ ] Тест: лид со `stage=REPLIED_HOT` + `last_outreach_at=NOT NULL` после повторного Hunter-прогона по тому же ИНН сохраняет `stage` и оригинальный `source_run_id`; контакты/гео обновлены.
+- [ ] Тест: лид со `stage=REJECTED_BY_ICP` после повторного прогона, где ICP теперь пропускает — переходит в `DISCOVERED`, `source_run_id` обновлён на новый.
+- [ ] Тест: счётчик `already_contacted_skipped` инкрементится для лидов, по которым уже шла работа (stage > Discovered или last_outreach_at NOT NULL).
