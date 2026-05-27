@@ -112,7 +112,7 @@ async def lookup(inn: str, name: str, region_kladr: str | None = None) -> TwoGis
     """
     try:
         from backend.core.settings import settings
-        key = getattr(settings, "two_gis_key", None) or DEFAULT_PUBLIC_KEY
+        key = getattr(settings, "twogis_api_key", None) or DEFAULT_PUBLIC_KEY
     except Exception:
         key = DEFAULT_PUBLIC_KEY
 
