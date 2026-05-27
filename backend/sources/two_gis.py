@@ -99,6 +99,12 @@ def parse_items(payload: dict[str, Any], target_inn: str) -> TwoGisResult:
     return result
 
 
+def _error_result(msg: str) -> TwoGisResult:
+    r = TwoGisResult(fetched_at=datetime.now(timezone.utc).isoformat())
+    r.error = msg
+    return r
+
+
 async def lookup(inn: str, name: str, region_kladr: str | None = None) -> TwoGisResult:
     """Найти карточку компании в 2ГИС. Сначала по ИНН, потом по name+region.
 
@@ -140,17 +146,11 @@ async def _query(q: str, key: str, region_id: int | None, target_inn: str) -> Tw
                 await asyncio.sleep(backoff)
                 continue
             if resp.status_code in (401, 403):
-                r = TwoGisResult(fetched_at=datetime.now(timezone.utc).isoformat())
-                r.error = "2gis_blocked"
                 logger.warning("2gis {} — возможно ключ протух", resp.status_code)
-                return r
+                return _error_result("2gis_blocked")
             resp.raise_for_status()
             return parse_items(resp.json(), target_inn=target_inn)
-        except httpx.HTTPError as e:
-            r = TwoGisResult(fetched_at=datetime.now(timezone.utc).isoformat())
-            r.error = f"{type(e).__name__}: {e}"
+        except (httpx.HTTPError, ValueError) as e:
             logger.warning("2gis fetch failed for {!r}: {}", q, e)
-            return r
-    r = TwoGisResult(fetched_at=datetime.now(timezone.utc).isoformat())
-    r.error = "429_exhausted"
-    return r
+            return _error_result(f"{type(e).__name__}: {e}")
+    return _error_result("429_exhausted")

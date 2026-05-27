@@ -42,3 +42,57 @@ def test_parse_items_inn_mismatch_not_verified():
 def test_parse_items_empty():
     res = parse_items({"result": {"items": []}}, target_inn="6600000001")
     assert res.found is False
+
+
+def test_parse_items_website_via_value_key():
+    payload = {
+        "result": {
+            "items": [
+                {
+                    "org": {"name": "ООО Ромашка", "inn": "6600000001"},
+                    "contact_groups": [
+                        {"contacts": [{"type": "website", "value": "https://romashka.ru"}]}
+                    ],
+                }
+            ]
+        }
+    }
+    res = parse_items(payload, target_inn="6600000001")
+    assert res.website == "https://romashka.ru"
+
+
+def test_parse_items_email_lowercased():
+    payload = {
+        "result": {
+            "items": [
+                {
+                    "org": {"name": "ООО Ромашка", "inn": "6600000001"},
+                    "contact_groups": [
+                        {"contacts": [{"type": "email", "value": "INFO@ROMASHKA.RU"}]}
+                    ],
+                }
+            ]
+        }
+    }
+    res = parse_items(payload, target_inn="6600000001")
+    assert res.emails == ["info@romashka.ru"]
+
+
+def test_parse_items_duplicate_social_keeps_first():
+    payload = {
+        "result": {
+            "items": [
+                {
+                    "org": {"name": "ООО Ромашка", "inn": "6600000001"},
+                    "contact_groups": [
+                        {"contacts": [
+                            {"type": "vkontakte", "url": "https://vk.com/first"},
+                            {"type": "vkontakte", "url": "https://vk.com/second"},
+                        ]}
+                    ],
+                }
+            ]
+        }
+    }
+    res = parse_items(payload, target_inn="6600000001")
+    assert res.socials["vkontakte"] == "https://vk.com/first"
