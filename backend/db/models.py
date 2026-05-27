@@ -47,6 +47,7 @@ class LeadStage(str, Enum):
     """
     DISCOVERED = "discovered"          # Найден Hunter, прошёл ICP-фильтр
     REJECTED_BY_ICP = "rejected_by_icp"  # Не прошёл ICP-фильтр (логируем для аналитики)
+    LOW_CONTACT_QUALITY = "low_contact_quality"  # Naiden, no email musornyy (info@) - karantin
     ENRICHED = "enriched"              # Researcher собрал digital-следы
     QUALIFIED = "qualified"            # Pain-Mapper подтвердил пакет
     PITCHED = "pitched"                # Pitch-Composer написал draft
