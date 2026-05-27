@@ -35,6 +35,7 @@ class ContactSearchResult:
     elapsed_ms: int = 0
     sources_tried: list[str] = field(default_factory=list)
     sources_results: dict[str, Any] = field(default_factory=dict)
+    email_classified: dict[str, list[str]] = field(default_factory=dict)
 
     def to_enrichment_dict(self) -> dict[str, Any]:
         return {
@@ -44,6 +45,7 @@ class ContactSearchResult:
             "email_source": self.email_source,
             "sources_tried": self.sources_tried,
             "sources_results": self.sources_results,
+            "email_classified": self.email_classified,
         }
 
 
@@ -194,6 +196,7 @@ def _apply(
         cls.chosen_class == EmailClass.ROLE_COLD
         or (cls.chosen_is_public_provider and cls.chosen_score < 80)
     )
+    res.email_classified = {k.value: v for k, v in cls.classified.items() if v}
 
 
 def _skip_reason(website: str | None, all_emails: list[str]) -> str:

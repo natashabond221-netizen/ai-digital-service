@@ -120,6 +120,22 @@ def test_perplexity_skipped_when_dadata_has_website_and_email():
     assert res.sources_results["perplexity"] == {"skipped": True, "reason": "found_earlier"}
 
 
+def test_email_classified_in_enrichment():
+    tg = TwoGisResult(fetched_at=_now(), found=True, inn_verified=True,
+                      website="https://x.ru", emails=["info@x.ru", "s.ivanov@x.ru"])
+    with patch("backend.agents.hunter.contact_finder.two_gis.lookup",
+               new=AsyncMock(return_value=tg)):
+        res = asyncio.run(find_contacts(
+            inn="6600000010", name="OOO X", okved="31.0",
+            region_kladr="6600000000000", website_from_dadata=None,
+            emails_from_dadata=[]))
+    blob = res.to_enrichment_dict()
+    assert "email_classified" in blob
+    classified = blob["email_classified"]
+    assert "s.ivanov@x.ru" in classified.get("personal", [])
+    assert "info@x.ru" in classified.get("role_cold", [])
+
+
 def test_http_probe_used_when_website_found():
     tg = TwoGisResult(fetched_at=_now(), found=True, inn_verified=True,
                       website="https://probe-me.ru", emails=[])

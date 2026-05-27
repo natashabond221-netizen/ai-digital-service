@@ -24,7 +24,7 @@ API_BASE = os.environ.get("AIDS_API_BASE", "http://127.0.0.1:8001")
 TIMEOUT_S = 15.0
 
 LEAD_STAGES = (
-    "discovered", "rejected_by_icp", "enriched", "qualified",
+    "discovered", "rejected_by_icp", "low_contact_quality", "enriched", "qualified",
     "pitched", "approved", "sent", "replied_warm", "replied_hot",
     "demo_viewed", "meeting_requested", "briefed", "under_qualified",
     "pending_review", "won", "lost", "unsubscribed",
@@ -389,6 +389,77 @@ def render_inbox() -> None:
                 f"🩺 **Briefer:** {summary} · {urgency_emoji} urgency={urgency} · score={score}/10\n\n"
                 f"Боли: {pains_inline}"
             )
+
+        # ── Карантин low_contact_quality (Sprint 14) ──────────────────────
+        # Лид найден, но email мусорный (info@) — Hunter положил его в карантин,
+        # вместо того чтобы сохранить как DISCOVERED. Менеджер вручную решает:
+        # подтвердить (с выбором лучшего email из найденных кандидатов) или
+        # отбросить. enrichment.contact_search тянем из footprint (он выше уже
+        # дочитан через /digital-footprint — /leads его не отдаёт).
+        if selected_row["stage"] == "low_contact_quality":
+            q_inn = selected_row["inn"]
+            contact_search = (
+                (footprint.get("enrichment") or {}).get("contact_search") or {}
+            ) if "footprint" in dir() else {}
+            st.warning(
+                f"🔒 **Карантин low_contact_quality** · "
+                f"email: `{selected_row.get('email') or '—'}` · "
+                f"класс: `{contact_search.get('chosen_email_class') or '—'}` · "
+                f"источник: `{contact_search.get('email_source') or '—'}` · "
+                f"публичный провайдер: "
+                f"{'да' if contact_search.get('is_public_provider') else 'нет'}"
+            )
+            # Плоский список всех найденных кандидатов из email_classified.
+            classified = contact_search.get("email_classified") or {}
+            candidates = sorted(
+                {e for lst in classified.values() for e in (lst or [])}
+            )
+            chosen_email = None
+            if candidates:
+                chosen_email = st.selectbox(
+                    "Выбрать email при подтверждении",
+                    options=candidates,
+                    key=f"promote_email_{q_inn}",
+                )
+            else:
+                st.caption(
+                    "Кандидатов из contact_search нет — подтвердим с текущим email."
+                )
+
+            col_promote, col_reject = st.columns(2)
+            with col_promote:
+                if st.button(
+                    "✅ Подтвердить → DISCOVERED",
+                    key=f"promote_ok_{q_inn}",
+                    type="primary",
+                    use_container_width=True,
+                ):
+                    body: dict[str, Any] = {"to_stage": "discovered"}
+                    if chosen_email:
+                        body["chosen_email"] = chosen_email
+                    try:
+                        _api_post(f"/leads/{q_inn}/promote", body)
+                        st.cache_data.clear()
+                        st.success("Лид выведен из карантина → DISCOVERED")
+                        st.rerun()
+                    except httpx.HTTPError as e:
+                        st.error(f"Не удалось подтвердить: {e}")
+            with col_reject:
+                if st.button(
+                    "🗑 Отбросить",
+                    key=f"promote_reject_{q_inn}",
+                    use_container_width=True,
+                ):
+                    try:
+                        _api_post(
+                            f"/leads/{q_inn}/promote",
+                            {"to_stage": "rejected_by_icp"},
+                        )
+                        st.cache_data.clear()
+                        st.success("Лид отброшен → REJECTED_BY_ICP")
+                        st.rerun()
+                    except httpx.HTTPError as e:
+                        st.error(f"Не удалось отбросить: {e}")
 
     # Кнопка для явного «отпустить» лид — иначе он залипает между сменами фильтра.
     # Заголовок имени рендерим здесь, а в render_lead_details он отключён,
@@ -761,6 +832,15 @@ def _render_timeline(enrichment: dict[str, Any]) -> None:
         details = ov.get("note") or "(без примечания)"
         events.append((ts, title, details))
 
+    for pr in enrichment.get("promotions") or []:
+        ts = pr.get("at", "")
+        title = f"🔓 Вывод из карантина: {pr.get('from_stage')} → {pr.get('to_stage')}"
+        details = (
+            f"chosen_email={pr['chosen_email']}" if pr.get("chosen_email")
+            else "(email не менялся)"
+        )
+        events.append((ts, title, details))
+
     if not events:
         st.caption("Пока ничего не происходило.")
         return
@@ -948,6 +1028,24 @@ def render_hunter_progress(active_id: str) -> None:
     if reasons:
         with st.expander("Топ причин отсева"):
             for k, v in sorted(reasons.items(), key=lambda kv: kv[1], reverse=True)[:10]:
+                st.write(f"- **{k}**: {v}")
+
+    # ── Метрики обогащения контактов (Sprint 14) ──
+    e1, e2, e3 = st.columns(3)
+    e1.metric("Без email (drop)", stats.get("no_email_skipped", 0))
+    e2.metric("Карантин info@", stats.get("low_contact_quality", 0))
+    e3.metric("Perplexity вызовов", stats.get("perplexity_calls", 0))
+
+    no_email_reasons = stats.get("no_email_reasons") or {}
+    if no_email_reasons:
+        with st.expander("Причины отсутствия email"):
+            for k, v in sorted(no_email_reasons.items(), key=lambda kv: kv[1], reverse=True):
+                st.write(f"- **{k}**: {v}")
+
+    email_sources = stats.get("email_sources") or {}
+    if email_sources:
+        with st.expander("Источники найденных email"):
+            for k, v in sorted(email_sources.items(), key=lambda kv: kv[1], reverse=True):
                 st.write(f"- **{k}**: {v}")
 
     if job["status"] == "done":
