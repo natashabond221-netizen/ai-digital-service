@@ -18,6 +18,8 @@ from backend.agents.hunter.email_classifier import classify_email, classify_all,
     ("no-reply@company.ru", EmailClass.NOREPLY, 0),
     ("newsletter@company.ru", EmailClass.NOREPLY, 0),
     ("ivanov_sales@company.ru", EmailClass.PERSONAL, 100),
+    ("sales_manager@company.ru", EmailClass.ROLE_WARM, 50),
+    ("ceo_office@company.ru", EmailClass.EXECUTIVE, 80),
     ("a@company.ru", EmailClass.ROLE_COLD, 20),
     ("12345@company.ru", EmailClass.ROLE_COLD, 20),
 ])
@@ -25,6 +27,14 @@ def test_classify_email(email, expected_class, expected_score):
     res = classify_email(email)
     assert res.email_class == expected_class
     assert res.score == expected_score
+
+
+@pytest.mark.parametrize("bad", [None, "", 123, []])
+def test_classify_email_invalid_input_is_role_cold(bad):
+    res = classify_email(bad)
+    assert res.email_class == EmailClass.ROLE_COLD
+    assert res.score == 20
+    assert res.is_public_provider is False
 
 
 def test_is_public_provider():

@@ -66,13 +66,29 @@ def _local_and_domain(email: str) -> tuple[str, str]:
 
 
 def classify_email(email: str) -> EmailClassification:
+    """Классифицирует один email по качеству контакта.
+
+    Args:
+        email: Адрес для классификации. Пустой/не-строка трактуется как ROLE_COLD.
+
+    Returns:
+        EmailClassification с классом, скором и флагом публичного провайдера.
+    """
+    if not email or not isinstance(email, str):
+        return EmailClassification(
+            email="",
+            email_class=EmailClass.ROLE_COLD,
+            score=CLASS_SCORE[EmailClass.ROLE_COLD],
+            is_public_provider=False,
+        )
+
     local, domain = _local_and_domain(email)
     is_public = domain in PUBLIC_PROVIDERS
 
     if any(tok in local for tok in NOREPLY_TOKENS):
         cls = EmailClass.NOREPLY
     elif _is_personal_with_suffix(local):
-        # name_role or role_name patterns like ivanov_sales, s_manager — personal wins
+        # name_role patterns like ivanov_sales — реальное имя приоритетнее роли
         cls = EmailClass.PERSONAL
     elif any(_token_match(local, t) for t in EXECUTIVE_TOKENS):
         cls = EmailClass.EXECUTIVE
@@ -94,10 +110,11 @@ def classify_email(email: str) -> EmailClassification:
 
 
 def _is_personal_with_suffix(local: str) -> bool:
-    """True if local has separator and at least one part looks like a personal name.
+    """True если local — составной (с разделителем) и есть РЕАЛЬНАЯ не-ролевая часть.
 
-    Example: ivanov_sales -> ['ivanov', 'sales'] -> 'ivanov' is not a known role token.
-    Single-part locals are NOT handled here (handled by PERSONAL_RE branch).
+    ivanov_sales -> ['ivanov', 'sales']: 'ivanov' не роль -> PERSONAL.
+    sales_manager -> ['sales', 'manager']: обе части роли -> не PERSONAL (False).
+    Однобуквенные части (s_manager) не считаются именем.
     """
     if "." not in local and "_" not in local:
         return False
@@ -105,7 +122,7 @@ def _is_personal_with_suffix(local: str) -> bool:
     if len(parts) < 2:
         return False
     all_role_tokens = EXECUTIVE_TOKENS + ROLE_WARM_TOKENS + ROLE_COLD_TOKENS + NOREPLY_TOKENS
-    # A part is a "name part" if: only letters, >=2 chars, not a known role token
+    # Часть считается «именем», если: только буквы, >=2 символов, не ролевой токен.
     for part in parts:
         if re.match(r"^[a-z]{2,}$", part) and part not in all_role_tokens:
             return True
@@ -119,6 +136,15 @@ def _token_match(local: str, token: str) -> bool:
 
 
 def classify_all(emails: list[str]) -> ClassifyAllResult:
+    """Классифицирует список email и выбирает лучший контакт.
+
+    Args:
+        emails: Список адресов (дубликаты и noreply отбрасываются).
+
+    Returns:
+        ClassifyAllResult с лучшим кандидатом (corporate важнее public при равном
+        скоре) и разбивкой всех адресов по классам.
+    """
     seen: set[str] = set()
     classifications: list[EmailClassification] = []
     for e in emails:
