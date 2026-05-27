@@ -29,6 +29,7 @@ from typing import Any, Callable
 from loguru import logger
 from sqlalchemy import func, text
 
+from backend.agents.hunter import contact_finder
 from backend.agents.hunter.icp_filter import FilterDecision, IcpThresholds, passes_icp
 from backend.agents.hunter.scorer import compute_score
 from backend.agents.hunter.scoring_config import WEIGHTS_VERSION
@@ -68,9 +69,21 @@ class HunterStats:
     errors: int = 0
     already_contacted_skipped: int = 0
     rejection_reasons: dict[str, int] = field(default_factory=dict)
+    no_email_skipped: int = 0
+    low_contact_quality: int = 0
+    no_email_reasons: dict[str, int] = field(default_factory=dict)
+    email_sources: dict[str, int] = field(default_factory=dict)
+    contact_search_total_ms: int = 0
+    perplexity_calls: int = 0
 
     def add_rejection(self, reason: str) -> None:
         self.rejection_reasons[reason] = self.rejection_reasons.get(reason, 0) + 1
+
+    def add_no_email_reason(self, reason: str) -> None:
+        self.no_email_reasons[reason] = self.no_email_reasons.get(reason, 0) + 1
+
+    def add_email_source(self, source: str) -> None:
+        self.email_sources[source] = self.email_sources.get(source, 0) + 1
 
 
 # ---------------------------------------------------------------- helpers
@@ -317,13 +330,16 @@ def _upsert_lead(
     decision: FilterDecision,
     features: dict[str, bool] | None,
     job_id: uuid.UUID | None = None,
+    target_stage: "LeadStage | None" = None,
+    contact_search_blob: dict[str, Any] | None = None,
 ) -> None:
     """Идемпотентный upsert по inn с защитой воронки.
 
     См. spec «Защита от регресса воронки» —
     docs/superpowers/specs/2026-05-26-hunter-ui-and-db-expansion-design.md
     """
-    target_stage = LeadStage.DISCOVERED if decision.passed else LeadStage.REJECTED_BY_ICP
+    if target_stage is None:
+        target_stage = LeadStage.DISCOVERED if decision.passed else LeadStage.REJECTED_BY_ICP
 
     reg_iso = lead.get("registration_date_iso")
     reg_dt = datetime.fromisoformat(reg_iso) if reg_iso else None
@@ -354,6 +370,7 @@ def _upsert_lead(
         "is_potential_reseller": _is_potential_reseller(lead.get("okved")),
         "source": "hunter:dadata",
         "source_run_id": job_id,
+        "enrichment": {"contact_search": contact_search_blob} if contact_search_blob else {},
     }
 
     with _session_module.SessionLocal() as session:
@@ -390,7 +407,7 @@ def _upsert_lead(
         advanced_stages = ", ".join(
             f"'{s.value}'"
             for s in LeadStage
-            if s not in (LeadStage.DISCOVERED, LeadStage.REJECTED_BY_ICP)
+            if s not in (LeadStage.DISCOVERED, LeadStage.REJECTED_BY_ICP, LeadStage.LOW_CONTACT_QUALITY)
         )
         stage_update = {
             "stage": text(
@@ -410,11 +427,24 @@ def _upsert_lead(
             )
         }
 
+        # enrichment мёржим только когда есть новый contact_search-блоб:
+        # JSONB-конкатенация (||) сохраняет существующие ключи (reengagement_log
+        # и т.п.). Без блоба enrichment не трогаем — старое поведение.
+        # || намеренно поверхностный (top-level): contact_search — самостоятельное
+        # поддерево, нам нужно лишь добавить/заменить его, не сливая внутрь.
+        # Lead.enrichment NOT NULL (default dict) — coalesce-guard не нужен.
+        enrichment_update = {}
+        if contact_search_blob:
+            enrichment_update = {
+                "enrichment": Lead.enrichment.op("||")(stmt.excluded.enrichment)
+            }
+
         update_set = {
             **always_update,
             **only_if_null,
             **stage_update,
             **source_run_id_update,
+            **enrichment_update,
         }
 
         stmt = stmt.on_conflict_do_update(
@@ -554,19 +584,66 @@ async def _process_one(
                 logger.exception("Hunter: on_progress callback failed, продолжаю")
         return
 
+    contact_result = await contact_finder.find_contacts(
+        inn=lead["inn"],
+        name=lead.get("name") or "",
+        okved=lead.get("okved"),
+        region_kladr=lead.get("region_kladr"),
+        website_from_dadata=lead.get("website"),
+        emails_from_dadata=lead.get("emails_raw") or [],
+    )
+    stats.contact_search_total_ms += contact_result.elapsed_ms
+    if "perplexity" in contact_result.sources_tried:
+        stats.perplexity_calls += 1
+
+    if contact_result.chosen_email is None:
+        stats.no_email_skipped += 1
+        stats.add_no_email_reason(contact_result.skip_reason or "unknown")
+        logger.info("Hunter: lead {} bez email ({}), DROP",
+                    lead["inn"], contact_result.skip_reason)
+        if on_progress is not None:
+            try:
+                on_progress(stats)
+            except Exception:
+                logger.exception("Hunter: on_progress callback failed, prodolzhayu")
+        return
+
+    if contact_result.website:
+        lead["website"] = contact_result.website
+    # _upsert_lead берёт контакт через _first_email/_first_phone (читают
+    # emails_raw/phones_raw). Кладём найденный контакт туда, иначе он потеряется.
+    lead["emails_raw"] = [{"value": contact_result.chosen_email}]
+    if contact_result.chosen_phone:
+        lead["phones_raw"] = [{"value": contact_result.chosen_phone}]
+    if contact_result.email_source:
+        stats.add_email_source(contact_result.email_source)
+
+    target_stage = (
+        LeadStage.LOW_CONTACT_QUALITY
+        if contact_result.is_low_quality
+        else LeadStage.DISCOVERED
+    )
+    if contact_result.is_low_quality:
+        stats.low_contact_quality += 1
+
     features = _build_features(lead)
     score_result = compute_score(features)
     logger.debug(
-        "Hunter accept: {} {} score={}/{}",
+        "Hunter accept: {} {} score={}/{} stage={} email={} ({})",
         lead["inn"], lead.get("name"), score_result.score, score_result.max_possible,
+        target_stage.value, contact_result.chosen_email, contact_result.email_source,
     )
     stats.accepted += 1
-    _upsert_lead(lead, decision, features=features, job_id=job_id)
+    _upsert_lead(
+        lead, decision, features=features, job_id=job_id,
+        target_stage=target_stage,
+        contact_search_blob=contact_result.to_enrichment_dict(),
+    )
     if on_progress is not None:
         try:
             on_progress(stats)
         except Exception:
-            logger.exception("Hunter: on_progress callback failed, продолжаю")
+            logger.exception("Hunter: on_progress callback failed, prodolzhayu")
 
 
 def _reason_bucket(reason: str) -> str:
