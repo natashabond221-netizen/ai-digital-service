@@ -128,6 +128,12 @@ class PitchSendIn(BaseModel):
     channel: str = Field("manual", description="manual | email | tenchat | whatsapp")
 
 
+class PromoteIn(BaseModel):
+    """Вывод лида из карантина LOW_CONTACT_QUALITY."""
+    to_stage: str  # "discovered" | "rejected_by_icp"
+    chosen_email: str | None = None
+
+
 class SignalOut(BaseModel):
     """Описание одного сигнала для UI весов."""
     key: str
@@ -498,6 +504,67 @@ def override_stage(
         update(Lead).where(Lead.inn == inn).values(
             enrichment=Lead.enrichment.op("||")(merge_payload),
             stage=payload.new_stage,
+        )
+    )
+    db.commit()
+    db.refresh(lead)
+    return _serialize_lead(lead)
+
+
+@router.post("/{inn}/promote", response_model=LeadOut)
+def promote_lead(
+    inn: str, payload: PromoteIn, db: Session = Depends(get_db)
+) -> LeadOut:
+    """Вывод лида из карантина LOW_CONTACT_QUALITY.
+
+    Разрешён только переход из LOW_CONTACT_QUALITY в DISCOVERED или REJECTED_BY_ICP.
+    Опционально меняет email на выбранный из найденных кандидатов
+    (enrichment.contact_search.email_classified).
+
+    Аудит: запись с timestamp кладётся в `enrichment.promotions[]`.
+    """
+    from datetime import datetime, timezone
+    import json
+    from sqlalchemy import update
+
+    lead = db.get(Lead, inn)
+    if lead is None:
+        raise HTTPException(status_code=404, detail=f"Lead с ИНН {inn} не найден")
+    if lead.stage != LeadStage.LOW_CONTACT_QUALITY:
+        raise HTTPException(status_code=409, detail="Лид не в карантине low_contact_quality")
+    target_map = {
+        "discovered": LeadStage.DISCOVERED,
+        "rejected_by_icp": LeadStage.REJECTED_BY_ICP,
+    }
+    target = target_map.get(payload.to_stage)
+    if target is None:
+        raise HTTPException(status_code=400, detail="Недопустимый to_stage")
+
+    new_email = lead.email
+    chosen_email: str | None = None
+    if payload.chosen_email:
+        classified = ((lead.enrichment or {}).get("contact_search") or {}).get("email_classified") or {}
+        all_candidates = {e for lst in classified.values() for e in (lst or [])}
+        if payload.chosen_email not in all_candidates:
+            raise HTTPException(status_code=400, detail="chosen_email не среди найденных кандидатов")
+        new_email = payload.chosen_email
+        chosen_email = payload.chosen_email
+
+    audit_entry = {
+        "from_stage": lead.stage.value,
+        "to_stage": target.value,
+        "chosen_email": chosen_email,
+        "at": datetime.now(timezone.utc).isoformat(),
+    }
+    promotions = list((lead.enrichment or {}).get("promotions") or [])
+    promotions.append(audit_entry)
+    merge_payload = json.dumps({"promotions": promotions}, ensure_ascii=False)
+
+    db.execute(
+        update(Lead).where(Lead.inn == inn).values(
+            enrichment=Lead.enrichment.op("||")(merge_payload),
+            stage=target,
+            email=new_email,
         )
     )
     db.commit()
