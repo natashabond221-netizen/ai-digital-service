@@ -122,6 +122,27 @@ def _parse_json(raw: str) -> dict[str, Any] | None:
         return None
 
 
+def _inn_on_page(html: str, inn: str) -> bool:
+    """ИНН встречается на странице буквальным substring (страховка от выдуманных контактов)."""
+    return inn in (html or "")
+
+
+async def verify_via_url(verified_via: str | None, inn: str) -> bool:
+    """Скачать verified_via URL и проверить, что ИНН реально на странице.
+
+    Никогда не бросает: ошибка сети → False (не верим непроверенному).
+    """
+    if not verified_via:
+        return False
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(verified_via)
+            return _inn_on_page(resp.text, inn)
+    except Exception:  # noqa: BLE001 — fail-soft на границе: любая ошибка (InvalidURL, decode, сеть) → не верим
+        return False
+
+
 async def search_contacts(inn: str, name: str, okved: str | None = None) -> ContactSearchResult:
     """Один вызов Perplexity Sonar по одному лиду."""
     result = ContactSearchResult(
@@ -154,6 +175,14 @@ async def search_contacts(inn: str, name: str, okved: str | None = None) -> Cont
     result.verified_via = parsed.get("verified_via") or None
     result.confidence = parsed.get("confidence") or "low"
     result.notes = parsed.get("notes") or None
+
+    # Постпроверка: ИНН реально на verified_via? Иначе не доверяем (страховка от тёзок/выдумок).
+    if result.found and result.confidence in ("high", "medium"):
+        if not await verify_via_url(result.verified_via, inn):
+            logger.info("perplexity: ИНН {} НЕ найден на {}, понижаю", inn, result.verified_via)
+            result.confidence = "low"
+            result.found = False
+
     return result
 
 
