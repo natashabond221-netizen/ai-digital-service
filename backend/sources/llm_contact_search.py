@@ -123,20 +123,53 @@ def _parse_json(raw: str) -> dict[str, Any] | None:
 
 
 def _inn_on_page(html: str, inn: str) -> bool:
-    """ИНН встречается на странице буквальным substring (страховка от выдуманных контактов)."""
-    return inn in (html or "")
+    """ИНН встречается на странице с допуском к разделителям.
+
+    Сайты вёрстают ИНН по-разному: «7733284010», «7733 284 010», «7733-284-010»,
+    «7733&nbsp;284&nbsp;010». Толерантный поиск: 10 цифр с необязательными
+    пробелами/тире между ними, в границах слова (чтобы ИНН не нашёлся как
+    substring внутри ОГРН/другого числа).
+    """
+    if not html or not inn:
+        return False
+    import re
+    # Заменяем неразрывные пробелы и HTML-сущности на обычный пробел.
+    normalized = html.replace("&nbsp;", " ").replace("\xa0", " ")
+    # Регексп: 10 цифр с необязательными разделителями, в границах слова.
+    # \b на границах защищает от «6600000001 внутри 16600000001234».
+    pattern = r"\b" + r"[\s\-]?".join(inn) + r"\b"
+    return bool(re.search(pattern, normalized))
+
+
+# Браузерные заголовки против анти-бот защиты. Не панацея (gnivc.ru
+# отдаёт 403 даже с ними), но снимает 90% мелких сайтов, режущих
+# дефолтный httpx-UA. Если verify всё равно False — значит, сайт
+# ботозащищён, и мы НЕ считаем это доказательством, что Perplexity соврала.
+_VERIFY_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
+}
 
 
 async def verify_via_url(verified_via: str | None, inn: str) -> bool:
     """Скачать verified_via URL и проверить, что ИНН реально на странице.
 
     Никогда не бросает: ошибка сети → False (не верим непроверенному).
+    False ≠ «Perplexity соврала»: возможно, сайт ботозащищён (403). Поэтому
+    contact_finder использует website Perplexity даже при found=False/low —
+    http_probe там разберётся отдельно.
     """
     if not verified_via:
         return False
     import httpx
     try:
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            timeout=10.0, follow_redirects=True, headers=_VERIFY_HEADERS,
+        ) as client:
             resp = await client.get(verified_via)
             return _inn_on_page(resp.text, inn)
     except Exception:  # noqa: BLE001 — fail-soft на границе: любая ошибка (InvalidURL, decode, сеть) → не верим

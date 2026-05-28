@@ -109,10 +109,16 @@ async def find_contacts(
         try:
             p = await llm_contact_search.search_contacts(inn, name, okved)
             res.sources_results["perplexity"] = p.to_dict()
-            if p.found:
-                if p.email:
-                    _add_emails(all_emails, email_source_map, [p.email], "perplexity")
+            # Email берём ТОЛЬКО при found=True (страховка от тёзок: чужой email
+            # из стороннего каталога мы получить не хотим). А вот website/phone —
+            # даже при found=False/low: бывает, что Perplexity нашла сайт и
+            # сверила ИНН на нём, но сама пометила confidence=low. http_probe
+            # дальше сам подтвердит сайт и достанет с него email.
+            if p.found and p.email:
+                _add_emails(all_emails, email_source_map, [p.email], "perplexity")
+            if p.website:
                 website = website or p.website
+            if p.phone:
                 phone = phone or p.phone
         except Exception:
             logger.exception("contact_finder: perplexity failed for {}", inn)

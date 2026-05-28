@@ -136,6 +136,42 @@ def test_email_classified_in_enrichment():
     assert "info@x.ru" in classified.get("role_cold", [])
 
 
+def test_perplexity_low_confidence_website_still_used():
+    # Кейс ГНИВЦ (реальный e2e 2026-05-28): Perplexity нашла сайт и сверила
+    # ИНН на нём, но сама пометила found=False/confidence=low. Раньше мы
+    # выбрасывали website, теперь — берём (email при found=False всё равно
+    # не берём, страховка от тёзок). http_probe потом достанет email с сайта.
+    from backend.sources.llm_contact_search import ContactSearchResult as PResult
+    p_low = PResult(
+        inn="7733284010", name="ГНИВЦ",
+        found=False, confidence="low",
+        website="https://www.gnivc.ru", phone="+74959130700",
+        email="leaked@otheroffice.ru",  # email при found=False — игнорируем
+    )
+    probe = HttpProbeResult(
+        fetched_at=_now(), base_url="https://www.gnivc.ru",
+        emails=["press@gnivc.ru"],
+    )
+    with patch("backend.agents.hunter.contact_finder.two_gis.lookup",
+               new=AsyncMock(return_value=TwoGisResult(fetched_at=_now(), found=False))), \
+         patch("backend.agents.hunter.contact_finder.hh_ru.find_sales_vacancies",
+               new=AsyncMock(return_value=HhRuResult(fetched_at=_now()))), \
+         patch("backend.agents.hunter.contact_finder.llm_contact_search.search_contacts",
+               new=AsyncMock(return_value=p_low)), \
+         patch("backend.agents.hunter.contact_finder.http_probe.probe",
+               new=AsyncMock(return_value=probe)):
+        res = asyncio.run(find_contacts(
+            inn="7733284010", name="ГНИВЦ", okved="62.09",
+            region_kladr="7700000000000", website_from_dadata=None,
+            emails_from_dadata=[]))
+    # website взяли от Perplexity, http_probe запустился и достал email
+    assert res.website == "https://www.gnivc.ru"
+    assert res.chosen_email == "press@gnivc.ru"
+    assert res.email_source == "http_probe"
+    # email из Perplexity при found=False НЕ должен попасть в результат
+    assert "leaked@otheroffice.ru" not in (res.email_classified.get("personal") or [])
+
+
 def test_http_probe_used_when_website_found():
     tg = TwoGisResult(fetched_at=_now(), found=True, inn_verified=True,
                       website="https://probe-me.ru", emails=[])
