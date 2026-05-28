@@ -493,34 +493,36 @@ async def run_hunter(
     # ОПФ-префиксы, чтобы покрыть юрлица и ИП. Дедуп по ИНН.
     queries = ("ООО", "ИП", "АО", "ЗАО", "ОАО")
 
-    try:
-        for okved in target_okveds:
-            logger.info("Hunter: ищу ОКВЭД {} в регионе {}", okved, target_region)
-            for q in queries:
-                suggestions = await client.suggest_party(
-                    query=q,
-                    okved=[okved],
-                    region_kladr_id=target_region,
-                    count=count_per_okved,
-                )
-                stats.fetched += len(suggestions)
+    # ВАЖНО: НЕ оборачиваем в try/finally с aclose() — DaData-клиент singleton,
+    # закрытие ломает все последующие запуски Hunter в этом же процессе backend.
+    # Singleton сам закроется при остановке процесса (см. dadata.py:39).
+    # Регрессия: до 2026-05-28 здесь стоял finally: aclose() → второй
+    # запуск Hunter падал с "Cannot send a request, as the client has been closed".
+    for okved in target_okveds:
+        logger.info("Hunter: ищу ОКВЭД {} в регионе {}", okved, target_region)
+        for q in queries:
+            suggestions = await client.suggest_party(
+                query=q,
+                okved=[okved],
+                region_kladr_id=target_region,
+                count=count_per_okved,
+            )
+            stats.fetched += len(suggestions)
 
-                for s in suggestions:
-                    inn = ((s.get("data") or {}).get("inn"))
-                    if inn and inn in seen_inns:
-                        continue  # Уже обработан в этом запуске
-                    if inn:
-                        seen_inns.add(inn)
-                    try:
-                        await _process_one(
-                            s, client, thresholds, stats,
-                            enrich=enrich, job_id=job_id, on_progress=on_progress,
-                        )
-                    except Exception:
-                        stats.errors += 1
-                        logger.exception("Hunter: ошибка на одной компании, пропускаю")
-    finally:
-        await client.aclose()
+            for s in suggestions:
+                inn = ((s.get("data") or {}).get("inn"))
+                if inn and inn in seen_inns:
+                    continue  # Уже обработан в этом запуске
+                if inn:
+                    seen_inns.add(inn)
+                try:
+                    await _process_one(
+                        s, client, thresholds, stats,
+                        enrich=enrich, job_id=job_id, on_progress=on_progress,
+                    )
+                except Exception:
+                    stats.errors += 1
+                    logger.exception("Hunter: ошибка на одной компании, пропускаю")
 
     logger.info(
         "Hunter завершён: fetched={} accepted={} rejected={} errors={}",
