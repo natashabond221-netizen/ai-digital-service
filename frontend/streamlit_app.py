@@ -117,6 +117,47 @@ def render_inbox() -> None:
         )
         is_reseller_only = st.checkbox("Только потенциальные реселлеры")
 
+        # ─── Фильтр по региону (Sprint 14.1) ───
+        # Из памяти project_perm_import_done_20260514: лиды разных регионов
+        # уже несколько спринтов лежат в одной таблице — без фильтра в Inbox
+        # они визуально смешиваются. Берём kladr-список из того же endpoint,
+        # что Hunter UI, чтобы один источник истины.
+        try:
+            regions_for_filter = _api_get("/hunter/regions") or []
+        except httpx.HTTPError:
+            regions_for_filter = []
+        region_options = ["(все регионы)"] + [
+            f"{r['name']} ({r['federal_district']})" for r in regions_for_filter
+        ]
+        region_choice = st.selectbox(
+            "Регион", options=region_options, index=0,
+            help="Старые лиды (импорт до Sprint 13) могут иметь region_kladr=NULL — "
+                 "они попадут под «(все регионы)», но не под фильтр конкретного региона.",
+        )
+        selected_region_kladr: str | None = None
+        if region_choice != "(все регионы)":
+            idx = region_options.index(region_choice) - 1  # -1 потому что первая опция «все»
+            selected_region_kladr = regions_for_filter[idx]["kladr_id"]
+
+        # ─── Фильтр по запуску Hunter (Sprint 14.1) ───
+        # Раньше source_run_id управлялся ТОЛЬКО кнопкой из Hunter («Открыть в Inbox»).
+        # Сейчас сделали видимым в Inbox: можно выбрать последние 10 запусков.
+        try:
+            recent_jobs = _api_get("/hunter/jobs", params={"limit": 10}) or []
+        except httpx.HTTPError:
+            recent_jobs = []
+        job_options = ["(все запуски)"] + [
+            f"{j['id'][:8]} · {', '.join(j.get('okveds') or [])} · {j['status']}"
+            for j in recent_jobs
+        ]
+        job_choice = st.selectbox("Запуск Hunter", options=job_options, index=0)
+        if job_choice != "(все запуски)":
+            idx = job_options.index(job_choice) - 1
+            st.session_state["inbox_filter_source_run_id"] = recent_jobs[idx]["id"]
+        elif st.session_state.get("inbox_filter_source_run_id"):
+            # Если пользователь руками вернул на "(все)" — сбрасываем подписанный фильтр.
+            st.session_state["inbox_filter_source_run_id"] = None
+
         # Квота email-канала. Считаем только email-отправки за UTC-сутки,
         # manual-отправки сюда не попадают (как и в outreach/runner). Это
         # информационный блок — кнопку «Отметить отправлено» не блокирует,
@@ -143,6 +184,8 @@ def render_inbox() -> None:
         st.caption(f"API: `{API_BASE}`")
 
     params: dict[str, Any] = {"limit": 500, "min_score": min_score}
+    if selected_region_kladr:
+        params["region_kladr"] = selected_region_kladr
 
     active_filter = st.session_state.get("inbox_filter_source_run_id")
     if active_filter:
@@ -293,8 +336,8 @@ def render_inbox() -> None:
     # ─── таблица лидов ───
     df = pd.DataFrame(items)
     show_cols = [
-        "inn", "name", "stage", "fio_director", "phone", "email",
-        "okved_main", "score", "max_possible_score", "updated_at",
+        "inn", "name", "stage", "fio_director", "phone", "email", "website",
+        "region_name", "okved_main", "score", "max_possible_score", "updated_at",
         "weights_version", "is_potential_reseller", "revenue_rub", "employees",
     ]
     df_view = df[[c for c in show_cols if c in df.columns]].copy()

@@ -227,6 +227,7 @@ def list_leads(
     min_score: int | None = Query(None, ge=0, le=200, description="Минимальный score (вычисляется на лету)"),
     is_potential_reseller: bool | None = Query(None, description="Фильтр по флагу реселлера"),
     source_run_id: uuid.UUID | None = Query(None, description="Лиды только из конкретного запуска Hunter"),
+    region_kladr: str | None = Query(None, description="Фильтр по region_kladr (точное совпадение)"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -245,6 +246,8 @@ def list_leads(
         stmt = stmt.where(Lead.is_potential_reseller == is_potential_reseller)
     if source_run_id is not None:
         stmt = stmt.where(Lead.source_run_id == source_run_id)
+    if region_kladr is not None:
+        stmt = stmt.where(Lead.region_kladr == region_kladr)
 
     leads = db.execute(stmt.order_by(Lead.updated_at.desc())).scalars().all()
 
