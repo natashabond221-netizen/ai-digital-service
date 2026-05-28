@@ -113,8 +113,16 @@ async def lookup(inn: str, name: str, region_kladr: str | None = None) -> TwoGis
     try:
         from backend.core.settings import settings
         key = getattr(settings, "twogis_api_key", None) or DEFAULT_PUBLIC_KEY
+        paid = bool(getattr(settings, "twogis_paid", False))
     except Exception:
         key = DEFAULT_PUBLIC_KEY
+        paid = False
+
+    # Демо-ключ Places API не отдаёт бизнес-карточки (проверено 2026-05-28
+    # на ГНИВЦ и АСОИК — found=False). Без платной подписки источник
+    # тратит сетевой раунд впустую; пропускаем, цепочка идёт на Perplexity.
+    if not paid:
+        return _error_result("skipped_no_paid_key")
 
     region_id = KLADR_TO_REGION_ID.get(region_kladr or "")
 

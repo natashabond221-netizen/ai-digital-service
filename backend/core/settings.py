@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     dadata_api_key: str | None = None
     dadata_secret_key: str | None = None
     twogis_api_key: str | None = None
+    # Демо-ключ 2ГИС не отдаёт бизнес-карточки (Places API): catalog возвращает
+    # found=False даже на крупных компаниях. Нужна подписка «Показать бизнес на
+    # карте» (от 21 700 ₽/мес). Пока не куплена — флаг false, 2ГИС пропускается.
+    twogis_paid: bool = False
 
     # --- HH.ru API (с 2024 анонимный доступ закрыт, нужен OAuth-токен) ---
     # Регистрация приложения: https://dev.hh.ru/admin
