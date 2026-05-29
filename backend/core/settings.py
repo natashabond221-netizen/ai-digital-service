@@ -127,6 +127,14 @@ class Settings(BaseSettings):
     # чем достаточно.
     reengagement_hourly_limit: int = 50
 
+    # ==================== Sprint 15: Site Reality Check ====================
+    # Kill-switch: при False check_site_reality не вызывается совсем.
+    # Пороги — для будущей настройки через .env; код сейчас читает константы
+    # из backend/agents/site_reality/__init__.py и parser.py напрямую.
+    site_reality_enabled: bool = True
+    site_reality_confidence_threshold: float = 0.7
+    site_reality_min_summary_len: int = 30
+
     # Tilda-страница с расширенным аудитом (5-7 вопросов). Briefer-runner
     # подставляет этот URL в авто-письма и в pitch'и после ROI-калькулятора.
     audit_url: str = "https://your-landing.tilda.ws/audit"

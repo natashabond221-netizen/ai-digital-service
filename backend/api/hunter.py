@@ -36,6 +36,7 @@ class HunterRunIn(BaseModel):
     region_kladr: str = Field(..., min_length=13, max_length=13)
     count_per_okved: int = Field(100, ge=1, le=1000)
     enrich: bool = True
+    niche_preset_key: str | None = None  # Sprint 15: Site Reality Check
 
 
 class HunterRunOut(BaseModel):
@@ -127,6 +128,7 @@ def run(
         region_kladr=payload.region_kladr,
         count_per_okved=payload.count_per_okved,
         enrich=payload.enrich,
+        niche_preset_key=payload.niche_preset_key,
     )
 
     return HunterRunOut(job_id=job.id)

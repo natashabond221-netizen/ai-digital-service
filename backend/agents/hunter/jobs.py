@@ -83,6 +83,7 @@ def run_hunter_job(
     region_kladr: str,
     count_per_okved: int,
     enrich: bool,
+    niche_preset_key: str | None = None,
 ) -> None:
     """Фоновая обёртка над run_hunter — пишет финальный статус в БД.
 
@@ -95,6 +96,7 @@ def run_hunter_job(
         region_kladr: код региона КЛАДР.
         count_per_okved: максимум лидов на каждый ОКВЭД.
         enrich: запускать ли Researcher после Hunter.
+        niche_preset_key: ключ пресета ниши (Sprint 15, опционально).
     """
     flush = make_flush_callback(job_id)
     error_msg: str | None = None
@@ -107,6 +109,7 @@ def run_hunter_job(
             enrich=enrich,
             job_id=job_id,
             on_progress=flush,
+            niche_preset_key=niche_preset_key,
         ))
         # Финальный синхронный flush.
         flush(stats, force=True)

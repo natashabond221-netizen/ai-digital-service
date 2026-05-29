@@ -32,9 +32,10 @@ from sqlalchemy import func, text
 from backend.agents.hunter import contact_finder
 from backend.agents.hunter.contact_finder import ContactSearchResult
 from backend.agents.hunter.icp_filter import FilterDecision, IcpThresholds, passes_icp
+from backend.agents.hunter.niche_presets import niche_key_for_okved
 from backend.agents.hunter.scorer import compute_score
 from backend.agents.hunter.scoring_config import WEIGHTS_VERSION
-from backend.agents.site_reality import CONFIDENCE_THRESHOLD
+from backend.agents.site_reality import CONFIDENCE_THRESHOLD, check_site_reality
 from backend.agents.site_reality.models import SiteRealityResult
 from backend.core.settings import settings
 from backend.db.models import Lead, LeadStage
@@ -109,6 +110,14 @@ class HunterStats:
     email_sources: dict[str, int] = field(default_factory=dict)
     contact_search_total_ms: int = 0
     perplexity_calls: int = 0
+    # Sprint 15 — Reality Check telemetry
+    site_reality_called: int = 0       # был ли вызов Perplexity (успешный или нет)
+    site_reality_succeeded: int = 0    # валидный JSON, is_matched определён
+    site_reality_skipped: int = 0      # пропущено: kill-switch / нет website / нет ниши
+    site_reality_failed: int = 0       # perplexity_error / invalid_json / empty_summary
+    reality_check_failed_count: int = 0  # лидов попали в стадию REALITY_CHECK_FAILED
+    branch_detected_count: int = 0       # network_type == "branch"
+    low_confidence_count: int = 0        # is_matched=False & confidence < threshold
 
     def add_rejection(self, reason: str) -> None:
         self.rejection_reasons[reason] = self.rejection_reasons.get(reason, 0) + 1
@@ -366,6 +375,7 @@ def _upsert_lead(
     job_id: uuid.UUID | None = None,
     target_stage: "LeadStage | None" = None,
     contact_search_blob: dict[str, Any] | None = None,
+    site_reality_blob: dict[str, Any] | None = None,
 ) -> None:
     """Идемпотентный upsert по inn с защитой воронки.
 
@@ -404,7 +414,10 @@ def _upsert_lead(
         "is_potential_reseller": _is_potential_reseller(lead.get("okved")),
         "source": "hunter:dadata",
         "source_run_id": job_id,
-        "enrichment": {"contact_search": contact_search_blob} if contact_search_blob else {},
+        "enrichment": {
+            **({"contact_search": contact_search_blob} if contact_search_blob else {}),
+            **({"site_reality": site_reality_blob} if site_reality_blob else {}),
+        },
     }
 
     with _session_module.SessionLocal() as session:
@@ -468,7 +481,7 @@ def _upsert_lead(
         # поддерево, нам нужно лишь добавить/заменить его, не сливая внутрь.
         # Lead.enrichment NOT NULL (default dict) — coalesce-guard не нужен.
         enrichment_update = {}
-        if contact_search_blob:
+        if contact_search_blob or site_reality_blob:
             enrichment_update = {
                 "enrichment": Lead.enrichment.op("||")(stmt.excluded.enrichment)
             }
@@ -499,6 +512,7 @@ async def run_hunter(
     enrich: bool = True,
     job_id: uuid.UUID | None = None,
     on_progress: Callable[["HunterStats"], None] | None = None,
+    niche_preset_key: str | None = None,
 ) -> HunterStats:
     """Запустить Hunter по списку ОКВЭДов в одном регионе.
 
@@ -553,6 +567,7 @@ async def run_hunter(
                     await _process_one(
                         s, client, thresholds, stats,
                         enrich=enrich, job_id=job_id, on_progress=on_progress,
+                        niche_preset_key=niche_preset_key,
                     )
                 except Exception:
                     stats.errors += 1
@@ -575,6 +590,7 @@ async def _process_one(
     enrich: bool,
     job_id: uuid.UUID | None = None,
     on_progress: Callable[[HunterStats], None] | None = None,
+    niche_preset_key: str | None = None,
 ) -> None:
     lead = _extract_lead_from_dadata(suggestion)
     if not lead:
@@ -654,13 +670,51 @@ async def _process_one(
     if contact_result.email_source:
         stats.add_email_source(contact_result.email_source)
 
-    target_stage = (
-        LeadStage.LOW_CONTACT_QUALITY
-        if contact_result.is_low_quality
-        else LeadStage.DISCOVERED
+    # --- Sprint 15: Site Reality Check ---
+    # Если niche_preset_key не передан явно — пробуем вывести из ОКВЭД лида.
+    effective_niche = niche_preset_key or niche_key_for_okved(lead.get("okved"))
+
+    reality_result: SiteRealityResult | None = None
+    should_call_reality = (
+        settings.site_reality_enabled
+        and effective_niche is not None
+        and not contact_result.is_low_quality
+        and contact_result.website is not None
     )
-    if contact_result.is_low_quality:
+    if should_call_reality:
+        stats.site_reality_called += 1
+        reality_result = await check_site_reality(
+            inn=lead["inn"],
+            name=lead.get("name") or "",
+            website=contact_result.website,
+            niche=effective_niche,
+        )
+        if reality_result.skip_reason is None:
+            stats.site_reality_succeeded += 1
+        else:
+            stats.site_reality_failed += 1
+        if reality_result.network_type == "branch":
+            stats.branch_detected_count += 1
+        if (
+            reality_result.is_matched is False
+            and reality_result.confidence < settings.site_reality_confidence_threshold
+        ):
+            stats.low_confidence_count += 1
+    elif (
+        settings.site_reality_enabled
+        and effective_niche is not None
+        and not contact_result.is_low_quality
+        and contact_result.website is None
+    ):
+        # Пропуск только из-за отсутствия website
+        stats.site_reality_skipped += 1
+
+    # --- Final stage decision ---
+    target_stage = final_stage_decision(contact_result, reality_result)
+    if target_stage == LeadStage.LOW_CONTACT_QUALITY:
         stats.low_contact_quality += 1
+    if target_stage == LeadStage.REALITY_CHECK_FAILED:
+        stats.reality_check_failed_count += 1
 
     features = _build_features(lead)
     score_result = compute_score(features)
@@ -674,6 +728,7 @@ async def _process_one(
         lead, decision, features=features, job_id=job_id,
         target_stage=target_stage,
         contact_search_blob=contact_result.to_enrichment_dict(),
+        site_reality_blob=(reality_result.to_enrichment_dict() if reality_result is not None else None),
     )
     if on_progress is not None:
         try:

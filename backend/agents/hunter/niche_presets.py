@@ -57,3 +57,38 @@ def get_preset(key: str) -> NichePreset | None:
         if p["key"] == key:
             return p
     return None
+
+
+def niche_key_for_okved(okved: str | None) -> str | None:
+    """Vernut' klyuch preseta po OKVEDu lida.
+
+    Pri sovpadenii OKVEDa s nachalom okveds[*] preseta -- vozvrashchaem key.
+    None esli ne podkhodit ni odin preset (Site Reality Check propuskayetsya).
+
+    Args:
+        okved: Osnovnoy OKVED lida (naprimer "69.10", "45.20").
+
+    Returns:
+        Klyuch preseta (naprimer "legal") ili None.
+
+    Examples:
+        >>> niche_key_for_okved("69.10")
+        'legal'
+        >>> niche_key_for_okved("25.11")
+        'manufacturing'
+        >>> niche_key_for_okved("99.99")
+        None
+    """
+    if not okved:
+        return None
+    for p in NICHE_PRESETS:
+        for prefix in p["okveds"]:
+            if okved == prefix:
+                return p["key"]
+            # Podderzka iyerarkhii OKVEDov:
+            # "25" -> "25.11" (cherez tochku), "46.4" -> "46.41" (priamoe prodolzhenie)
+            if okved.startswith(prefix) and len(okved) > len(prefix):
+                next_char = okved[len(prefix)]
+                if next_char == "." or next_char in "0123456789":
+                    return p["key"]
+    return None
