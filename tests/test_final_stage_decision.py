@@ -45,7 +45,7 @@ def _reality(
 ) -> SiteRealityResult:
     return SiteRealityResult(
         inn="7707083893",
-        site_summary=("X" * 60) if not skip_reason else None,
+        site_summary=("X" * 60) if skip_reason is None else None,
         network_type=network_type,
         is_matched=is_matched,
         confidence=confidence,
@@ -97,6 +97,15 @@ def test_rule_5_threshold_exact_07_fails() -> None:
         _reality(is_matched=False, confidence=0.7),
     )
     assert stage == LeadStage.REALITY_CHECK_FAILED
+
+
+def test_rule_5_just_below_threshold_discovers() -> None:
+    """Zerkalo k _exact_07: 0.699 -> DISCOVERED. Lovit zamenu >= na > i naoborot."""
+    stage = final_stage_decision(
+        _contact(),
+        _reality(is_matched=False, confidence=0.699),
+    )
+    assert stage == LeadStage.DISCOVERED
 
 
 def test_rule_6_mismatch_low_confidence_discovers() -> None:
