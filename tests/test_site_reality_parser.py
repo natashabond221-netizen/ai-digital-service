@@ -73,3 +73,12 @@ def test_parser_passes_metadata_through() -> None:
     assert res.inn == "7707083893"
     assert res.elapsed_ms == 234
     assert res.prompt_version == "v1.0"
+
+
+def test_parser_non_string_raw_is_fail_soft() -> None:
+    """Kontrakt: fail-soft dazhe pri tipovoy nesootvetstvii (int/None/dict)."""
+    for bogus in (None, 123, {"hi": "no"}, []):
+        res = parse_response(bogus)  # type: ignore[arg-type]
+        assert res.skip_reason == "invalid_json"
+        assert res.is_matched is None
+        assert res.confidence == 0.0

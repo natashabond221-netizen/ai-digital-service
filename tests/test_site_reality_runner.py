@@ -67,9 +67,19 @@ def test_check_site_reality_perplexity_error(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_check_site_reality_unknown_niche_is_fail_soft(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Esli vyzyvayushchy kod podsunul levyy niche -- fail-soft, ne padenie."""
+    """Esli vyzyvayushchy kod podsunul levyy niche -- fail-soft, ne padenie.
+
+    NB: _call_openrouter zameshchaet'sya na "vzryvayushchuyusya" zaglushku --
+    esli runner-y poydyot do nego (bag v poryadke proverok), test sloman'etsya
+    yavno. Tem samym my fiksiruem chto KeyError v build_prompt ostanavlivaet
+    runner DO LLM-vyzova.
+    """
+
+    async def must_not_be_called(**kwargs: object) -> str:
+        raise AssertionError("LLM ne dolzhen vyzyvat'sya pri neizvestnom niche")
+
     monkeypatch.setattr(
-        "backend.agents.site_reality.runner._call_openrouter", _make_fake_ok()
+        "backend.agents.site_reality.runner._call_openrouter", must_not_be_called
     )
     res = asyncio.run(
         check_site_reality(

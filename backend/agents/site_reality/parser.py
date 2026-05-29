@@ -61,10 +61,13 @@ def parse_response(
         raw: vse, chto vernul LLM (vozmozhno s preambuloy).
         inn / elapsed_ms / prompt_version: metadannye, prokidyvayemye iz runner-a.
     """
-    match = _JSON_OBJECT_RE.search(raw or "")
+    # Strakhovka: _call_openrouter() typirovan -> str, no kontrakt fail-soft
+    # obyazyvaet vyzhit' i pri tipovoy nesootvetstvii (None / int / vy chayno).
+    safe_raw = raw if isinstance(raw, str) else ""
+    match = _JSON_OBJECT_RE.search(safe_raw)
     if not match:
         logger.warning(
-            "site_reality: ne nashli JSON v otvete LLM (len={})", len(raw or "")
+            "site_reality: ne nashli JSON v otvete LLM (len={})", len(safe_raw)
         )
         return _failed(
             "invalid_json",
@@ -100,6 +103,10 @@ def parse_response(
             "site_reality: pustoy summary ({} simv) -> empty_summary",
             len(validated.site_summary),
         )
+        # Partial-failure path: sayt validnyy, no zaglushka tipa "Сайт в разработке".
+        # SOKHRANYAEM site_summary/network_type/evidence -- Inbox pokazhet ikh
+        # operatoru. NE zamenyay etot blok na _failed("empty_summary"), inache
+        # poteryaem partial-context, kotoryy nuzhen dlya ruchnogo razbora.
         return SiteRealityResult(
             inn=inn,
             site_summary=validated.site_summary,

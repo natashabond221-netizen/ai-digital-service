@@ -53,7 +53,7 @@ async def check_site_reality(
         user_prompt = build_prompt(name=name, inn=inn, website=website, niche=niche)
     except KeyError:
         logger.warning("site_reality: neizvestnyy niche '{}', fail-soft", niche)
-        return _failed_result(inn, "perplexity_error", started)
+        return _failed_result("perplexity_error", inn=inn, started=started)
 
     try:
         raw = await _call_openrouter(
@@ -67,7 +67,7 @@ async def check_site_reality(
         )
     except Exception as e:  # noqa: BLE001 -- fail-soft po dizaynu
         logger.warning("site_reality: Perplexity upal dlya ИНН {}: {}", inn, e)
-        return _failed_result(inn, "perplexity_error", started)
+        return _failed_result("perplexity_error", inn=inn, started=started)
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
     return parse_response(
@@ -78,7 +78,8 @@ async def check_site_reality(
     )
 
 
-def _failed_result(inn: str, reason: str, started: float) -> SiteRealityResult:
+def _failed_result(reason: str, *, inn: str, started: float) -> SiteRealityResult:
+    """Vyravneno s parser._failed: reason positional, ostal'noe kwargs."""
     return SiteRealityResult(
         inn=inn,
         site_summary=None,
