@@ -30,13 +30,47 @@ from loguru import logger
 from sqlalchemy import func, text
 
 from backend.agents.hunter import contact_finder
+from backend.agents.hunter.contact_finder import ContactSearchResult
 from backend.agents.hunter.icp_filter import FilterDecision, IcpThresholds, passes_icp
 from backend.agents.hunter.scorer import compute_score
 from backend.agents.hunter.scoring_config import WEIGHTS_VERSION
+from backend.agents.site_reality import CONFIDENCE_THRESHOLD
+from backend.agents.site_reality.models import SiteRealityResult
 from backend.core.settings import settings
 from backend.db.models import Lead, LeadStage
 from backend.db import session as _session_module
 from backend.sources.dadata import DaDataClient, get_dadata_client
+
+
+def final_stage_decision(
+    contact_result: ContactSearchResult,
+    reality_result: SiteRealityResult | None,
+) -> LeadStage:
+    """Sprint 15: vybor finalnoy stadii lida posle contact_finder + Site Reality.
+
+    Pravila v poryadke proverki (sm. spec §2.4):
+      1. Net email -> DROPPED
+      2. info@-uroven' -> LOW_CONTACT_QUALITY
+      3. Reality propushcheno (kill-switch / no_website / low_contact_quality) -> DISCOVERED
+      4. Reality fail-soft (skip_reason != None) -> DISCOVERED
+      5. Mismatch + confidence >= porog -> REALITY_CHECK_FAILED
+      6. Mismatch + confidence < porog -> DISCOVERED (ruchnaya proverka)
+      7. Match (vklyuchaya filial'y) -> DISCOVERED
+
+    Chistaya funktsiya: bez sobytiy, bez BD, bez seti. Polnost'yu testiruema.
+    """
+    if contact_result.chosen_email is None:
+        return LeadStage.DROPPED
+    if contact_result.is_low_quality:
+        return LeadStage.LOW_CONTACT_QUALITY
+    if reality_result is None:
+        return LeadStage.DISCOVERED
+    if reality_result.skip_reason is not None:
+        return LeadStage.DISCOVERED
+    if reality_result.is_matched is False and reality_result.confidence >= CONFIDENCE_THRESHOLD:
+        return LeadStage.REALITY_CHECK_FAILED
+    return LeadStage.DISCOVERED
+
 
 def _select_insert_dialect(session):
     """Return the right insert() factory for the current dialect.

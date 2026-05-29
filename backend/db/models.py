@@ -46,6 +46,7 @@ class LeadStage(str, Enum):
     для строковых enum-ов (StrEnum появился в 3.11).
     """
     DISCOVERED = "discovered"          # Найден Hunter, прошёл ICP-фильтр
+    DROPPED = "dropped"                # Sprint 15: контакт не найден — лид не сохраняем в воронку
     REJECTED_BY_ICP = "rejected_by_icp"  # Не прошёл ICP-фильтр (логируем для аналитики)
     LOW_CONTACT_QUALITY = "low_contact_quality"  # Naiden, no email musornyy (info@) - karantin
     REALITY_CHECK_FAILED = "reality_check_failed"  # Sprint 15: сайт не соответствует нише пресета — карантин
