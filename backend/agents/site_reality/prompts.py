@@ -12,7 +12,7 @@ SITE_REALITY_PROMPT_VERSION = "v1.0"
 
 
 def build_prompt(*, name: str, inn: str, website: str, niche: str) -> str:
-    """Sobrat' user-promtp dlya Perplexity Sonar.
+    """Sobrat' user-prompt dlya Perplexity Sonar.
 
     Args:
         name: nazvanie kompanii (iz DaData).
@@ -51,13 +51,14 @@ def build_prompt(*, name: str, inn: str, website: str, niche: str) -> str:
         "   <0.7 если сайт пустой, ботозащищён, не открылся, или активность не ясна.\n\n"
         "5. evidence: 1-3 коротких цитаты с сайта (≤80 символов каждая), "
         "на которых основан вывод. Пустой список если сайт не открылся.\n\n"
-        "Ответ — РОВНО ОДИН JSON-объект, без markdown-блоков и комментариев:\n"
+        "Ответ — РОВНО ОДИН JSON-объект, без markdown-блоков и комментариев.\n"
+        "Пример формата (значения подставь свои — НЕ копируй буквально):\n"
         "{\n"
-        '  "site_summary": "...",\n'
-        '  "network_type": "hq|branch|independent",\n'
+        '  "site_summary": "Компания N делает то-то и то-то.",\n'
+        '  "network_type": "hq",\n'
         '  "branch_of_name": null,\n'
         '  "is_matched": true,\n'
         '  "confidence": 0.85,\n'
-        '  "evidence": ["...", "..."]\n'
+        '  "evidence": ["Цитата с сайта"]\n'
         "}\n"
     )

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+from backend.agents.site_reality.niche_descriptions import NICHE_DESCRIPTIONS
 from backend.agents.site_reality.prompts import (
     SITE_REALITY_PROMPT_VERSION,
     build_prompt,
@@ -24,8 +25,9 @@ def test_build_prompt_contains_all_required_fields() -> None:
     assert "АО Юр-Эксперт" in p
     assert "7707083893" in p
     assert "https://urexpert.example" in p
-    # iz NICHE_DESCRIPTIONS["legal"] -- proverka chto opisanie nishi vstavleno
-    assert "Юридические" in p
+    # Polnoe opisanie nishi vstavleno (update-proof: pri pravke teksta opisaniya
+    # test ne lomaetsya, esli kontrakt build_prompt sokhranyaetsya).
+    assert NICHE_DESCRIPTIONS["legal"] in p
     # JSON-skeleton dolzhen byt' (model' otvechaet strogo JSON-om)
     assert '"site_summary"' in p
     assert '"network_type"' in p
