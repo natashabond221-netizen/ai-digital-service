@@ -82,7 +82,7 @@ LLM_SKIP_THRESHOLD = 30
 # v10.0 (2026-05-22): niche routing вынесен в backend.services.niche_router;
 # VALID_PACKAGES — единый источник истины из niche_router; _validate_verdict_payload
 # теперь требует `name` как обязательный параметр (без дефолта = None).
-PAIN_MAPPER_VERSION = "v10.2"
+PAIN_MAPPER_VERSION = "v10.3"
 DEFAULT_TOP_N = 5
 DEFAULT_CONCURRENCY = 2
 LLM_TASK_TYPE = "analyst"
