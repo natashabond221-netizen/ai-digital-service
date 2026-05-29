@@ -17,8 +17,10 @@ def test_niche_descriptions_covers_all_hunter_presets() -> None:
 
 
 def test_niche_descriptions_are_non_empty_russian() -> None:
+    """Strakhovka ot urezannykh opisaniy ("Юристы.") i ot ASCII-only zaglushek."""
     for niche, descr in NICHE_DESCRIPTIONS.items():
-        assert len(descr) >= 40, f"opisanie '{niche}' slishkom korotkoe"
+        # 80 simvolov -- minimum dlya osmyslennykh 1-2 predlozheniy na russkom.
+        assert len(descr) >= 80, f"opisanie '{niche}' slishkom korotkoe ({len(descr)} simv)"
         # Prostoy chek na kirillitsu (ne ASCII-only)
         assert any("а" <= ch <= "я" or ch == "ё" for ch in descr.lower()), (
             f"opisanie '{niche}' ne na russkom"
@@ -28,9 +30,12 @@ def test_niche_descriptions_are_non_empty_russian() -> None:
 @pytest.mark.parametrize(
     "niche,keywords",
     [
-        ("auto_service", ["сервис", "ремонт", "автомобил", "СТО"]),
+        # Klyuchevye slova: kazhdoe DOLZHNO fakticheski vstrechat'sya v sootvetstvuyushchem
+        # opisanii. Esli pri pravke teksta opisaniya kakoe-to slovo isk'lyucheno --
+        # zameni ego zdes', inache "dead keyword" budet prikryvat' realnyy regress.
+        ("auto_service", ["сервис", "ремонт", "автомобил", "шиномонтаж"]),
         ("furniture", ["мебел", "произв", "корпусн", "мягк"]),
-        ("legal", ["юр", "право", "адвокат", "договор"]),
+        ("legal", ["юр", "право", "суд", "договор"]),
         ("wholesale", ["опт", "снабжен", "поставщик", "торгов"]),
         ("manufacturing", ["производ", "цех", "матери", "склад"]),
     ],
