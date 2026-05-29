@@ -82,6 +82,9 @@ def test_v103_branch_office_replaces_niche_block() -> None:
         or "коллегам" in p.lower()
         or "головн" in p.lower()
     )
+    # Standartnyy niche-blok DOLZHEN otsutstvovat' -- zashchita ot regressii
+    # esli if/else mutual-exclusion sluchayno slomayetsya pravkoy.
+    assert "НИША АДРЕСАТА" not in p
 
 
 def test_v103_fail_soft_when_no_site_reality_block() -> None:
