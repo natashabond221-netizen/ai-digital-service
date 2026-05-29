@@ -18,8 +18,11 @@ import re
 from loguru import logger
 from pydantic import ValidationError
 
-from backend.agents.site_reality import MIN_SUMMARY_LEN
 from backend.agents.site_reality.models import SiteRealityResult, _RealityRaw
+
+# Minimum site_summary length (characters) to consider the response usable.
+# Must match backend.agents.site_reality.MIN_SUMMARY_LEN.
+MIN_SUMMARY_LEN = 30
 
 _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
 
