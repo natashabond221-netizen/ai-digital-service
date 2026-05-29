@@ -22,7 +22,7 @@ class SiteRealityResult:
 
     inn: str
     site_summary: str | None
-    network_type: str | None  # "hq" | "branch" | "independent" | None
+    network_type: Literal["hq", "branch", "independent"] | None
     is_matched: bool | None
     confidence: float  # 0.0..1.0
     branch_of_name: str | None
@@ -30,6 +30,15 @@ class SiteRealityResult:
     skip_reason: str | None  # None pri uspekhe
     elapsed_ms: int
     prompt_version: str
+
+    def __post_init__(self) -> None:
+        # Invariant: is_matched=None vsegda paritsya so skip_reason != None.
+        # Bez etogo final_stage_decision ne smozhet otlichit' "skip / fail-soft"
+        # ot "model' otvetila no my ne ponyali" -- a pravila #3-#7 raznye.
+        if self.is_matched is None and not self.skip_reason:
+            raise ValueError(
+                "is_matched=None trebuet skip_reason != None"
+            )
 
     def to_enrichment_dict(self) -> dict[str, Any]:
         return {
