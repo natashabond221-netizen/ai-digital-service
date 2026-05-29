@@ -24,7 +24,8 @@ API_BASE = os.environ.get("AIDS_API_BASE", "http://127.0.0.1:8001")
 TIMEOUT_S = 15.0
 
 LEAD_STAGES = (
-    "discovered", "rejected_by_icp", "low_contact_quality", "enriched", "qualified",
+    "discovered", "rejected_by_icp", "low_contact_quality", "reality_check_failed",
+    "enriched", "qualified",
     "pitched", "approved", "sent", "replied_warm", "replied_hot",
     "demo_viewed", "meeting_requested", "briefed", "under_qualified",
     "pending_review", "won", "lost", "unsubscribed",
@@ -433,6 +434,45 @@ def render_inbox() -> None:
                 f"Боли: {pains_inline}"
             )
 
+        # ── Site Reality Check (Sprint 15) ────────────────────────────────
+        # Если Reality Check отработал по этому лиду — показываем блок
+        # «Деятельность по сайту + Соответствие нише + Тип организации».
+        # Renderim dlya VSEKH stadii, ne tol'ko karantina -- eto kontekst dlya
+        # menedzhera v lyubom sluchaye (poleznо v DISCOVERED tozhe).
+        site_reality = (footprint.get("enrichment") or {}).get("site_reality") or {} if "footprint" in dir() else {}
+        if site_reality and site_reality.get("site_summary"):
+            with st.expander("🌐 Site Reality Check", expanded=False):
+                st.markdown(f"**Деятельность по сайту:**\n\n{site_reality['site_summary']}")
+
+                nt = site_reality.get("network_type")
+                if nt == "branch":
+                    branch = site_reality.get("branch_of_name") or "крупной сети"
+                    st.markdown(f"🌿 **Филиал** сети «{branch}»")
+                elif nt == "hq":
+                    st.markdown("🏢 **Головной офис / самостоятельная компания**")
+                elif nt == "independent":
+                    st.markdown("🏪 **Независимая компания**")
+
+                is_matched = site_reality.get("is_matched")
+                conf = site_reality.get("confidence", 0.0) or 0.0
+                if is_matched is True:
+                    st.markdown(f"✅ **Соответствие нише:** matched ({conf:.2f})")
+                elif is_matched is False and conf >= 0.7:
+                    st.markdown(f"❌ **Соответствие нише:** mismatch ({conf:.2f}) — REALITY_CHECK_FAILED")
+                elif is_matched is False:
+                    st.markdown(f"⚠️ **Соответствие нише:** low confidence ({conf:.2f}) — ручная проверка")
+
+                evidence = site_reality.get("evidence") or []
+                if evidence:
+                    st.markdown("**Цитаты с сайта:**")
+                    for q in evidence[:3]:
+                        st.markdown(f'- _"{q}"_')
+
+                # Footer: skip_reason / prompt_version dlya debug
+                skip_reason = site_reality.get("skip_reason")
+                if skip_reason:
+                    st.caption(f"⚙️ skip_reason: `{skip_reason}` · prompt: `{site_reality.get('prompt_version', '—')}`")
+
         # ── Карантин low_contact_quality (Sprint 14) ──────────────────────
         # Лид найден, но email мусорный (info@) — Hunter положил его в карантин,
         # вместо того чтобы сохранить как DISCOVERED. Менеджер вручную решает:
@@ -491,6 +531,56 @@ def render_inbox() -> None:
                 if st.button(
                     "🗑 Отбросить",
                     key=f"promote_reject_{q_inn}",
+                    use_container_width=True,
+                ):
+                    try:
+                        _api_post(
+                            f"/leads/{q_inn}/promote",
+                            {"to_stage": "rejected_by_icp"},
+                        )
+                        st.cache_data.clear()
+                        st.success("Лид отброшен → REJECTED_BY_ICP")
+                        st.rerun()
+                    except httpx.HTTPError as e:
+                        st.error(f"Не удалось отбросить: {e}")
+
+        # ── Карантин reality_check_failed (Sprint 15) ─────────────────────
+        # Лид найден с валидным контактом, но сайт не соответствует niche-пресету
+        # (confidence ≥ 0.7). Менеджер решает: подтвердить (вывести в DISCOVERED)
+        # или отбросить. Кнопка Promote использует тот же endpoint что Sprint 14.
+        if selected_row["stage"] == "reality_check_failed":
+            q_inn = selected_row["inn"]
+            sr_block = (footprint.get("enrichment") or {}).get("site_reality") or {} if "footprint" in dir() else {}
+            st.warning(
+                f"🔒 **Карантин reality_check_failed** · "
+                f"is_matched: `{sr_block.get('is_matched')}` · "
+                f"confidence: `{sr_block.get('confidence', 0.0):.2f}` · "
+                f"network: `{sr_block.get('network_type') or '—'}`"
+            )
+            st.caption(
+                "Сайт не соответствует нише пресета по семантическому анализу. "
+                "Если менеджер не согласен — подтвердить через Promote."
+            )
+
+            col_promote, col_reject = st.columns(2)
+            with col_promote:
+                if st.button(
+                    "✅ Подтвердить → DISCOVERED",
+                    key=f"promote_reality_ok_{q_inn}",
+                    type="primary",
+                    use_container_width=True,
+                ):
+                    try:
+                        _api_post(f"/leads/{q_inn}/promote", {"to_stage": "discovered"})
+                        st.cache_data.clear()
+                        st.success("Лид выведен из карантина → DISCOVERED")
+                        st.rerun()
+                    except httpx.HTTPError as e:
+                        st.error(f"Не удалось подтвердить: {e}")
+            with col_reject:
+                if st.button(
+                    "🗑 Отбросить",
+                    key=f"promote_reality_reject_{q_inn}",
                     use_container_width=True,
                 ):
                     try:
