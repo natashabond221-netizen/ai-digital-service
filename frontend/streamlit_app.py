@@ -437,8 +437,8 @@ def render_inbox() -> None:
         # ── Site Reality Check (Sprint 15) ────────────────────────────────
         # Если Reality Check отработал по этому лиду — показываем блок
         # «Деятельность по сайту + Соответствие нише + Тип организации».
-        # Renderim dlya VSEKH stadii, ne tol'ko karantina -- eto kontekst dlya
-        # menedzhera v lyubom sluchaye (poleznо v DISCOVERED tozhe).
+        # Рендерим для ВСЕХ стадий, не только карантина — это контекст для
+        # менеджера в любом случае (полезен в DISCOVERED тоже).
         site_reality = (footprint.get("enrichment") or {}).get("site_reality") or {} if "footprint" in dir() else {}
         if site_reality and site_reality.get("site_summary"):
             with st.expander("🌐 Site Reality Check", expanded=False):
@@ -554,7 +554,7 @@ def render_inbox() -> None:
             st.warning(
                 f"🔒 **Карантин reality_check_failed** · "
                 f"is_matched: `{sr_block.get('is_matched')}` · "
-                f"confidence: `{sr_block.get('confidence', 0.0):.2f}` · "
+                f"confidence: `{(sr_block.get('confidence') or 0.0):.2f}` · "
                 f"network: `{sr_block.get('network_type') or '—'}`"
             )
             st.caption(
