@@ -700,13 +700,11 @@ async def _process_one(
             and reality_result.confidence < settings.site_reality_confidence_threshold
         ):
             stats.low_confidence_count += 1
-    elif (
-        settings.site_reality_enabled
-        and effective_niche is not None
-        and not contact_result.is_low_quality
-        and contact_result.website is None
-    ):
-        # Пропуск только из-за отсутствия website
+    elif settings.site_reality_enabled and not contact_result.is_low_quality:
+        # Reality Check propushchen ne iz-za kill-switch i ne iz-za info@-karantina.
+        # Prichiny: net website ILI OKVED ne mappilsya na niche-preset.
+        # V oboikh sluchayakh nuzhno schitat' v skipped -- inache "called + skipped"
+        # ne sxodyatsya s populyatsiey post-contact_finder lidov.
         stats.site_reality_skipped += 1
 
     # --- Final stage decision ---

@@ -224,6 +224,7 @@ def test_reality_skipped_when_no_website():
                     ))
 
     assert stats.site_reality_called == 0
+    assert stats.site_reality_skipped == 1  # propusk iz-za website=None
     mock_reality.assert_not_called()
 
 
@@ -313,3 +314,42 @@ def test_reality_branch_goes_to_discovered_and_increments_counter():
     _, kwargs = mock_upsert.call_args
     from backend.db.models import LeadStage
     assert kwargs.get("target_stage") == LeadStage.DISCOVERED
+
+
+def test_reality_perplexity_error_falls_through_to_discovered():
+    """Fail-soft kontrakt: Perplexity upal -> SiteRealityResult so skip_reason,
+    stadia DISCOVERED (rule 4 v final_stage_decision), site_reality_failed++.
+
+    Voronka NE blokiruetsya iz-za LLM-sboya -- eto klyuchevoy invariant Sprint 15.
+    """
+    from backend.agents.hunter.runner import HunterStats
+    stats = HunterStats()
+    contact = _good_contact(website="https://example.ru")
+
+    with patch("backend.agents.hunter.runner._extract_lead_from_dadata",
+               return_value={"inn": "7707083893", "name": "OOO Test", "okved": "69.10"}), \
+         patch("backend.agents.hunter.runner.passes_icp",
+               return_value=type("D", (), {"passed": True, "reasons": []})()), \
+         patch("backend.agents.hunter.runner._check_already_contacted", return_value=False), \
+         patch("backend.agents.hunter.runner.contact_finder.find_contacts",
+               new=AsyncMock(return_value=contact)), \
+         patch("backend.agents.hunter.runner._upsert_lead") as mock_upsert, \
+         patch("backend.agents.hunter.runner.check_site_reality",
+               new=AsyncMock(return_value=_failed_reality(reason="perplexity_error"))):
+        asyncio.run(__import__("backend.agents.hunter.runner", fromlist=["_process_one"])
+                    ._process_one(
+                        {"data": {"inn": "7707083893"}},
+                        client=AsyncMock(), thresholds=None, stats=stats, enrich=False,
+                    ))
+
+    # Vyzov byl, no LLM upal -- failed++, ne succeeded.
+    assert stats.site_reality_called == 1
+    assert stats.site_reality_failed == 1
+    assert stats.site_reality_succeeded == 0
+    assert stats.reality_check_failed_count == 0  # NE v karantin -- fail-soft v DISCOVERED
+    _, kwargs = mock_upsert.call_args
+    from backend.db.models import LeadStage
+    assert kwargs.get("target_stage") == LeadStage.DISCOVERED
+    # Blob s skip_reason vsё ravno popadaet v enrichment (dlya Inbox-aydita).
+    assert kwargs.get("site_reality_blob") is not None
+    assert kwargs.get("site_reality_blob")["skip_reason"] == "perplexity_error"

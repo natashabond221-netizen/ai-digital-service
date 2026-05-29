@@ -86,9 +86,12 @@ def niche_key_for_okved(okved: str | None) -> str | None:
             if okved == prefix:
                 return p["key"]
             # Podderzka iyerarkhii OKVEDov:
-            # "25" -> "25.11" (cherez tochku), "46.4" -> "46.41" (priamoe prodolzhenie)
+            # "25" -> "25.11" (cherez tochku), "46.4" -> "46.41" (priamoe prodolzhenie).
+            # NB: digit-prodolzhenie razresheno tol'ko esli v prefixe uzhe est'
+            # tochka -- inache "25" + "1" = "251" lozhno matchitsya na "manufacturing".
             if okved.startswith(prefix) and len(okved) > len(prefix):
                 next_char = okved[len(prefix)]
-                if next_char == "." or next_char in "0123456789":
+                has_dot_in_prefix = "." in prefix
+                if next_char == "." or (next_char.isdigit() and has_dot_in_prefix):
                     return p["key"]
     return None
