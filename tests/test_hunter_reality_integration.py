@@ -353,3 +353,80 @@ def test_reality_perplexity_error_falls_through_to_discovered():
     # Blob s skip_reason vsё ravno popadaet v enrichment (dlya Inbox-aydita).
     assert kwargs.get("site_reality_blob") is not None
     assert kwargs.get("site_reality_blob")["skip_reason"] == "perplexity_error"
+
+
+# ---------------------------------------------------------------- Sprint 15.1
+# email-domain fallback для website
+
+def test_website_fallback_from_corporate_email_when_no_site():
+    """contact_finder не нашёл сайт, но email корпоративный ->
+    website выводится из домена и попадает в _upsert_lead."""
+    from backend.agents.hunter.runner import HunterStats
+    from backend.agents.hunter.contact_finder import ContactSearchResult
+    from backend.agents.hunter.email_classifier import EmailClass
+    stats = HunterStats()
+    contact = ContactSearchResult(
+        inn="7707083893",
+        chosen_email="ekbsales@fiera.ru",
+        chosen_class=EmailClass.ROLE_WARM,
+        is_low_quality=False,
+        email_source="dadata",
+        website=None,
+    )
+
+    with patch("backend.agents.hunter.runner._extract_lead_from_dadata",
+               return_value={"inn": "7707083893", "name": "OOO Test", "okved": "69.10", "website": None}), \
+         patch("backend.agents.hunter.runner.passes_icp",
+               return_value=type("D", (), {"passed": True, "reasons": []})()), \
+         patch("backend.agents.hunter.runner._check_already_contacted", return_value=False), \
+         patch("backend.agents.hunter.runner.contact_finder.find_contacts",
+               new=AsyncMock(return_value=contact)), \
+         patch("backend.agents.hunter.runner._upsert_lead") as mock_upsert, \
+         patch("backend.agents.hunter.runner.check_site_reality",
+               new=AsyncMock(return_value=_reality_match())) as mock_reality:
+        asyncio.run(__import__("backend.agents.hunter.runner", fromlist=["_process_one"])
+                    ._process_one(
+                        {"data": {"inn": "7707083893"}},
+                        client=AsyncMock(), thresholds=None, stats=stats, enrich=False,
+                    ))
+
+    # website выведен из email и долетел до upsert.
+    lead_arg = mock_upsert.call_args[0][0]
+    assert lead_arg["website"] == "https://fiera.ru"
+    # Reality НЕ запускается: fallback-домен живьём не проверяли (Reality читает contact_result.website).
+    mock_reality.assert_not_called()
+
+
+def test_no_website_fallback_for_freemail_email():
+    """Если email на freemail-домене — website НЕ выводим (это личная почта)."""
+    from backend.agents.hunter.runner import HunterStats
+    from backend.agents.hunter.contact_finder import ContactSearchResult
+    from backend.agents.hunter.email_classifier import EmailClass
+    stats = HunterStats()
+    contact = ContactSearchResult(
+        inn="7707083893",
+        chosen_email="ivanov@mail.ru",
+        chosen_class=EmailClass.PERSONAL,
+        is_low_quality=False,
+        email_source="dadata",
+        website=None,
+    )
+
+    with patch("backend.agents.hunter.runner._extract_lead_from_dadata",
+               return_value={"inn": "7707083893", "name": "OOO Test", "okved": "69.10", "website": None}), \
+         patch("backend.agents.hunter.runner.passes_icp",
+               return_value=type("D", (), {"passed": True, "reasons": []})()), \
+         patch("backend.agents.hunter.runner._check_already_contacted", return_value=False), \
+         patch("backend.agents.hunter.runner.contact_finder.find_contacts",
+               new=AsyncMock(return_value=contact)), \
+         patch("backend.agents.hunter.runner._upsert_lead") as mock_upsert, \
+         patch("backend.agents.hunter.runner.check_site_reality",
+               new=AsyncMock(return_value=_reality_match())):
+        asyncio.run(__import__("backend.agents.hunter.runner", fromlist=["_process_one"])
+                    ._process_one(
+                        {"data": {"inn": "7707083893"}},
+                        client=AsyncMock(), thresholds=None, stats=stats, enrich=False,
+                    ))
+
+    lead_arg = mock_upsert.call_args[0][0]
+    assert lead_arg.get("website") is None

@@ -359,6 +359,14 @@ def render_inbox() -> None:
         hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
+        column_config={
+            # website хранится как https://домен — показываем кликабельным,
+            # в ячейке только домен (display_text вытаскивает его регуляркой).
+            "website": st.column_config.LinkColumn(
+                "website",
+                display_text=r"https?://(.*)",
+            ),
+        },
     )
 
     sel_rows = selected.selection.get("rows", []) if hasattr(selected, "selection") else []

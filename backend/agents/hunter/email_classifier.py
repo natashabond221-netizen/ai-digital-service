@@ -65,6 +65,26 @@ def _local_and_domain(email: str) -> tuple[str, str]:
     return local, domain
 
 
+def website_from_email(email: str | None) -> str | None:
+    """Выводит website компании из корпоративного email (Sprint 15.1 fallback).
+
+    Используется когда contact_finder не нашёл сайт: ekbsales@fiera.ru -> https://fiera.ru.
+    Freemail-провайдеры (gmail.com, mail.ru и т.п.) — личная почта, не сайт; возвращаем None.
+
+    Args:
+        email: Адрес для извлечения домена. Пустой/без @/не-строка -> None.
+
+    Returns:
+        URL вида https://<домен> или None, если домен публичный либо email невалиден.
+    """
+    if not email or not isinstance(email, str):
+        return None
+    _, domain = _local_and_domain(email)
+    if not domain or domain in PUBLIC_PROVIDERS:
+        return None
+    return f"https://{domain}"
+
+
 def classify_email(email: str) -> EmailClassification:
     """Классифицирует один email по качеству контакта.
 

@@ -243,3 +243,70 @@ def test_upsert_fills_contacts_when_were_null(engine_with_schema):
         assert lead.email == "info@test.ru"
         # source остаётся 'manual' (не трогаем при upsert).
         assert lead.source == "manual"
+
+
+def test_upsert_fills_website_when_was_null(engine_with_schema):
+    """Sprint 15.1 — website пишется в БД, если был NULL.
+
+    Техдолг Sprint 14: _upsert_lead игнорировал lead['website'].
+    """
+    engine, Session_ = engine_with_schema
+    with Session_() as db:
+        new_job_id = _hunter_job_row(db)
+        db.add(Lead(
+            inn="5904370029",
+            name="ООО Тест",
+            stage=LeadStage.DISCOVERED,
+            is_potential_reseller=False,
+            features={},
+            enrichment={},
+            website=None,
+            source="manual",
+            source_run_id=None,
+        ))
+        db.commit()
+
+    payload = _dadata_lead_payload()
+    payload["website"] = "https://fiera.ru"
+    _upsert_lead(
+        lead=payload,
+        decision=_passed_decision(),
+        features={},
+        job_id=new_job_id,
+    )
+
+    with Session_() as db:
+        lead = db.get(Lead, "5904370029")
+        assert lead.website == "https://fiera.ru"
+
+
+def test_upsert_does_not_overwrite_website_when_already_filled(engine_with_schema):
+    """Если website уже заполнен — повторный прогон (в т.ч. email-fallback) не затирает."""
+    engine, Session_ = engine_with_schema
+    with Session_() as db:
+        new_job_id = _hunter_job_row(db)
+        db.add(Lead(
+            inn="5904370029",
+            name="ООО Тест",
+            stage=LeadStage.DISCOVERED,
+            is_potential_reseller=False,
+            features={},
+            enrichment={},
+            website="https://real-site.ru",
+            source="hunter:dadata",
+            source_run_id=None,
+        ))
+        db.commit()
+
+    payload = _dadata_lead_payload()
+    payload["website"] = "https://fiera.ru"  # например, выведено из домена email
+    _upsert_lead(
+        lead=payload,
+        decision=_passed_decision(),
+        features={},
+        job_id=new_job_id,
+    )
+
+    with Session_() as db:
+        lead = db.get(Lead, "5904370029")
+        assert lead.website == "https://real-site.ru", "настоящий сайт не должен затираться"

@@ -61,3 +61,23 @@ def test_classify_all_empty_returns_none():
     res = classify_all([])
     assert res.chosen_email is None
     assert res.chosen_class is None
+
+
+# --- Sprint 15.1: website_from_email fallback ---
+
+@pytest.mark.parametrize("email,expected", [
+    ("ekbsales@fiera.ru", "https://fiera.ru"),
+    ("info@company.ru", "https://company.ru"),
+    ("a.petrov@sub.domain.com", "https://sub.domain.com"),
+    # freemail-провайдеры -> не сайт компании
+    ("ivanov@gmail.com", None),
+    ("petrov@mail.ru", None),
+    ("user@yandex.ru", None),
+    # мусор -> None
+    ("", None),
+    ("no-at-sign", None),
+    (None, None),
+])
+def test_website_from_email(email, expected):
+    from backend.agents.hunter.email_classifier import website_from_email
+    assert website_from_email(email) == expected

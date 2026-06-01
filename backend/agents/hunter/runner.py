@@ -31,6 +31,7 @@ from sqlalchemy import func, text
 
 from backend.agents.hunter import contact_finder
 from backend.agents.hunter.contact_finder import ContactSearchResult
+from backend.agents.hunter.email_classifier import website_from_email
 from backend.agents.hunter.icp_filter import FilterDecision, IcpThresholds, passes_icp
 from backend.agents.hunter.niche_presets import niche_key_for_okved
 from backend.agents.hunter.scorer import compute_score
@@ -405,6 +406,7 @@ def _upsert_lead(
         "address": lead.get("address"),
         "phone": _first_phone(lead),
         "email": _first_email(lead),
+        "website": lead.get("website"),
         "state_status": lead.get("state_status"),
         "registration_date": reg_dt,
         "fio_director": lead.get("fio_director"),
@@ -448,6 +450,7 @@ def _upsert_lead(
         only_if_null = {
             "phone": func.coalesce(Lead.phone, stmt.excluded.phone),
             "email": func.coalesce(Lead.email, stmt.excluded.email),
+            "website": func.coalesce(Lead.website, stmt.excluded.website),
             "fio_director": func.coalesce(Lead.fio_director, stmt.excluded.fio_director),
         }
 
@@ -662,6 +665,14 @@ async def _process_one(
 
     if contact_result.website:
         lead["website"] = contact_result.website
+    elif not lead.get("website"):
+        # Sprint 15.1: contact_finder не нашёл сайт — выводим из корпоративного
+        # email-домена (ekbsales@fiera.ru -> https://fiera.ru). Freemail-домены
+        # отсекаются внутри website_from_email. Site Reality НЕ запускаем: домен
+        # живьём не проверяли, Reality читает contact_result.website (остаётся None).
+        fallback_site = website_from_email(contact_result.chosen_email)
+        if fallback_site:
+            lead["website"] = fallback_site
     # _upsert_lead берёт контакт через _first_email/_first_phone (читают
     # emails_raw/phones_raw). Кладём найденный контакт туда, иначе он потеряется.
     lead["emails_raw"] = [{"value": contact_result.chosen_email}]
