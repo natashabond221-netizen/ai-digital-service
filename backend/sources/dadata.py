@@ -16,6 +16,7 @@ Async-клиент DaData для поиска юрлиц по ОКВЭД и об
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
@@ -123,12 +124,26 @@ class DaDataClient:
 
 
 _singleton: DaDataClient | None = None
+_singleton_loop: asyncio.AbstractEventLoop | None = None
 
 
 def get_dadata_client() -> DaDataClient:
-    """Lazy-singleton, читает ключ из Settings при первом обращении."""
-    global _singleton
-    if _singleton is None:
+    """Lazy-singleton, привязанный к текущему event loop.
+
+    httpx.AsyncClient держит connection pool, привязанный к event loop, в
+    котором был создан. Hunter-job запускается через asyncio.run(), который
+    закрывает loop после каждого прогона. Если бы клиент кэшировался навсегда,
+    повторный прогон в новом loop падал бы с RuntimeError('Event loop is
+    closed') / тихо возвращал 0 (Sprint 15.1 регрессия). Поэтому при смене
+    running loop пересоздаём клиента — он всегда привязан к живому loop.
+    """
+    global _singleton, _singleton_loop
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+
+    if _singleton is None or _singleton_loop is not current_loop:
         from backend.core.settings import settings
 
         if not settings.has_dadata:
@@ -137,4 +152,5 @@ def get_dadata_client() -> DaDataClient:
                 "Получить ключи: https://dadata.ru/api/find-party/"
             )
         _singleton = DaDataClient(api_key=settings.dadata_api_key)  # type: ignore[arg-type]
+        _singleton_loop = current_loop
     return _singleton
