@@ -1208,6 +1208,10 @@ def render_hunter() -> None:
         preset_options = ["— выбрать пресет —"] + [p["label"] for p in presets] + ["Свой набор ОКВЭДов"]
         chosen_label = st.selectbox("Ниша", preset_options, key="hunter_preset_choice")
 
+        # niche_preset_key пробрасываем в /hunter/run, чтобы _process_one знал
+        # niche для Site Reality Check (Sprint 15). При "Свой набор" key=None —
+        # тогда Hunter авто-выводит niche из ОКВЭДа через niche_key_for_okved.
+        niche_preset_key: str | None = None
         if chosen_label == "— выбрать пресет —":
             okveds_input: list[str] = []
         elif chosen_label == "Свой набор ОКВЭДов":
@@ -1216,6 +1220,7 @@ def render_hunter() -> None:
         else:
             chosen_preset = next(p for p in presets if p["label"] == chosen_label)
             okveds_input = chosen_preset["okveds"]
+            niche_preset_key = chosen_preset["key"]
             st.caption(f"ОКВЭДы: {', '.join(okveds_input)} · {chosen_preset['description']}")
 
         regions = _api_get("/hunter/regions") or []
@@ -1246,6 +1251,7 @@ def render_hunter() -> None:
                 "region_kladr": region_kladr,
                 "count_per_okved": int(count),
                 "enrich": enrich,
+                "niche_preset_key": niche_preset_key,
             })
             if resp and "job_id" in resp:
                 st.session_state["hunter_active_job_id"] = resp["job_id"]
