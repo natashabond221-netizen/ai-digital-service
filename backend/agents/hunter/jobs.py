@@ -30,6 +30,14 @@ def _stats_to_dict(stats: HunterStats) -> dict[str, Any]:
         "enriched": stats.enriched,
         "already_contacted_skipped": stats.already_contacted_skipped,
         "rejection_reasons": dict(stats.rejection_reasons),
+        # Sprint 15 telemetry Reality Check (см. spec §8).
+        "site_reality_called": stats.site_reality_called,
+        "site_reality_succeeded": stats.site_reality_succeeded,
+        "site_reality_skipped": stats.site_reality_skipped,
+        "site_reality_failed": stats.site_reality_failed,
+        "reality_check_failed_count": stats.reality_check_failed_count,
+        "branch_detected_count": stats.branch_detected_count,
+        "low_confidence_count": stats.low_confidence_count,
     }
 
 
