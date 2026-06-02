@@ -101,3 +101,14 @@ def test_briefer_seller_hot_when_no_monitoring():
     assert cold["recommended_package"] == "Авто-Селлер"
     # острая боль даёт больший балл, чем слабая
     assert hot_score > cold["score"]
+
+
+def test_pricing_has_seller_package():
+    import yaml
+    import pathlib
+    p = pathlib.Path(__file__).resolve().parent.parent / "backend" / "config" / "pricing.yaml"
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    assert "Авто-Селлер" in data["packages"]
+    pkg = data["packages"]["Авто-Селлер"]
+    assert pkg["base_price"] == 250000
+    assert pkg["duration_weeks"] == 6
