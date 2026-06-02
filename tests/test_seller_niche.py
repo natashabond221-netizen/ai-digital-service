@@ -37,3 +37,32 @@ def test_seller_rejected_under_1_year():
     # ~0.5 года: даже для seller отсекается
     lead = _seller_lead("2025-12-01")
     assert passes_icp(lead, IcpThresholds(), niche_preset_key="marketplace_seller").passed is False
+
+
+def test_process_one_passes_niche_key_to_icp():
+    """_process_one должен пробросить niche_preset_key в passes_icp."""
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+    from backend.agents.hunter import runner
+    from backend.agents.hunter.runner import HunterStats
+    from backend.agents.hunter.icp_filter import FilterDecision
+
+    lead = {"inn": "1234567890", "name": "ООО Селлер", "okved": "47.91.2",
+            "state_status": "ACTIVE", "registration_date_iso": "2024-12-01",
+            "revenue_rub": None, "employees": None}
+
+    captured = {}
+    def fake_passes_icp(l, thresholds=None, niche_preset_key=None):
+        captured["niche_preset_key"] = niche_preset_key
+        return FilterDecision.reject("stub")  # reject → ранний выход, contact_finder не зовём
+
+    with patch("backend.agents.hunter.runner._extract_lead_from_dadata", return_value=lead), \
+         patch("backend.agents.hunter.runner._check_already_contacted", return_value=False), \
+         patch("backend.agents.hunter.runner.passes_icp", side_effect=fake_passes_icp), \
+         patch("backend.agents.hunter.runner._upsert_lead"):
+        asyncio.run(runner._process_one(
+            {"data": {"inn": "1234567890"}}, client=AsyncMock(), thresholds=None,
+            stats=HunterStats(), enrich=False, niche_preset_key="marketplace_seller",
+        ))
+
+    assert captured["niche_preset_key"] == "marketplace_seller"
