@@ -113,7 +113,7 @@ def _extract_submission(data: dict[str, Any]) -> dict[str, Any]:
     wants_meeting = str(data.get("wants_meeting", "")).lower() in ("1", "true", "yes", "on")
 
     niche_type = (data.get("type") or "").strip().lower() or None
-    if niche_type not in (None, "manufacturing", "legal", "wholesale", "services"):
+    if niche_type not in (None, "manufacturing", "legal", "wholesale", "services", "seller"):
         niche_type = None
 
     # computed_roi_rub приходит из Tilda-калькулятора, число в рублях.
@@ -637,7 +637,7 @@ def _extract_audit_submission(
 
     niche_type = (data.get("type") or "").strip().lower() or None
     # whitelist — чтобы случайный мусор не попал в скоринг
-    if niche_type not in (None, "manufacturing", "legal", "wholesale", "services"):
+    if niche_type not in (None, "manufacturing", "legal", "wholesale", "services", "seller"):
         niche_type = None
 
     SERVICE_KEYS = {

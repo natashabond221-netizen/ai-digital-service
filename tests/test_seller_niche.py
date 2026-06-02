@@ -1,8 +1,93 @@
-"""Sprint 15.x — ниша «Авто-Селлер» (47.91): preset, niche_key_for_okved, ICP-возраст, pain-mapper, briefer, pricing."""
+"""Sprint 15.x — ниша «Авто-Селлер» (47.91): preset, niche_key_for_okved, ICP-возраст, pain-mapper, briefer, pricing.
+
+Task 9 (feat/marketplace-seller-niche): webhook whitelist — "seller" должен проходить
+валидацию в _extract_submission (ROI-webhook) и _extract_audit_submission (Audit-webhook),
+а не занулять niche_type.
+"""
 from __future__ import annotations
 
 from backend.agents.hunter.niche_presets import NICHE_PRESETS, niche_key_for_okved
 from backend.agents.hunter.icp_filter import passes_icp, IcpThresholds
+
+
+# ============================================================
+# Task 9: whitelist "seller" в обоих парсерах payload
+# ============================================================
+
+
+def _make_roi_data(niche: str) -> dict:
+    """Минимальный payload ROI-формы с заданной нишей."""
+    return {
+        "inn": "1234567890",
+        "type": niche,
+        "submitted_at": "2026-06-02T10:00:00+00:00",
+    }
+
+
+def _make_audit_data(niche: str) -> dict:
+    """Минимальный payload Audit-формы с заданной нишей."""
+    return {
+        "utm_inn": "1234567890",
+        "type": niche,
+        "submitted_at": "2026-06-02T10:00:00+00:00",
+    }
+
+
+def test_extract_submission_seller_not_nulled():
+    """_extract_submission: niche_type='seller' должен оставаться 'seller', не None.
+
+    До фикса Task 9 whitelist не содержал 'seller' → niche_type обнулялся.
+    """
+    from backend.api.webhooks import _extract_submission
+
+    result = _extract_submission(_make_roi_data("seller"))
+    assert result["niche_type"] == "seller", (
+        f"Ожидали niche_type='seller', получили {result['niche_type']!r}. "
+        "Добавь 'seller' в whitelist _extract_submission (~строка 116 webhooks.py)."
+    )
+
+
+def test_extract_audit_submission_seller_not_nulled():
+    """_extract_audit_submission: niche_type='seller' должен оставаться 'seller', не None.
+
+    До фикса Task 9 whitelist не содержал 'seller' → niche_type обнулялся,
+    затем Audit-webhook возвращал 403 (niche_type обязателен для подписи).
+    """
+    from backend.api.webhooks import _extract_audit_submission
+
+    inn, submitted_at, raw_answers, niche_type = _extract_audit_submission(
+        _make_audit_data("seller")
+    )
+    assert niche_type == "seller", (
+        f"Ожидали niche_type='seller', получили {niche_type!r}. "
+        "Добавь 'seller' в whitelist _extract_audit_submission (~строка 640 webhooks.py)."
+    )
+
+
+def test_extract_submission_existing_niches_unaffected():
+    """Регресс: существующие ниши всё ещё проходят whitelist без изменений."""
+    from backend.api.webhooks import _extract_submission
+
+    for niche in ("manufacturing", "legal", "wholesale", "services"):
+        result = _extract_submission(_make_roi_data(niche))
+        assert result["niche_type"] == niche, f"Ниша {niche!r} неожиданно занулилась"
+
+
+def test_extract_audit_submission_existing_niches_unaffected():
+    """Регресс: существующие ниши в Audit-webhook всё ещё проходят без изменений."""
+    from backend.api.webhooks import _extract_audit_submission
+
+    for niche in ("manufacturing", "legal", "wholesale", "services"):
+        _, _, _, niche_type = _extract_audit_submission(_make_audit_data(niche))
+        assert niche_type == niche, f"Ниша {niche!r} неожиданно занулилась в audit"
+
+
+def test_extract_submission_garbage_niche_still_nulled():
+    """Мусорные типы ниш по-прежнему зануляются (whitelist продолжает работать)."""
+    from backend.api.webhooks import _extract_submission
+
+    result = _extract_submission(_make_roi_data("хакер"))
+    assert result["niche_type"] is None
 
 
 def test_seller_preset_exists():
