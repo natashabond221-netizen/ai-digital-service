@@ -24,6 +24,7 @@ VALID_PACKAGES = (
     "Авто-Сервис",
     "Авто-Пилорама",
     "Авто-Бухгалтер",
+    "Авто-Селлер",
 )
 
 
@@ -36,6 +37,7 @@ class NicheClassification:
         routing_path: Какой шаг сработал. Один из:
             `exact_70_22_legal`, `exact_70_22_holding`,
             `exact_69_10_legal`, `exact_69_20_accountant`,
+            `exact_47_91_seller`,
             `class`, `keyword`, `fallback`.
         keyword_matched: Какое слово в `name` сработало (только для
             `routing_path == "keyword"`, иначе None).
@@ -143,6 +145,13 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
         return NicheClassification("Авто-Юрист", "exact_69_10_legal")
     if prefix_5 == "69.20":
         return NicheClassification("Авто-Бухгалтер", "exact_69_20_accountant")
+
+    # 47.91 «розничная торговля через интернет» (включая подкоды
+    # 47.91.1/.2/.3) → Селлер маркетплейсов. Префикс, НЕ ==: в реестре
+    # почти всегда детальный подкод. startswith не зацепит 47.11/47.71
+    # (офлайн-розница), т.к. те не начинаются на "47.91".
+    if okved_norm.startswith("47.91"):
+        return NicheClassification("Авто-Селлер", "exact_47_91_seller")
 
     # --- Step 2: CLASS ---
     okved_class = okved_norm.split(".", 1)[0]

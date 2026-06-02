@@ -59,13 +59,15 @@ NICHE_MANUFACTURING = "manufacturing"
 NICHE_LEGAL = "legal"
 NICHE_WHOLESALE = "wholesale"
 NICHE_SERVICES = "services"
-VALID_NICHE_TYPES = (NICHE_MANUFACTURING, NICHE_LEGAL, NICHE_WHOLESALE, NICHE_SERVICES)
+NICHE_SELLER = "seller"
+VALID_NICHE_TYPES = (NICHE_MANUFACTURING, NICHE_LEGAL, NICHE_WHOLESALE, NICHE_SERVICES, NICHE_SELLER)
 
 # Пакеты — должны совпадать с pain_mapper.runner.VALID_PACKAGES.
 PKG_SALES = "Авто-Сейлз"
 PKG_LEGAL = "Авто-Юрист"
 PKG_SERVICE = "Авто-Сервис"
 PKG_WAREHOUSE = "Авто-Пилорама"
+PKG_SELLER = "Авто-Селлер"
 
 # Стадии, выше которых не понижаем при поступлении аудита.
 # Если лид уже WON/LOST/UNSUBSCRIBED — submission записываем, стадию не трогаем.
@@ -583,6 +585,73 @@ def _calculate_score_services(answers: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+# ─── _calculate_score_seller ──────────────────────────────────────────────
+
+def _calculate_score_seller(answers: dict[str, Any]) -> dict[str, Any]:
+    """Ветка seller (47.91, маркетплейсы) — пакет Авто-Селлер.
+
+    Ожидаемые ключи (см. NICHE_QUESTIONS['seller']):
+        qsl1_marketplaces       — str (Wildberries / Ozon / несколько)
+        qsl2_card_count         — int (кол-во активных SKU)
+        qsl3_price_check        — str (никак / вручную / через сервис)
+        qsl4_lost_positions     — str (ежедневно / иногда / не отслеживаю)
+        qsl5_revenue_mp         — int (выручка с маркетплейсов, руб/мес)
+    """
+    score = 0
+    pains: list[tuple[int, str | None, str]] = []
+    urgency = "low"
+
+    marketplaces = str(answers.get("qsl1_marketplaces") or "").lower()
+    card_count = _parse_number(answers.get("qsl2_card_count"))
+    price_check = str(answers.get("qsl3_price_check") or "").lower()
+    lost_positions = str(answers.get("qsl4_lost_positions") or "").lower()
+    revenue_mp = _parse_number(answers.get("qsl5_revenue_mp"))
+
+    # qsl3 — мониторинг цен конкурентов
+    if "никак" in price_check or price_check in {"", "нет"}:
+        score += 3
+        pains.append((3, PKG_SELLER, "Нет мониторинга цен конкурентов — теряем позиции"))
+        urgency = "medium"
+    elif "вручную" in price_check:
+        score += 2
+        pains.append((2, PKG_SELLER, "Мониторинг цен ведётся вручную — нет масштаба"))
+
+    # qsl4 — потеря позиций
+    if "ежедневно" in lost_positions:
+        score += 3
+        pains.append((3, PKG_SELLER, "Позиции проседают ежедневно — нужна авторотация"))
+        urgency = "high"
+    elif "иногда" in lost_positions:
+        score += 1
+        pains.append((1, PKG_SELLER, "Иногда замечают просадку позиций"))
+
+    # qsl2 — масштаб каталога
+    if card_count >= 100:
+        score += 2
+        pains.append((2, PKG_SELLER, f"Каталог >{card_count} SKU — ручная работа не масштабируется"))
+
+    # qsl5 — выручка (есть кому платить)
+    if revenue_mp >= 1_000_000:
+        score += 2
+
+    # qsl1 — несколько маркетплейсов одновременно
+    if "несколько" in marketplaces:
+        score += 1
+        pains.append((1, PKG_SELLER, "Продают на нескольких площадках — синхронизация остатков вручную"))
+
+    return _build_result(
+        score=score,
+        recommended_package=PKG_SELLER,
+        urgency=urgency,
+        weighted_pains=pains,
+        raw_answers=answers,
+        reasoning_extra=[
+            f"card_count={card_count}",
+            f"revenue_mp={revenue_mp}",
+        ],
+    )
+
+
 # ─── Публичный dispatcher ─────────────────────────────────────────────────
 
 def calculate_score(
@@ -604,6 +673,8 @@ def calculate_score(
         return _calculate_score_legal(answers)
     if niche_type == NICHE_SERVICES:
         return _calculate_score_services(answers)
+    if niche_type == NICHE_SELLER:
+        return _calculate_score_seller(answers)
     # wholesale (или unknown / None) — старая логика. Это поведение
     # сознательное: если Tilda почему-то не прислала `type`, лучше
     # отработать по старым ключам, чем вернуть score=0.

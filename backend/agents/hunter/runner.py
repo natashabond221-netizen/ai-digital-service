@@ -625,7 +625,7 @@ async def _process_one(
         except Exception:
             logger.exception("Hunter: enrich {} упал, продолжаю без него", lead["inn"])
 
-    decision = passes_icp(lead, thresholds=thresholds)
+    decision = passes_icp(lead, thresholds=thresholds, niche_preset_key=niche_preset_key)
 
     if not decision.passed:
         stats.rejected_by_icp += 1

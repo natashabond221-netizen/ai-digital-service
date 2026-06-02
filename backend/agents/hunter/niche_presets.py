@@ -49,6 +49,12 @@ NICHE_PRESETS: list[NichePreset] = [
         "okveds": ["25", "28"],
         "description": "Производство металлоизделий и машиностроение",
     },
+    {
+        "key": "marketplace_seller",
+        "label": "Селлеры маркетплейсов",
+        "okveds": ["47.91"],
+        "description": "Розничная торговля через интернет (Wildberries, Ozon и др.)",
+    },
 ]
 
 
