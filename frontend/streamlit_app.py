@@ -1191,10 +1191,13 @@ def render_hunter_progress(active_id: str) -> None:
 
     if job["status"] == "done":
         st.success("Готово")
-        if st.button("Открыть в Inbox с фильтром по этому запуску"):
-            st.session_state["inbox_filter_source_run_id"] = active_id
-            st.session_state["hunter_active_job_id"] = None
-            st.rerun(scope="app")
+        # Кнопки «Открыть в Inbox» нет: st.tabs нельзя переключить программно
+        # после rerun — кнопка только опустошала экран Hunter. Фильтр по запуску
+        # доступен во вкладке Inbox в дропдауне «Запуск Hunter».
+        st.caption(
+            f"Результаты — во вкладке **📋 Inbox**: выберите в дропдаунe "
+            f"«Запуск Hunter» запуск `{active_id[:8]}`."
+        )
     elif job["status"] == "failed":
         st.error(f"Запуск упал: {job.get('error_msg') or 'unknown'}")
         if st.button("Закрыть"):

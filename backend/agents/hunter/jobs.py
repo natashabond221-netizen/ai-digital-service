@@ -30,6 +30,14 @@ def _stats_to_dict(stats: HunterStats) -> dict[str, Any]:
         "enriched": stats.enriched,
         "already_contacted_skipped": stats.already_contacted_skipped,
         "rejection_reasons": dict(stats.rejection_reasons),
+        # Sprint 14 telemetry обогащения контактов — UI их показывает
+        # («Без email (drop)», «Карантин info@», «Perplexity вызовов»),
+        # без сериализации они всегда были 0/пусто.
+        "no_email_skipped": stats.no_email_skipped,
+        "low_contact_quality": stats.low_contact_quality,
+        "perplexity_calls": stats.perplexity_calls,
+        "no_email_reasons": dict(stats.no_email_reasons),
+        "email_sources": dict(stats.email_sources),
         # Sprint 15 telemetry Reality Check (см. spec §8).
         "site_reality_called": stats.site_reality_called,
         "site_reality_succeeded": stats.site_reality_succeeded,
