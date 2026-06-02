@@ -33,7 +33,7 @@ email-фильтр почти не режут. Рычаг — **ниши с вы
 | # | Слой | Файл | Изменение |
 |---|------|------|-----------|
 | 1 | Niche preset | `backend/agents/hunter/niche_presets.py` | +preset `marketplace_seller` (label «Селлеры маркетплейсов», okveds `["47.91"]`); `niche_key_for_okved` для 47.91 |
-| 2 | Niche router | `backend/services/niche_router.py` | +`Авто-Селлер` в `VALID_PACKAGES`; **точечное** EXACT-правило `47.91 → Авто-Селлер` (НЕ через класс 47 — иначе захватит всю розницу) |
+| 2 | Niche router | `backend/services/niche_router.py` | +`Авто-Селлер` в `VALID_PACKAGES`; EXACT-правило **по префиксу** `okved_main.startswith("47.91") → Авто-Селлер` (НЕ через класс 47 и НЕ через `== "47.91"`) |
 | 3 | Pain-Mapper | `backend/agents/pain_mapper/prompts.py` | +`NICHE_INTRO`, `NICHE_PAIN_HINT`, `NICHE_PRODUCT_DESC`, `PACKAGE_TO_TYPE["Авто-Селлер"]="seller"`, `NICHE_QUESTIONS["seller"]` |
 | 4 | Briefer | `backend/agents/briefer/runner.py` | +`NICHE_SELLER="seller"`, `PKG_SELLER="Авто-Селлер"`, ветка `_calculate_score_seller`, в `VALID_NICHE_TYPES` |
 | 5 | Pricing | `backend/config/pricing.yaml` | +пакет `Авто-Селлер`, base_price 250000, duration_weeks 6 |
@@ -75,20 +75,42 @@ email-фильтр почти не режут. Рычаг — **ниши с вы
 
 ## Архитектурные решения
 
-1. **Точечный маппинг 47.91, не класс 47.** Класс 47 — вся розница (магазины,
-   рынки). Селлеры — только интернет-розница 47.91. Маппим в EXACT-правилах
-   `niche_router._classify` (рядом с 69.10/69.20), не в `_CLASS_TO_PACKAGE`.
-2. **Per-niche порог возраста.** Сейчас `IcpThresholds` глобальный. Минимальное
-   расширение: Hunter, зная `niche_preset_key`, передаёт в `passes_icp` нишевый
-   порог. Для seller `min_company_age_years=1`. Не плодим per-niche пороги по всем
-   полям — только возраст и только для seller.
+1. **Маппинг 47.91 по ПРЕФИКСУ, не класс 47 и не `==`.** Класс 47 — вся розница
+   (магазины, рынки). Селлеры — интернет-розница 47.91. В реестре DaData почти
+   никогда нет «чистого» 47.91 — всегда детальные подкоды: 47.91.1 (по почте),
+   47.91.2 (через интернет), 47.91.3 (телемагазины/компьютерные сети). Поэтому
+   проверка в EXACT-правиле `niche_router._classify` (рядом с 69.10/69.20):
+   ```python
+   if okved_main and okved_main.startswith("47.91"):
+       return "Авто-Селлер"   # path=exact_47_91_seller
+   ```
+   `startswith("47.91")` ловит 47.91.X, но НЕ зацепит 47.11 (супермаркеты),
+   47.19, 47.71 (одежда) и прочую офлайн-розницу. `== "47.91"` пропустил бы 99%
+   реальных селлеров с детализированным кодом — это баг, которого избегаем.
+   Правило ставим ДО `_CLASS_TO_PACKAGE` (EXACT приоритетнее CLASS).
+2. **Per-niche порог возраста через расширение сигнатуры `passes_icp`.** Сейчас
+   `IcpThresholds` глобальный. Минимальное расширение — новый опциональный
+   параметр:
+   ```python
+   def passes_icp(
+       lead: dict[str, Any],
+       thresholds: IcpThresholds,
+       niche_preset_key: str | None = None,   # НОВОЕ
+   ) -> FilterDecision:
+       min_age = 1 if niche_preset_key == "marketplace_seller" else thresholds.min_company_age_years
+       # ... проверка возраста по min_age
+   ```
+   Hunter (`_process_one`) пробрасывает `niche_preset_key` в `passes_icp`.
+   IcpThresholds остаётся чистым (глобальный конфиг не трогаем), послабление
+   точечное — только возраст, только для marketplace_seller. Параметр опционален
+   (default None) — обратная совместимость со всеми существующими вызовами.
 
 ## Критерии успеха
 
 - Hunter с пресетом «Селлеры маркетплейсов» находит лиды 47.91 (≥15 на регион в
   Москве/Свердловске на боевом прогоне).
-- `okved_to_package("47.91", ...)` → `Авто-Селлер` (тест).
-- Розничный магазин (47.11, 47.19) НЕ попадает в Авто-Селлер (тест — точечность).
+- `okved_to_package("47.91", ...)` И `okved_to_package("47.91.2", ...)` → `Авто-Селлер` (тест — префикс ловит подкоды).
+- Розничный магазин (47.11, 47.19, 47.71) НЕ попадает в Авто-Селлер (тест — точечность префикса).
 - Briefer с `niche_type=seller` считает скор по seller-ветке (тест).
 - Pain-Mapper генерит pitch с seller-INTRO/PAIN/PRODUCT для лида 47.91.
 - ICP пропускает селлера 1-2 лет (возраст смягчён), но режет < 1 года.
