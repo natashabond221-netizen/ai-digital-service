@@ -184,3 +184,24 @@ def test_okved_to_package_no_inn_skips_db(monkeypatch):
     )
     niche_router.okved_to_package("70.22", "ООО АЛЬФА")  # без inn
     assert calls == []
+
+
+# ============================================================
+# Tests for 47.91 → Авто-Селлер (Task 1: marketplace seller niche)
+# ============================================================
+
+from backend.services.niche_router import okved_to_package  # noqa: E402
+
+
+def test_okved_47_91_exact_to_seller():
+    assert okved_to_package("47.91", "ООО Селлер") == "Авто-Селлер"
+
+
+def test_okved_47_91_subcode_to_seller():
+    assert okved_to_package("47.91.2", "ИП Иванов") == "Авто-Селлер"
+    assert okved_to_package("47.91.1", "ООО Шоп") == "Авто-Селлер"
+
+
+def test_offline_retail_not_seller():
+    assert okved_to_package("47.11", "ООО Магазин") != "Авто-Селлер"
+    assert okved_to_package("47.71", "ООО Одежда") != "Авто-Селлер"
