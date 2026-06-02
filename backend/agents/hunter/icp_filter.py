@@ -135,6 +135,7 @@ def _company_age_years(registration_date_iso: str | None) -> float | None:
 def passes_icp(
     lead: dict[str, Any],
     thresholds: IcpThresholds | None = None,
+    niche_preset_key: str | None = None,
 ) -> FilterDecision:
     """Главная функция фильтра. Возвращает FilterDecision.
 
@@ -170,10 +171,12 @@ def passes_icp(
         if bad_extra:
             return FilterDecision.reject(f"stop_okved_extra={extra}")
 
-    # 5. Возраст компании
+    # 5. Возраст компании. Для marketplace_seller порог смягчён до 1 года —
+    # селлеры — молодая индустрия, много компаний < 2 лет. См. spec 2026-06-02.
+    min_age = 1 if niche_preset_key == "marketplace_seller" else th.min_company_age_years
     age = _company_age_years(lead.get("registration_date_iso"))
-    if age is not None and age < th.min_company_age_years:
-        return FilterDecision.reject(f"too_young={age:.1f}y < {th.min_company_age_years}y")
+    if age is not None and age < min_age:
+        return FilterDecision.reject(f"too_young={age:.1f}y < {min_age}y")
 
     # 6. Финансовые рамки (если данные есть)
     revenue = lead.get("revenue_rub")

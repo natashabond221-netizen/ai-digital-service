@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from backend.agents.hunter.niche_presets import NICHE_PRESETS, niche_key_for_okved
+from backend.agents.hunter.icp_filter import passes_icp, IcpThresholds
 
 
 def test_seller_preset_exists():
@@ -14,3 +15,25 @@ def test_seller_preset_exists():
 def test_niche_key_for_okved_47_91():
     assert niche_key_for_okved("47.91") == "marketplace_seller"
     assert niche_key_for_okved("47.91.2") == "marketplace_seller"
+
+
+def _seller_lead(reg_iso: str) -> dict:
+    return {
+        "inn": "1234567890", "name": "ООО Селлер",
+        "state_status": "ACTIVE", "okved": "47.91.2",
+        "registration_date_iso": reg_iso,
+        "revenue_rub": None, "employees": None,
+    }
+
+
+def test_seller_passes_at_1_5_years():
+    # ~1.5 года на 2026-06-02: для seller (порог 1) проходит, для дефолта (2) — нет
+    lead = _seller_lead("2024-12-01")
+    assert passes_icp(lead, IcpThresholds(), niche_preset_key="marketplace_seller").passed is True
+    assert passes_icp(lead, IcpThresholds()).passed is False
+
+
+def test_seller_rejected_under_1_year():
+    # ~0.5 года: даже для seller отсекается
+    lead = _seller_lead("2025-12-01")
+    assert passes_icp(lead, IcpThresholds(), niche_preset_key="marketplace_seller").passed is False
