@@ -80,3 +80,24 @@ def test_pain_mapper_seller_dicts():
     assert "seller" in NICHE_QUESTIONS
     assert len(NICHE_QUESTIONS["seller"]) >= 4
     assert "Wildberries" in NICHE_INTRO["Авто-Селлер"] or "Ozon" in NICHE_INTRO["Авто-Селлер"]
+
+
+def test_briefer_seller_hot_when_no_monitoring():
+    from backend.agents.briefer.runner import calculate_score, NICHE_SELLER
+    answers = {
+        "qsl1_marketplaces": "несколько", "qsl2_card_count": "500",
+        "qsl3_price_check": "никак", "qsl4_lost_positions": "ежедневно",
+        "qsl5_revenue_mp": "3000000",
+    }
+    res = calculate_score(answers, niche_type=NICHE_SELLER)
+    assert res["recommended_package"] == "Авто-Селлер"
+    hot_score = res["score"]
+
+    cold = calculate_score({
+        "qsl1_marketplaces": "Wildberries", "qsl2_card_count": "10",
+        "qsl3_price_check": "через сервис", "qsl4_lost_positions": "не отслеживаю",
+        "qsl5_revenue_mp": "200000",
+    }, niche_type=NICHE_SELLER)
+    assert cold["recommended_package"] == "Авто-Селлер"
+    # острая боль даёт больший балл, чем слабая
+    assert hot_score > cold["score"]
