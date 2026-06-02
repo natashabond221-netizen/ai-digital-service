@@ -66,3 +66,17 @@ def test_process_one_passes_niche_key_to_icp():
         ))
 
     assert captured["niche_preset_key"] == "marketplace_seller"
+
+
+def test_pain_mapper_seller_dicts():
+    from backend.agents.pain_mapper.prompts import (
+        NICHE_INTRO, NICHE_PAIN_HINT, NICHE_PRODUCT_DESC,
+        PACKAGE_TO_TYPE, NICHE_QUESTIONS,
+    )
+    assert PACKAGE_TO_TYPE["Авто-Селлер"] == "seller"
+    assert "Авто-Селлер" in NICHE_INTRO
+    assert "Авто-Селлер" in NICHE_PAIN_HINT
+    assert "Авто-Селлер" in NICHE_PRODUCT_DESC
+    assert "seller" in NICHE_QUESTIONS
+    assert len(NICHE_QUESTIONS["seller"]) >= 4
+    assert "Wildberries" in NICHE_INTRO["Авто-Селлер"] or "Ozon" in NICHE_INTRO["Авто-Селлер"]
