@@ -37,15 +37,10 @@ class NicheClassification:
         routing_path: Какой шаг сработал. Один из:
             `exact_70_22_legal`, `exact_70_22_holding`,
             `exact_69_10_legal`, `exact_69_20_accountant`,
+            `exact_47_91_seller`,
             `class`, `keyword`, `fallback`.
         keyword_matched: Какое слово в `name` сработало (только для
             `routing_path == "keyword"`, иначе None).
-
-    Допустимые значения `routing_path`:
-        `exact_70_22_legal`, `exact_70_22_holding`,
-        `exact_69_10_legal`, `exact_69_20_accountant`,
-        `exact_47_91_seller`,
-        `class`, `keyword`, `fallback`.
     """
 
     package: str
