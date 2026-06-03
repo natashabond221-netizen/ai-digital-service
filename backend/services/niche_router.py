@@ -37,7 +37,7 @@ class NicheClassification:
         routing_path: Какой шаг сработал. Один из:
             `exact_70_22_legal`, `exact_70_22_holding`,
             `exact_69_10_legal`, `exact_69_20_accountant`,
-            `exact_47_91_seller`,
+            `exact_47_91_seller`, `exact_73_11_advertising`,
             `class`, `keyword`, `fallback`.
         keyword_matched: Какое слово в `name` сработало (только для
             `routing_path == "keyword"`, иначе None).
@@ -152,6 +152,13 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
     # (офлайн-розница), т.к. те не начинаются на "47.91".
     if okved_norm.startswith("47.91"):
         return NicheClassification("Авто-Селлер", "exact_47_91_seller")
+
+    # 73.11 «Деятельность рекламных агентств» → Авто-Сейлз. Базовый ОКВЭД
+    # ICP «Авто-Сейлз» (см. .claude/icp/auto-sales.md, реселлерская модель).
+    # До этого правила 73.11 без keyword в названии падал в fallback
+    # Авто-Сервис — рассинхрон ICP↔router. Префикс ловит подкоды 73.11.1/.2.
+    if okved_norm.startswith("73.11"):
+        return NicheClassification("Авто-Сейлз", "exact_73_11_advertising")
 
     # --- Step 2: CLASS ---
     okved_class = okved_norm.split(".", 1)[0]

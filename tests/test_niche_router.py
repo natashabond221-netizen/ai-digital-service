@@ -58,6 +58,22 @@ def test_69_20_accountant(okved):
     assert result.routing_path == "exact_69_20_accountant"
 
 
+# ---- 73.11 → Авто-Сейлз (рекламные агентства, ядро ICP) ----
+
+@pytest.mark.parametrize("okved", ["73.11", "73.11.1", "73.11.2"])
+def test_73_11_advertising_goes_to_sales(okved):
+    """ОКВЭД 73.11 «Деятельность рекламных агентств» → Авто-Сейлз.
+
+    73.11 — базовый ОКВЭД ICP «Авто-Сейлз» (см. .claude/icp/auto-sales.md,
+    реселлерская модель +15). До этого фикса не было EXACT-правила → без
+    keyword в названии 73.11 падал в fallback Авто-Сервис (рассинхрон
+    ICP↔router). EXACT-правило должно срабатывать независимо от названия.
+    """
+    result = _classify(okved, "ООО РЕКЛАМА-ПЛЮС")
+    assert result.package == "Авто-Сейлз"
+    assert result.routing_path == "exact_73_11_advertising"
+
+
 # ---- Step 2: CLASS ----
 
 @pytest.mark.parametrize("okved,expected", [
@@ -94,8 +110,8 @@ def test_69_other_subcodes_do_not_fall_back_to_legal():
     ("ООО НАЛОГ-СЕРВИС", "Авто-Бухгалтер", "налог"),
 ])
 def test_keyword_fires_when_okved_not_in_table(name, expected_pkg, expected_kw):
-    """ОКВЭД вне таблицы (73.11) — keyword по имени спасает."""
-    result = _classify("73.11", name)
+    """ОКВЭД вне таблицы (62.01 разработка ПО) — keyword по имени спасает."""
+    result = _classify("62.01", name)
     assert result.package == expected_pkg
     assert result.routing_path == "keyword"
     assert result.keyword_matched == expected_kw
@@ -117,7 +133,6 @@ def test_class_overrides_keyword_in_name():
 # ---- Step 5: FALLBACK ----
 
 @pytest.mark.parametrize("okved,name", [
-    ("73.11", "ООО РЕКЛАМА-ПЛЮС"),    # реклама, никаких keyword'ов
     ("62.01", "ООО СОФТ-ХАУС"),       # разработка ПО, нет совпадений
     (None, "ООО НЕИЗВЕСТНО"),         # пусто
     ("", "ООО НЕИЗВЕСТНО"),           # пусто
@@ -140,7 +155,7 @@ def test_fallback_to_services(okved, name):
 ])
 def test_keyword_case_insensitive(name):
     """casefold() обеспечивает регистронезависимость."""
-    result = _classify("73.11", name)
+    result = _classify("62.01", name)
     assert result.package == "Авто-Пилорама"
     assert result.keyword_matched == "завод"
 

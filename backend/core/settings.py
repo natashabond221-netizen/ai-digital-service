@@ -230,9 +230,13 @@ class Settings(BaseSettings):
     hunter_min_company_age_years: int = 2
     hunter_min_lead_score: int = 50
 
-    # Старт Авто-Сейлз: только эти два ОКВЭДа в Москве.
+    # Целевые ОКВЭДы автопоиска — по одному на нишу-пакет (см. niche_router):
+    # 73.11 реклама→Сейлз, 70.22 консалтинг→Юрист, 69.10 право→Юрист,
+    # 69.20 бухучёт→Бухгалтер, 46.* опт→Сейлз. startswith — «46» ловит весь класс.
     # См. .claude/icp/auto-sales.md §1, §10.
-    hunter_target_okveds: list[str] = Field(default_factory=lambda: ["73.11", "70.22"])
+    hunter_target_okveds: list[str] = Field(
+        default_factory=lambda: ["73.11", "70.22", "69.10", "69.20", "46"]
+    )
     # КЛАДР субъекта (Москва = 7700000000000). DaData принимает только полный код.
     hunter_target_regions: list[str] = Field(default_factory=lambda: ["7700000000000"])
 
