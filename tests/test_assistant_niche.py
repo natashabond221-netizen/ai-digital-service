@@ -89,3 +89,18 @@ def test_assistant_free_text_not_scored():
     r2 = briefer.calculate_score({**base, "qa2_main_routine": "очень длинный текст про боль боль боль рутина"}, niche_type="assistant")
     assert r1["score"] == r2["score"]
     assert "qa2_main_routine" in r1["raw_answers"]
+
+
+def test_assistant_bucket_4_5_hours_high_not_overcounted():
+    """Корзина «4–5 часов» → high, но НЕ путается с «5+» (текст боли про 4–5)."""
+    answers = {
+        "qa1_routine_hours": "4–5 часов",
+        "qa2_main_routine": "рутина",
+        "qa3_channels": "почта",
+        "qa4_team_size": "0",
+        "qa5_tools": "CRM",
+    }
+    result = briefer.calculate_score(answers, niche_type="assistant")
+    assert result["urgency"] == "high"
+    assert any("4–5" in p for p in result["key_pains"])
+    assert not any("5+" in p for p in result["key_pains"])

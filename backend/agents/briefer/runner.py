@@ -678,9 +678,10 @@ def _calculate_score_assistant(answers: dict[str, Any]) -> dict[str, Any]:
     team_size = _parse_number(answers.get("qa4_team_size"))
     tools = str(answers.get("qa5_tools") or "").lower()
 
-    # qa1 — часы рутины в день (корзины). Матчим по тексту корзины:
-    # «5» ловит «5+ часов»; «4» ловит «4–5 часов»; «1» (но не «до 1») — «1–3 часа».
-    if "5" in hours_raw:
+    # qa1 — часы рутины в день (корзины). Проверяем точные маркеры корзин,
+    # а не просто наличие цифры: «4–5 часов» тоже содержит «5», поэтому
+    # сначала отсекаем «5+», затем «4».
+    if "5+" in hours_raw or "5 +" in hours_raw:
         score += 4
         pains.append((4, PKG_ASSISTANT, "5+ часов в день уходит на рутину — собственник тонет в мелочах"))
         urgency = "high"
