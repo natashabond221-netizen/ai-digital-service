@@ -669,6 +669,11 @@ def _calculate_score_assistant(answers: dict[str, Any]) -> dict[str, Any]:
         qa3_channels       — str/list (мессенджеры / почта / звонки / Telegram)
         qa4_team_size      — int
         qa5_tools          — str (Excel / CRM / блокнот / ничего)
+
+    ВНИМАНИЕ: маркеры корзин qa1 ('5+', '4', '1') завязаны на точный текст
+    вариантов в NICHE_QUESTIONS['assistant']. Если переименовать корзины в
+    Tilda (напр. «10–15 часов») — обновить и условия ниже, иначе строка
+    попадёт не в ту ветку скоринга. Менять текст и логику синхронно.
     """
     score = 0
     pains: list[tuple[int, str | None, str]] = []
