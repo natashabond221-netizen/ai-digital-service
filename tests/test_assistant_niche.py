@@ -163,3 +163,22 @@ def test_package_name_literal_has_all_seven():
         "Авто-Сейлз", "Авто-Юрист", "Авто-Сервис", "Авто-Пилорама",
         "Авто-Селлер", "Авто-Бухгалтер", "Авто-Помощник",
     }
+
+
+# ============================================================
+# Task 8: pricing.yaml содержит пакет Авто-Помощник (двухступенчатый)
+# ============================================================
+
+
+def test_pricing_has_assistant():
+    from pathlib import Path
+
+    import yaml
+
+    cfg = yaml.safe_load(Path("backend/config/pricing.yaml").read_text(encoding="utf-8"))
+    pkgs = cfg["packages"]
+    assert "Авто-Помощник" in pkgs
+    p = pkgs["Авто-Помощник"]
+    assert p["base_price"] == 50000  # цена входа (land-ступень)
+    blob = (p.get("short_description", "") + p.get("description", "")).lower()
+    assert "помощник" in blob
