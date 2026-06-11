@@ -60,7 +60,8 @@ NICHE_LEGAL = "legal"
 NICHE_WHOLESALE = "wholesale"
 NICHE_SERVICES = "services"
 NICHE_SELLER = "seller"
-VALID_NICHE_TYPES = (NICHE_MANUFACTURING, NICHE_LEGAL, NICHE_WHOLESALE, NICHE_SERVICES, NICHE_SELLER)
+NICHE_ASSISTANT = "assistant"
+VALID_NICHE_TYPES = (NICHE_MANUFACTURING, NICHE_LEGAL, NICHE_WHOLESALE, NICHE_SERVICES, NICHE_SELLER, NICHE_ASSISTANT)
 
 # Пакеты — должны совпадать с pain_mapper.runner.VALID_PACKAGES.
 PKG_SALES = "Авто-Сейлз"
@@ -68,6 +69,7 @@ PKG_LEGAL = "Авто-Юрист"
 PKG_SERVICE = "Авто-Сервис"
 PKG_WAREHOUSE = "Авто-Пилорама"
 PKG_SELLER = "Авто-Селлер"
+PKG_ASSISTANT = "Авто-Помощник"
 
 # Стадии, выше которых не понижаем при поступлении аудита.
 # Если лид уже WON/LOST/UNSUBSCRIBED — submission записываем, стадию не трогаем.
@@ -652,6 +654,71 @@ def _calculate_score_seller(answers: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+# ─── _calculate_score_assistant ───────────────────────────────────────────
+
+def _calculate_score_assistant(answers: dict[str, Any]) -> dict[str, Any]:
+    """Ветка assistant (горизонтальный fallback) — пакет Авто-Помощник.
+
+    Числовой score только по корзинам qa1 (часы рутины), qa4 (команда),
+    qa5 (инструменты). qa2 — свободный текст, в score НЕ участвует
+    (идёт в raw_answers).
+
+    Ожидаемые ключи (см. NICHE_QUESTIONS['assistant']):
+        qa1_routine_hours  — корзина (до 1 часа / 1–3 часа / 4–5 часов / 5+ часов)
+        qa2_main_routine   — str, свободный текст (НЕ скорим)
+        qa3_channels       — str/list (мессенджеры / почта / звонки / Telegram)
+        qa4_team_size      — int
+        qa5_tools          — str (Excel / CRM / блокнот / ничего)
+    """
+    score = 0
+    pains: list[tuple[int, str | None, str]] = []
+    urgency = "low"
+
+    hours_raw = str(answers.get("qa1_routine_hours") or "").lower()
+    team_size = _parse_number(answers.get("qa4_team_size"))
+    tools = str(answers.get("qa5_tools") or "").lower()
+
+    # qa1 — часы рутины в день (корзины). Матчим по тексту корзины:
+    # «5» ловит «5+ часов»; «4» ловит «4–5 часов»; «1» (но не «до 1») — «1–3 часа».
+    if "5" in hours_raw:
+        score += 4
+        pains.append((4, PKG_ASSISTANT, "5+ часов в день уходит на рутину — собственник тонет в мелочах"))
+        urgency = "high"
+    elif "4" in hours_raw:
+        score += 3
+        pains.append((3, PKG_ASSISTANT, "4–5 часов в день на рутину вместо стратегии"))
+        urgency = "high"
+    elif "1" in hours_raw and "до 1" not in hours_raw:
+        score += 2
+        pains.append((2, PKG_ASSISTANT, "1–3 часа в день на типовые задачи"))
+        urgency = "medium"
+    # «до 1 часа» — клиент не созрел, баллов не добавляем.
+
+    # qa4 — есть команда → рутину можно делегировать боту вместо найма.
+    if team_size >= 3:
+        score += 2
+        pains.append((2, PKG_ASSISTANT, "Команда есть, но рутину тащит собственник"))
+    elif team_size >= 1:
+        score += 1
+
+    # qa5 — нет инструментов (блокнот/ничего) → всё в голове, сильная боль.
+    if "блокнот" in tools or "ничего" in tools or tools in {"", "—"}:
+        score += 1
+        pains.append((1, PKG_ASSISTANT, "Учёт «в блокноте / в голове» — ничего не автоматизировано"))
+
+    return _build_result(
+        score=score,
+        recommended_package=PKG_ASSISTANT,
+        urgency=urgency,
+        weighted_pains=pains,
+        raw_answers=answers,
+        reasoning_extra=[
+            f"hours_raw={hours_raw!r}",
+            f"team_size={team_size}",
+        ],
+    )
+
+
 # ─── Публичный dispatcher ─────────────────────────────────────────────────
 
 def calculate_score(
@@ -675,6 +742,8 @@ def calculate_score(
         return _calculate_score_services(answers)
     if niche_type == NICHE_SELLER:
         return _calculate_score_seller(answers)
+    if niche_type == NICHE_ASSISTANT:
+        return _calculate_score_assistant(answers)
     # wholesale (или unknown / None) — старая логика. Это поведение
     # сознательное: если Tilda почему-то не прислала `type`, лучше
     # отработать по старым ключам, чем вернуть score=0.
