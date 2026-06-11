@@ -104,3 +104,45 @@ def test_assistant_bucket_4_5_hours_high_not_overcounted():
     assert result["urgency"] == "high"
     assert any("4–5" in p for p in result["key_pains"])
     assert not any("5+" in p for p in result["key_pains"])
+
+
+# ============================================================
+# Task 6.5 (блокер доставки): webhook whitelist пропускает "assistant"
+# Без этого фикса анкета ?type=assistant обнуляется (niche_type=None) →
+# уходит в wholesale-скоринг минуя нашу ветку, а Audit-webhook даёт 403.
+# ============================================================
+
+
+def _make_roi_data_assistant() -> dict:
+    return {"inn": "1234567890", "type": "assistant", "submitted_at": "2026-06-11T10:00:00+00:00"}
+
+
+def _make_audit_data_assistant() -> dict:
+    return {"utm_inn": "1234567890", "type": "assistant", "submitted_at": "2026-06-11T10:00:00+00:00"}
+
+
+def test_extract_submission_assistant_not_nulled():
+    """ROI-webhook: niche_type='assistant' остаётся 'assistant', не None."""
+    from backend.api.webhooks import _extract_submission
+
+    result = _extract_submission(_make_roi_data_assistant())
+    assert result["niche_type"] == "assistant"
+
+
+def test_extract_audit_submission_assistant_not_nulled():
+    """Audit-webhook: niche_type='assistant' остаётся 'assistant' (иначе 403)."""
+    from backend.api.webhooks import _extract_audit_submission
+
+    _inn, _submitted_at, _raw, niche_type = _extract_audit_submission(_make_audit_data_assistant())
+    assert niche_type == "assistant"
+
+
+def test_whitelist_synced_with_valid_niche_types():
+    """Регресс-страховка: whitelist в webhooks больше не хардкод — он берёт
+    типы из briefer.VALID_NICHE_TYPES, поэтому новые ниши подхватываются сами."""
+    from backend.agents.briefer.runner import VALID_NICHE_TYPES
+    from backend.api.webhooks import _extract_submission
+
+    for niche in VALID_NICHE_TYPES:
+        result = _extract_submission({"inn": "1234567890", "type": niche})
+        assert result["niche_type"] == niche, f"Ниша {niche!r} занулилась — whitelist рассинхронён"

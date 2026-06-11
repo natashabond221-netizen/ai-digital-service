@@ -35,7 +35,7 @@ from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from backend.agents.briefer.runner import process_audit_async
+from backend.agents.briefer.runner import VALID_NICHE_TYPES, process_audit_async
 from backend.api.leads import get_db
 from backend.core.settings import settings
 from backend.db.models import EmailEvent, Lead, LeadStage
@@ -113,7 +113,9 @@ def _extract_submission(data: dict[str, Any]) -> dict[str, Any]:
     wants_meeting = str(data.get("wants_meeting", "")).lower() in ("1", "true", "yes", "on")
 
     niche_type = (data.get("type") or "").strip().lower() or None
-    if niche_type not in (None, "manufacturing", "legal", "wholesale", "services", "seller"):
+    # whitelist из единого источника (briefer.VALID_NICHE_TYPES) — новые ниши
+    # подхватываются автоматически, без правки хардкода в двух местах.
+    if niche_type is not None and niche_type not in VALID_NICHE_TYPES:
         niche_type = None
 
     # computed_roi_rub приходит из Tilda-калькулятора, число в рублях.
@@ -636,8 +638,9 @@ def _extract_audit_submission(
     submitted_at = data.get("submitted_at") or datetime.now(timezone.utc).isoformat()
 
     niche_type = (data.get("type") or "").strip().lower() or None
-    # whitelist — чтобы случайный мусор не попал в скоринг
-    if niche_type not in (None, "manufacturing", "legal", "wholesale", "services", "seller"):
+    # whitelist — чтобы случайный мусор не попал в скоринг; единый источник
+    # briefer.VALID_NICHE_TYPES (новые ниши подхватываются автоматически).
+    if niche_type is not None and niche_type not in VALID_NICHE_TYPES:
         niche_type = None
 
     SERVICE_KEYS = {
