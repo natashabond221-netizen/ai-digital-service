@@ -119,7 +119,7 @@ _NAME_KEYWORDS_WORD_BOUNDARY: tuple[tuple[str, str], ...] = (
     (r"\bавтосервис\w*", "Авто-Сервис"),
     (r"\bсто\b", "Авто-Сервис"),
     (r"\bмастерск\w*", "Авто-Сервис"),
-    (r"\bсервис\w*", "Авто-Сервис"),
+    (r"\bавто\w*сервис\w*", "Авто-Сервис"),
     (r"\bавторемонт\w*", "Авто-Сервис"),
     (r"\bремонт\s+авто\w*", "Авто-Сервис"),
 )
@@ -133,7 +133,7 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
            69.10 → Юрист, 69.20.* → Бухгалтер).
         2. CLASS — двузначный класс ОКВЭДа.
         3. KEYWORD — поиск стоп-слов в `name` (только если 1 и 2 не сработали).
-        4. FALLBACK → Авто-Сервис.
+        4. FALLBACK → Авто-Помощник.
 
     Args:
         okved: Основной ОКВЭД из ЕГРЮЛ (форматы XX, XX.YY, XX.YY.Z).
@@ -150,7 +150,8 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
     prefix_5 = okved_norm[:_OKVED_PREFIX_LEN]
     if prefix_5 == "70.22":
         if any(sw in name_cf for sw in _HOLDING_STOPWORDS):
-            return NicheClassification("Авто-Сервис", "exact_70_22_holding")
+            # УК/инвест/холдинг = рутина у главного → Авто-Помощник (был Авто-Сервис).
+            return NicheClassification("Авто-Помощник", "exact_70_22_holding")
         return NicheClassification("Авто-Юрист", "exact_70_22_legal")
 
     # 69.10 «Деятельность в области права» → Юрист.

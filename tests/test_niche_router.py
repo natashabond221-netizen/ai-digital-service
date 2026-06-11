@@ -174,6 +174,24 @@ def test_service_false_positives_go_to_assistant(name):
     assert result.routing_path == "fallback"
 
 
+# ============================================================
+# TASK 3: холдинги 70.22 → Авто-Помощник
+# ============================================================
+
+def test_holding_70_22_goes_to_assistant():
+    """УК/холдинг (70.22 + стоп-слово) → Авто-Помощник (рутина у главного)."""
+    result = _classify("70.22", "ООО УК Прикамье-Холдинг")
+    assert result.package == "Авто-Помощник"
+    assert result.routing_path == "exact_70_22_holding"
+
+
+def test_70_22_without_stopword_still_legal():
+    """70.22 без холдинг-стоп-слова → по-прежнему Авто-Юрист (регресс)."""
+    result = _classify("70.22", "ООО Бизнес-Консультант")
+    assert result.package == "Авто-Юрист"
+    assert result.routing_path == "exact_70_22_legal"
+
+
 # ---- Step 6: Регистронезависимость ----
 
 @pytest.mark.parametrize("name", [
