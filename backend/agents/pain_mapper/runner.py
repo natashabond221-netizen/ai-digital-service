@@ -82,7 +82,9 @@ LLM_SKIP_THRESHOLD = 30
 # v10.0 (2026-05-22): niche routing вынесен в backend.services.niche_router;
 # VALID_PACKAGES — единый источник истины из niche_router; _validate_verdict_payload
 # теперь требует `name` как обязательный параметр (без дефолта = None).
-PAIN_MAPPER_VERSION = "v10.3"
+# v10.4 (2026-06-11): седьмая ниша «Авто-Помощник» (горизонтальный fallback)
+# + чистка WhatsApp из текста Авто-Бухгалтера. Bump инвалидирует кэш вердиктов.
+PAIN_MAPPER_VERSION = "v10.4"
 DEFAULT_TOP_N = 5
 DEFAULT_CONCURRENCY = 2
 LLM_TASK_TYPE = "analyst"

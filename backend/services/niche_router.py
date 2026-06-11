@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -25,6 +26,7 @@ VALID_PACKAGES = (
     "Авто-Пилорама",
     "Авто-Бухгалтер",
     "Авто-Селлер",
+    "Авто-Помощник",
 )
 
 
@@ -108,6 +110,19 @@ _NAME_KEYWORDS: tuple[tuple[str, str], ...] = (
     ("налог", "Авто-Бухгалтер"),
 )
 
+# Word-boundary keyword'ы Авто-Сервиса. Подстрока тут опасна:
+# «СТО» ловит «столярная»/«частота», «сервис» — «сервисный центр бытовой
+# техники». Матчим по границам слова через \b. Каждый элемент —
+# (regex_pattern, package). Срабатывает ПЕРЕД подстрочным _NAME_KEYWORDS.
+# Голый «ремонт» сознательно НЕ берём (ремонт квартир/техники — не авто).
+_NAME_KEYWORDS_WORD_BOUNDARY: tuple[tuple[str, str], ...] = (
+    (r"\bсто\b", "Авто-Сервис"),
+    (r"\bмастерск\w*", "Авто-Сервис"),
+    (r"\bавто\w*сервис\w*", "Авто-Сервис"),
+    (r"\bавторемонт\w*", "Авто-Сервис"),
+    (r"\bремонт\s+авто\w*", "Авто-Сервис"),
+)
+
 
 def _classify(okved: str | None, name: str | None) -> NicheClassification:
     """Чистая классификация ОКВЭД + имя → пакет/path/matched-keyword.
@@ -117,7 +132,7 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
            69.10 → Юрист, 69.20.* → Бухгалтер).
         2. CLASS — двузначный класс ОКВЭДа.
         3. KEYWORD — поиск стоп-слов в `name` (только если 1 и 2 не сработали).
-        4. FALLBACK → Авто-Сервис.
+        4. FALLBACK → Авто-Помощник.
 
     Args:
         okved: Основной ОКВЭД из ЕГРЮЛ (форматы XX, XX.YY, XX.YY.Z).
@@ -134,7 +149,8 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
     prefix_5 = okved_norm[:_OKVED_PREFIX_LEN]
     if prefix_5 == "70.22":
         if any(sw in name_cf for sw in _HOLDING_STOPWORDS):
-            return NicheClassification("Авто-Сервис", "exact_70_22_holding")
+            # УК/инвест/холдинг = рутина у главного → Авто-Помощник (был Авто-Сервис).
+            return NicheClassification("Авто-Помощник", "exact_70_22_holding")
         return NicheClassification("Авто-Юрист", "exact_70_22_legal")
 
     # 69.10 «Деятельность в области права» → Юрист.
@@ -160,20 +176,25 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
 
     # --- Step 3: KEYWORD (только если 1 и 2 не сработали) ---
     if name_cf:
+        # 3a. Word-boundary keyword'ы (Авто-Сервис) — приоритет над подстрокой.
+        for pattern, package in _NAME_KEYWORDS_WORD_BOUNDARY:
+            if re.search(pattern, name_cf):
+                return NicheClassification(package, "keyword", keyword_matched=pattern)
+        # 3b. Подстрочные keyword'ы (опт, юрист, бухгалтер и т.д.).
         for keyword, package in _NAME_KEYWORDS:
             if keyword in name_cf:
                 return NicheClassification(package, "keyword", keyword_matched=keyword)
 
-    # --- Step 4: FALLBACK ---
+    # --- Step 4: FALLBACK → Авто-Помощник (горизонтальная ниша, релевантна всем) ---
     if not okved_norm:
-        logger.warning("niche_router: пустой ОКВЭД, name={!r} → Авто-Сервис", name)
+        logger.warning("niche_router: пустой ОКВЭД, name={!r} → Авто-Помощник", name)
     else:
         logger.warning(
-            "niche_router: ОКВЭД {!r} не покрыт правилами, name={!r} → Авто-Сервис",
+            "niche_router: ОКВЭД {!r} не покрыт правилами, name={!r} → Авто-Помощник",
             okved,
             name,
         )
-    return NicheClassification("Авто-Сервис", "fallback")
+    return NicheClassification("Авто-Помощник", "fallback")
 
 
 def okved_to_package(

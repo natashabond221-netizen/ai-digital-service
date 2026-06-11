@@ -14,9 +14,9 @@ from backend.agents.pain_mapper.prompts import build_user_prompt
 from backend.agents.pain_mapper.runner import PAIN_MAPPER_VERSION
 
 
-def test_pain_mapper_version_bumped_to_v103() -> None:
-    """Sprint 15 bump dlya site_reality kontexta -- invalidiruet kesh pain_verdict."""
-    assert PAIN_MAPPER_VERSION == "v10.3"
+def test_pain_mapper_version_bumped_to_v104() -> None:
+    """Авто-Помощник: bump промпта (7-я ниша) инвалидирует кэш pain_verdict."""
+    assert PAIN_MAPPER_VERSION == "v10.4"
 
 
 def _enrichment_with_reality(**overrides) -> dict:
