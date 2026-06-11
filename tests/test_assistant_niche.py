@@ -146,3 +146,20 @@ def test_whitelist_synced_with_valid_niche_types():
     for niche in VALID_NICHE_TYPES:
         result = _extract_submission({"inn": "1234567890", "type": niche})
         assert result["niche_type"] == niche, f"Ниша {niche!r} занулилась — whitelist рассинхронён"
+
+
+# ============================================================
+# Task 7: PackageName Literal содержит все 7 пакетов
+# (заодно синхрон отставших Авто-Селлер/Авто-Бухгалтер — schema.py отстал от main)
+# ============================================================
+
+
+def test_package_name_literal_has_all_seven():
+    import typing
+    from backend.agents.sow_architect.schema import PackageName
+
+    allowed = set(typing.get_args(PackageName))
+    assert allowed == {
+        "Авто-Сейлз", "Авто-Юрист", "Авто-Сервис", "Авто-Пилорама",
+        "Авто-Селлер", "Авто-Бухгалтер", "Авто-Помощник",
+    }
