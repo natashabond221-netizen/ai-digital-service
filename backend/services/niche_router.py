@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -109,6 +110,20 @@ _NAME_KEYWORDS: tuple[tuple[str, str], ...] = (
     ("налог", "Авто-Бухгалтер"),
 )
 
+# Word-boundary keyword'ы Авто-Сервиса. Подстрока тут опасна:
+# «СТО» ловит «столярная»/«частота», «сервис» — «сервисный центр бытовой
+# техники». Матчим по границам слова через \b. Каждый элемент —
+# (regex_pattern, package). Срабатывает ПЕРЕД подстрочным _NAME_KEYWORDS.
+# Голый «ремонт» сознательно НЕ берём (ремонт квартир/техники — не авто).
+_NAME_KEYWORDS_WORD_BOUNDARY: tuple[tuple[str, str], ...] = (
+    (r"\bавтосервис\w*", "Авто-Сервис"),
+    (r"\bсто\b", "Авто-Сервис"),
+    (r"\bмастерск\w*", "Авто-Сервис"),
+    (r"\bсервис\w*", "Авто-Сервис"),
+    (r"\bавторемонт\w*", "Авто-Сервис"),
+    (r"\bремонт\s+авто\w*", "Авто-Сервис"),
+)
+
 
 def _classify(okved: str | None, name: str | None) -> NicheClassification:
     """Чистая классификация ОКВЭД + имя → пакет/path/matched-keyword.
@@ -161,6 +176,11 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
 
     # --- Step 3: KEYWORD (только если 1 и 2 не сработали) ---
     if name_cf:
+        # 3a. Word-boundary keyword'ы (Авто-Сервис) — приоритет над подстрокой.
+        for pattern, package in _NAME_KEYWORDS_WORD_BOUNDARY:
+            if re.search(pattern, name_cf):
+                return NicheClassification(package, "keyword", keyword_matched=pattern)
+        # 3b. Подстрочные keyword'ы (опт, юрист, бухгалтер и т.д.).
         for keyword, package in _NAME_KEYWORDS:
             if keyword in name_cf:
                 return NicheClassification(package, "keyword", keyword_matched=keyword)

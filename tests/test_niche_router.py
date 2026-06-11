@@ -142,6 +142,38 @@ def test_assistant_in_valid_packages():
     assert "Авто-Помощник" in VALID_PACKAGES
 
 
+# ============================================================
+# TASK 2: word-boundary keyword'ы Авто-Сервиса
+# ============================================================
+
+@pytest.mark.parametrize("name", [
+    "ООО Автосервис на Мира",
+    "СТО Восток",
+    "ИП Иванов, автосервис",
+    "Мастерская Гаражкина",
+    "Авторемонт Профи",
+    "Центр ремонт авто",
+])
+def test_service_keywords_match(name):
+    """Явные авто-сигналы → Авто-Сервис (иначе ушли бы в fallback Помощник)."""
+    result = _classify("00.00", name)  # ОКВЭД не покрыт → решает keyword
+    assert result.package == "Авто-Сервис"
+    assert result.routing_path == "keyword"
+
+
+@pytest.mark.parametrize("name", [
+    "ООО Столярный цех",          # «сто» как подстрока в «столярный» — НЕ Авто-Сервис
+    "Частота-Телеком",            # «сто» внутри «частота» — НЕ должно матчить
+    "Ремонт квартир под ключ",    # голый «ремонт» — НЕ автосервис
+    "Ремонт телефонов Pro",       # голый «ремонт» — НЕ автосервис
+])
+def test_service_false_positives_go_to_assistant(name):
+    """«сто» как подстрока и голый «ремонт» НЕ должны ловиться как Авто-Сервис."""
+    result = _classify("00.00", name)
+    assert result.package == "Авто-Помощник"
+    assert result.routing_path == "fallback"
+
+
 # ---- Step 6: Регистронезависимость ----
 
 @pytest.mark.parametrize("name", [
