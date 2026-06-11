@@ -17,9 +17,9 @@ def test_70_22_legal_consulting_goes_to_jurist():
 
 
 def test_70_22_holding_management_goes_to_services():
-    """УРАЛКАЛИЙ-ИНВЕСТ (стоп-слово ИНВЕСТ) → fallback Авто-Сервис."""
+    """УРАЛКАЛИЙ-ИНВЕСТ (стоп-слово ИНВЕСТ) → Авто-Помощник."""
     result = _classify("70.22", "ООО УРАЛКАЛИЙ-ИНВЕСТ")
-    assert result.package == "Авто-Сервис"
+    assert result.package == "Авто-Помощник"
     assert result.routing_path == "exact_70_22_holding"
 
 
@@ -82,7 +82,7 @@ def test_69_other_subcodes_do_not_fall_back_to_legal():
     давало ложные срабатывания для 69.20 (бух). Теперь только 69.10/69.20."""
     result = _classify("69.99", "ООО НЕИЗВЕСТНО")
     assert result.routing_path == "fallback"
-    assert result.package == "Авто-Сервис"
+    assert result.package == "Авто-Помощник"
 
 
 # ---- Step 3: KEYWORD (только если 1+2 не сработали) ----
@@ -124,10 +124,22 @@ def test_class_overrides_keyword_in_name():
     ("47.11", None),                  # розница без имени
 ])
 def test_fallback_to_services(okved, name):
-    """Ничего не подошло → Авто-Сервис."""
+    """Ничего не подошло → Авто-Помощник (новый универсальный fallback)."""
     result = _classify(okved, name)
-    assert result.package == "Авто-Сервис"
+    assert result.package == "Авто-Помощник"
     assert result.routing_path == "fallback"
+
+
+def test_fallback_goes_to_assistant():
+    """Непокрытый ОКВЭД без keyword → Авто-Помощник (новый универсальный fallback)."""
+    result = _classify("64.19", "ООО Эквайринг-Партнёр")  # фин-услуги, непрофиль
+    assert result.package == "Авто-Помощник"
+    assert result.routing_path == "fallback"
+
+
+def test_assistant_in_valid_packages():
+    from backend.services.niche_router import VALID_PACKAGES
+    assert "Авто-Помощник" in VALID_PACKAGES
 
 
 # ---- Step 6: Регистронезависимость ----
@@ -156,7 +168,7 @@ def test_okved_to_package_returns_package_string(monkeypatch):
 
     monkeypatch.setattr(niche_router, "_record_decision", lambda **kwargs: None)
 
-    assert niche_router.okved_to_package("70.22", "ООО УРАЛКАЛИЙ-ИНВЕСТ", inn="123") == "Авто-Сервис"
+    assert niche_router.okved_to_package("70.22", "ООО УРАЛКАЛИЙ-ИНВЕСТ", inn="123") == "Авто-Помощник"
     assert niche_router.okved_to_package("28.41.1", "ООО ЗАВОД АСОИК", inn="456") == "Авто-Пилорама"
 
 

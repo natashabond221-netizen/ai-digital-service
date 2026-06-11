@@ -25,6 +25,7 @@ VALID_PACKAGES = (
     "Авто-Пилорама",
     "Авто-Бухгалтер",
     "Авто-Селлер",
+    "Авто-Помощник",
 )
 
 
@@ -164,16 +165,16 @@ def _classify(okved: str | None, name: str | None) -> NicheClassification:
             if keyword in name_cf:
                 return NicheClassification(package, "keyword", keyword_matched=keyword)
 
-    # --- Step 4: FALLBACK ---
+    # --- Step 4: FALLBACK → Авто-Помощник (горизонтальная ниша, релевантна всем) ---
     if not okved_norm:
-        logger.warning("niche_router: пустой ОКВЭД, name={!r} → Авто-Сервис", name)
+        logger.warning("niche_router: пустой ОКВЭД, name={!r} → Авто-Помощник", name)
     else:
         logger.warning(
-            "niche_router: ОКВЭД {!r} не покрыт правилами, name={!r} → Авто-Сервис",
+            "niche_router: ОКВЭД {!r} не покрыт правилами, name={!r} → Авто-Помощник",
             okved,
             name,
         )
-    return NicheClassification("Авто-Сервис", "fallback")
+    return NicheClassification("Авто-Помощник", "fallback")
 
 
 def okved_to_package(
