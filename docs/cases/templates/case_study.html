@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>AI Digital Service · Кейсы мультиагентных систем</title>
+  <link rel="stylesheet" href="case_study.css">
+</head>
+<body>
+
+
+<!-- СТРАНИЦА 1 — Обложка -->
+<div class="cover">
+
+  <div class="wordmark">AI Digital Service</div>
+
+  <div class="title">
+    <div class="doc-type">Кейсы · Мультиагентные системы</div>
+    <h1>Что мы строим и как это работает</h1>
+
+    <p class="lead">
+      Краткий обзор трёх мультиагентных систем, разработанных командой
+      AI&nbsp;Digital&nbsp;Service. Документ создан для предметного
+      разговора о применимости архитектуры к задачам lifecycle-маркетинга
+      в SaaS-продуктах.
+    </p>
+
+    <div class="case-badges">
+      <span class="case-badge prod">в проде · AI-SDR</span>
+      <span class="case-badge personal">личный R&amp;D · AI-Trader</span>
+      <span class="case-badge rd">R&amp;D / PoC · Survival Hub</span>
+    </div>
+  </div>
+
+  <div class="footer-cover">
+    Подготовлено: Михаил Горбунов, CEO AI&nbsp;Digital&nbsp;Service.<br>
+    Контакты — последняя страница. Документ не является публичной офертой.
+  </div>
+
+</div>
+
+
+<!-- СТРАНИЦА 2 — Кейс 1: AI-SDR -->
+<section class="section">
+  <h2>Кейс 1. AI-SDR <span class="case-status prod">в проде</span></h2>
+
+  <div class="lead-box">
+    Автономная мультиагентная система холодного outreach для SMB
+    в РФ и ЕАЭС. Первый клиент системы — мы сами:
+    AI&nbsp;Digital&nbsp;Service использует её для собственных продаж.
+    Это лучший доступный нам аргумент в пользу того, что архитектура
+    работает в проде, а не в презентации.
+  </div>
+
+  <h3>Архитектура воронки</h3>
+
+  <div class="diagram">
+Hunter ──▶ Researcher ──▶ Pain-Mapper ──▶ Outreach ──▶ Replies ──▶ Briefer ──▶ SoW-Architect
+   │           │                │              │           │           │             │
+   ▼           ▼                ▼              ▼           ▼           ▼             ▼
+ DaData     digital-      LLM-pitch       UniSender    IMAP +    Tilda-аудит    Claude 3.5 → PDF
+ + ICP      следы          per-niche      + idempotency  GPT      + scoring     через WeasyPrint
+  </div>
+
+  <h3>Что работает в проде</h3>
+
+  <ul class="facts">
+    <li>
+      <strong>Niche routing v10.</strong>
+      Маршрутизация по ОКВЭД (4 ниши: автосервис, мебельное производство,
+      юристы, опт), детерминированная — без LLM, через таблицу
+      <code>okved_to_package</code>. Решения логируются в
+      <code>niche_routing_decisions</code> с указанием пути (EXACT&nbsp;→&nbsp;CLASS&nbsp;→&nbsp;KEYWORD&nbsp;→&nbsp;FALLBACK).
+    </li>
+    <li>
+      <strong>Idempotent send.</strong>
+      Таблица <code>outreach_attempts</code> с unique-индексом по
+      <code>tx_id</code> + сервис <code>safe_send_email</code>:
+      pending-запись создаётся до API-вызова, при коллизии возвращает
+      существующую. Гарантия «не более одного письма на лид и кампанию»,
+      проверена на инцидентах.
+    </li>
+    <li>
+      <strong>Email-аналитика и триггеры.</strong>
+      Webhook <code>POST /webhooks/unisender</code> принимает события
+      delivered / opened / clicked / bounced / soft_bounced / hard_bounced
+      / spam_complaint / unsubscribed и пишет их в таблицу
+      <code>email_events</code> с JSONB-payload. Re-engagement Agent
+      читает opened/clicked в окне 48–72&nbsp;ч и собирает дожимающее письмо.
+    </li>
+    <li>
+      <strong>Link-shortener <code>/r/&#123;slug&#125;</code>.</strong>
+      Свой redirector с фильтрацией bot-preview (Outlook / Telegram /
+      WhatsApp), логирование реальных кликов в <code>link_clicks</code>.
+      Plain-text письма + короткая ссылка вместо HTML-кнопки — выше
+      доставляемость в Inbox.
+    </li>
+    <li>
+      <strong>Domain health-check.</strong>
+      <code>check_domain_health</code> блокирует
+      <code>run_pending</code>, если за 30&nbsp;дней накопилось ≥3 bounces
+      или ≥1 spam-complaint. Это страховка от бана отправляющего
+      домена при ошибке в кампании.
+    </li>
+    <li>
+      <strong>HMAC-подписанные audit-URL.</strong>
+      Tilda-формы аудита защищены подписью <code>&amp;exp=&amp;sig=</code>;
+      секрет только на backend, в HTML не уходит.
+    </li>
+  </ul>
+
+  <h3>Метрики живых пилотов</h3>
+
+  <ul class="facts">
+    <li>Пермский пилот (юридическая ниша, 5/5 компаний): доставка в MX&nbsp;100%, open-rate ≈&nbsp;80%, click-аналитика через redirector.</li>
+    <li>Стек: Python 3.12, FastAPI, LangGraph, PostgreSQL, LiteLLM&nbsp;+&nbsp;OpenRouter (Claude 3.5 Sonnet для генерации pitch и SoW), WeasyPrint, UniSender Go.</li>
+    <li>Защита от инцидентов: после ASOIK triple-send (май&nbsp;2026) переписан send-loop на idempotent-паттерн.</li>
+  </ul>
+</section>
+
+
+<!-- Кейс 2: AI-Trader -->
+<section class="section">
+  <h2>Кейс 2. AI-Trader <span class="case-status personal">личный R&amp;D · dry-run</span></h2>
+
+  <div class="lead-box">
+    Мультиагентная система автоматической торговли криптовалютой.
+    Личный проект, работает в paper-trading режиме (виртуальный депозит)
+    на публичных OHLCV-данных Bitget с кросс-валидацией цен через
+    Binance / CoinGecko / YFinance. Доход не обещаем —
+    показываем архитектуру event-driven системы с жёсткими veto-правилами
+    исполнения. Она напрямую переносится на «правила рассылок» в SaaS.
+  </div>
+
+  <h3>Каскад из шести агентов</h3>
+
+  <div class="diagram">
+Chartist ──▶ Deep Diver ──▶ Iron Hand ──▶ Notifier
+ (PA+VSA)    (news+sentiment)  (risk)      (Telegram)
+    │                                         │
+    └──────────────▶ Journal Keeper ◀─────────┘
+                      (CSV + Sheets)
+
+       Orchestrator: диспетчер, settle позиций, дедуп сигналов
+  </div>
+
+  <h3>Iron Hand — пять veto-правил</h3>
+
+  <p>
+    Любое NO отклоняет сигнал. Это инженерный аналог
+    «правил отправки» в lifecycle-маркетинге: «не слать письмо,
+    если…».
+  </p>
+
+  <ul class="facts">
+    <li><strong>RR ≥ MIN_REWARD_RATIO</strong> — risk/reward не ниже порога (default 1:5).</li>
+    <li><strong>Position size &gt; 0</strong> — stop-loss не совпадает с entry.</li>
+    <li><strong>Daily drawdown</strong> ниже лимита просадки за день.</li>
+    <li><strong>Open positions</strong> &lt; <code>MAX_OPEN_POSITIONS</code> — лимит одновременных позиций.</li>
+    <li><strong>Daily losing trades</strong> &lt; <code>MAX_DAILY_LOSING_TRADES</code> — стоп-торговля после серии лоссов.</li>
+  </ul>
+
+  <h3>Инженерная защита</h3>
+
+  <ul class="facts">
+    <li>
+      <strong>Direction-aware sentiment.</strong>
+      VADER compound score интерпретируется в зависимости от направления
+      сигнала (LONG / SHORT). Прямая аналогия с персонализацией
+      контента под состояние пользователя.
+    </li>
+    <li>
+      <strong>Cross-validation цен.</strong>
+      Bitget vs Binance / CoinGecko / YFinance с режимами
+      <code>strict</code> / <code>balanced</code> / <code>loose</code>.
+      Не доверяем одному источнику данных.
+    </li>
+    <li>
+      <strong>LRU-дедуп сигналов</strong> по ключу
+      <code>(symbol, tf, direction, pattern, bar_ts)</code> — защита
+      от каскадных дублей.
+    </li>
+    <li>
+      <strong>Dry Run-симулятор</strong> исполнения TP/SL: sandbox
+      для тестирования стратегий и правил без реальных ордеров.
+      В SaaS-контексте это «прогон кампании на сегменте без рассылки».
+    </li>
+    <li>
+      <strong>Offline-тесты.</strong> Все сетевые вызовы мокаются через
+      инъекцию <code>http_client</code> и fake-модулей. pytest проходит
+      без интернета.
+    </li>
+  </ul>
+
+  <div class="bridge">
+    <strong>Почему это релевантно для SaaS lifecycle</strong>
+    Архитектура AI-Trader — это <em>event → analysis → veto-rules → action</em>
+    в реальном времени, 24/7, с историей и kill-switches. Та же логика
+    лежит в основе зрелого CRM-маркетинга:
+    user-event → segment → eligibility-rules → channel.
+    Iron Hand — это шаблон того, как формулируются правила
+    «когда не отправлять».
+  </div>
+</section>
+
+
+<!-- Кейс 3: Survival Hub -->
+<section class="section">
+  <h2>Кейс 3. Survival Hub <span class="case-status rd">R&amp;D · Proof of Concept</span></h2>
+
+  <div class="lead-box">
+    Геймифицированная мультиагентная EdTech-платформа для студентов:
+    12 специализированных AI-агентов в двух режимах (Adventure&nbsp;/&nbsp;Session).
+    <strong>Внедрённых клиентов нет — это R&amp;D-зона</strong>, в которой мы
+    отрабатываем lifecycle-логику: сегментация по поведению, триггерные
+    действия, удержание через XP-систему. Включаем в кейсы, чтобы
+    показать, что архитектура «retention / lifecycle» у нас уже написана
+    и работает на коде.
+  </div>
+
+  <h3>Архитектура агентов</h3>
+
+  <div class="diagram">
+                ┌─── Adventure (лето, soft-skills) ───┐
+                │   Polyglot · Stage Master           │
+                │   Wealth Architect · Brand Cons.    │
+  SurvivalEngine│   Media Mentor                      │
+  (mode switch)─┤                                     ├─▶ AIController
+                │                                     │   (semantic +
+                │   Universal: Digital Zen ·          │    visual + psych
+                │   Prompt Master                     │    quality checks)
+                │                                     │
+                │   Summarizer · Tester · Draftsman   │
+                │   Coursework Master · Diploma Ment. │
+                └─── Session (учёба, экзамены) ───────┘
+
+  LLMRouter (LiteLLM): ULTRA / HEAVY / MEDIUM / LIGHT / FAST → task tiers
+  </div>
+
+  <h3>Что построено и что переносится на SaaS</h3>
+
+  <ul class="facts">
+    <li>
+      <strong>Mode-switching engine.</strong> Динамическое переключение
+      контекста (лето&nbsp;/&nbsp;сессия) с пересчётом доступных агентов и тем.
+      Прямой аналог сегментации в SaaS: trial&nbsp;/&nbsp;onboarding&nbsp;/&nbsp;active&nbsp;/&nbsp;churning.
+    </li>
+    <li>
+      <strong>XP System.</strong> Очки опыта, навыки, streaks — система
+      ежедневных привычек. Это шаблон triggered gamification: действие
+      пользователя в продукте → награда → удержание.
+    </li>
+    <li>
+      <strong>LLMRouter с тирами.</strong> Маршрутизация задач между
+      моделями (GPT-4o, Gemini 1.5 Pro / Flash, GPT-4o-mini)
+      по тяжести задачи. Экономия токенов как первый класс. Для платформы
+      рассылок с десятками тысяч писем это прямая экономия счёта OpenRouter.
+    </li>
+    <li>
+      <strong>AIController.</strong> Многоуровневые проверки качества
+      контента (semantic / visual / psych). В SaaS-контексте — «не отправить
+      письмо, которое не соответствует voice бренда или содержит триггер
+      жалоб».
+    </li>
+    <li>
+      <strong>Prod-ready инфраструктура.</strong> PostgreSQL&nbsp;+&nbsp;Alembic,
+      Docker Compose, Caddy с автоматическим Let’s Encrypt TLS, JWT-аутентификация,
+      rate-limiting (60/мин per user, 10/мин login). Не игрушка — стек
+      готов к нагрузке.
+    </li>
+  </ul>
+</section>
+
+
+<!-- Применимость к задаче и CTA -->
+<section class="section">
+  <h2>Применимость к вашей задаче</h2>
+
+  <div class="lead-box">
+    Вы ищете CRM-маркетолога в SaaS — человека, который выстроит
+    сегментацию базы, триггерные цепочки и оркестрацию каналов.
+    Альтернатива: те же задачи решает мультиагентная система,
+    которую один человек настраивает, а не выполняет руками.
+    Ниже — соответствие между вашей задачей и компонентами наших систем.
+  </div>
+
+  <table class="kv">
+    <thead>
+      <tr>
+        <th style="width: 30%;">Что у вас в SaaS</th>
+        <th style="width: 35%;">Что мы строим</th>
+        <th style="width: 35%;">Откуда переносится</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Действующая база пользователей</td>
+        <td>Сегментация по поведению + детерминированный routing</td>
+        <td>Niche Routing v10 (AI-SDR) + Mode-switching (Survival Hub)</td>
+      </tr>
+      <tr>
+        <td>Триггерные цепочки на product-events</td>
+        <td>Event-driven агенты с veto-правилами</td>
+        <td>Re-engagement Agent (AI-SDR) + Iron Hand (AI-Trader)</td>
+      </tr>
+      <tr>
+        <td>Мультиканальная оркестрация</td>
+        <td>Email + redirector + IMAP-replies; расширение до push&nbsp;/&nbsp;in-app</td>
+        <td>UniSender + email_events + /r/&#123;slug&#125; (AI-SDR)</td>
+      </tr>
+      <tr>
+        <td>Метрики продукта (retention, activation, MRR)</td>
+        <td>Аналитика событий + safety-rules от инцидентов</td>
+        <td>email_events&nbsp;+&nbsp;check_domain_health (AI-SDR) + AIController (Survival Hub)</td>
+      </tr>
+      <tr>
+        <td>Экономия на LLM-токенах</td>
+        <td>Tier-routing задач между моделями по тяжести</td>
+        <td>LLMRouter (Survival Hub) + LiteLLM&nbsp;/&nbsp;OpenRouter (AI-SDR)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="we-are-not">
+    <strong>Чем мы не являемся</strong>
+    <ul>
+      <li>Не маркетинговое агентство и не подрядчик на медиа-закупку.</li>
+      <li>Не штатный CRM-маркетолог в найм — мы строим инфраструктуру, на которой работает один человек.</li>
+      <li>Не «GPT-обёртка»: контент-агенты опираются на явную бизнес-логику и проверяются контроллерами качества.</li>
+    </ul>
+  </div>
+
+  <div class="cta">
+    <h3>Следующий шаг</h3>
+    <p>
+      20-минутный созвон. Покажем работающую систему на собственном
+      outbound, обсудим, ложится ли архитектура на ваш SaaS, и какой
+      пилот можно собрать первым — без обязательств с обеих сторон.
+    </p>
+
+    <dl class="contacts">
+      <dt>Telegram:</dt><dd>@Mikfirst</dd>
+    </dl>
+  </div>
+</section>
+
+
+</body>
+</html>
