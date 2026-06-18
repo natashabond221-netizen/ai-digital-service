@@ -1,0 +1,103 @@
+/* style.css — формы ROI + анкета. Дизайн: «Мягкие карточки» (claude.ai/design, Вариант 1).
+   Шрифты Manrope/Space Grotesk через Google Fonts (подключаются в <head> страницы). */
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: #eef1f6;
+  font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #0f172a;
+  -webkit-font-smoothing: antialiased;
+  padding: 56px 24px;
+}
+.wrap { max-width: 480px; margin: 0 auto; }
+
+.eyebrow {
+  text-align: center;
+  font-size: 13px; font-weight: 700; letter-spacing: 0.14em;
+  text-transform: uppercase; color: #2563eb; margin-bottom: 12px;
+}
+h1 {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 30px; font-weight: 700; margin: 0 0 8px;
+  letter-spacing: -0.02em; text-align: center;
+}
+.subtitle {
+  text-align: center; margin: 0 auto 40px; max-width: 420px;
+  color: #64748b; font-size: 15px; line-height: 1.6;
+}
+
+/* Карточка формы */
+.card {
+  background: #fff; border-radius: 22px; padding: 36px 32px;
+  box-shadow: 0 1px 2px rgba(15,23,42,0.04), 0 18px 40px -16px rgba(15,23,42,0.18);
+}
+.card h2 {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 22px; font-weight: 700; margin: 0 0 8px; letter-spacing: -0.01em;
+}
+.card .lead { margin: 0 0 28px; font-size: 14px; color: #94a3b8; }
+
+/* Переключение блоков ниш по ?type= */
+.niche-block { display: none; }
+.niche-block[data-active="true"] { display: block; }
+
+.q { margin-bottom: 24px; }
+.q > label.q-title { display: block; font-size: 14.5px; font-weight: 600; margin-bottom: 12px; }
+
+/* Радио-сетка 2×2 */
+.radio-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.radio-grid label {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 14px; border: 1px solid #e2e8f0; border-radius: 12px;
+  cursor: pointer; font-size: 14px; transition: border-color .15s, background .15s;
+}
+.radio-grid label:hover { border-color: #93b4fb; background: #f8faff; }
+.radio-grid input[type="radio"] { accent-color: #2563eb; width: 17px; height: 17px; }
+
+/* Поля ввода */
+input[type="text"], input[type="number"], textarea, select {
+  width: 100%; padding: 13px 15px; border: 1px solid #e2e8f0;
+  border-radius: 12px; font-size: 15px; line-height: 1.5; color: #0f172a;
+  outline: none; font-family: inherit; transition: border-color .15s, box-shadow .15s;
+}
+textarea { min-height: 80px; resize: vertical; }
+input:focus, textarea:focus, select:focus {
+  border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,0.15);
+}
+
+/* Селект со стрелкой */
+.select-wrap { position: relative; }
+.select-wrap select { appearance: none; -webkit-appearance: none; background: #fff; cursor: pointer; padding-right: 44px; }
+.select-wrap::after {
+  content: "▼"; position: absolute; right: 16px; top: 50%;
+  transform: translateY(-50%); pointer-events: none; color: #94a3b8; font-size: 12px;
+}
+
+/* Кнопка */
+.btn {
+  width: 100%; padding: 15px; background: #2563eb; color: #fff;
+  border: none; border-radius: 12px; font-size: 16px; font-weight: 700;
+  cursor: pointer; box-shadow: 0 8px 20px -6px rgba(37,99,235,0.55);
+  transition: background .15s; text-align: center; text-decoration: none; display: block;
+}
+.btn:hover { background: #1d4ed8; }
+.btn:disabled { opacity: .6; cursor: default; }
+
+/* ROI-результат (зелёная выгода) */
+.roi-result {
+  display: none; margin-top: 28px; padding: 24px;
+  background: #f3f7ff; border-radius: 12px; border: 1px solid #c8d6ff;
+}
+.roi-amount { font-size: 32px; font-weight: 700; color: #1a4cee; margin: 8px 0; }
+.roi-note { font-size: 14px; color: #555; margin-top: 8px; }
+
+/* Экраны успех/ошибка */
+.msg-ok  { display: none; padding: 24px; background: #e8f5e9; border-radius: 12px; margin-top: 20px; font-size: 15px; line-height: 1.5; }
+.msg-err { display: none; padding: 16px; background: #ffebee; border-radius: 12px; margin-top: 20px; color: #b71c1c; font-size: 14px; }
+
+@media (max-width: 520px) {
+  body { padding: 32px 16px; }
+  .radio-grid { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Калькулятор выгоды — AI Digital Service</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="eyebrow">AI Digital Service</div>
+  <h1>Калькулятор выгоды</h1>
+  <p class="subtitle">3 вопроса под вашу нишу — и вы увидите, сколько денег сейчас уходит на рутину и сколько можно высвободить.</p>
+
+  <form class="card" id="roiForm" action="https://api.aidigitalservice.ru/webhooks/roi-tilda">
+    <input type="hidden" name="utm_inn" id="hidden_utm_inn">
+    <input type="hidden" name="type"    id="hidden_type">
+    <input type="hidden" name="exp"     id="hidden_exp">
+    <input type="hidden" name="sig"     id="hidden_sig">
+    <input type="hidden" name="wants_meeting"    id="hidden_wants" value="false">
+    <input type="hidden" name="computed_roi_rub" id="hidden_roi"   value="">
+
+    <!-- ASSISTANT (Авто-Помощник) -->
+    <div class="niche-block" data-niche="assistant">
+      <h2>Сколько стоит рутина, которую вы делаете руками?</h2>
+      <p class="lead">3 вопроса · посчитаем за 30 секунд</p>
+      <div class="q"><label class="q-title" for="qra1">Сколько часов в день уходит на рутину (у вас и команды)?</label>
+        <input id="qra1" type="text" name="qra1_hours_per_day" placeholder="например, 3" inputmode="numeric"></div>
+      <div class="q"><label class="q-title" for="qra2">Сколько человек этим занято (считая вас)?</label>
+        <input id="qra2" type="text" name="qra2_people" placeholder="например, 2" inputmode="numeric"></div>
+      <div class="q"><label class="q-title" for="qra3">Средняя зарплата такого человека в месяц (₽)?</label>
+        <input id="qra3" type="text" name="qra3_salary" placeholder="например, 60000" inputmode="numeric"></div>
+    </div>
+
+    <!-- MANUFACTURING (Авто-Пилорама) -->
+    <div class="niche-block" data-niche="manufacturing">
+      <h2>Сколько денег теряет производство на ручном учёте?</h2>
+      <p class="lead">3 вопроса · посчитаем за 30 секунд</p>
+      <div class="q"><label class="q-title" for="qrm1">Сколько часов в неделю команда тратит на свод остатков и заказ материалов?</label>
+        <input id="qrm1" type="text" name="qrm1_hours_per_week" placeholder="например, 10" inputmode="numeric"></div>
+      <div class="q"><label class="q-title" for="qrm2">Сколько сотрудников в этом участвует?</label>
+        <input id="qrm2" type="text" name="qrm2_people" placeholder="например, 3" inputmode="numeric"></div>
+      <div class="q"><label class="q-title" for="qrm3">Средняя зарплата такого сотрудника в месяц (₽)?</label>
+        <input id="qrm3" type="text" name="qrm3_salary" placeholder="например, 80000" inputmode="numeric"></div>
+    </div>
+
+    <!-- LEGAL (Авто-Юрист) -->
+    <div class="niche-block" data-niche="legal">
+      <h2>Сколько часов юристы тратят на типовые документы?</h2>
+      <p class="lead">3 вопроса · посчитаем экономию</p>
+      <div class="q"><label class="q-title" for="qrl1">Сколько договоров/актов готовите в месяц?</label>
+        <input id="qrl1" type="text" name="qrl1_docs_per_month" placeholder="например, 50" inputmode="numeric"></div>
+      <div class="q"><label class="q-title" for="qrl2">Сколько минут в среднем уходит на один типовой документ?</label>
+        <input id="qrl2" type="text" name="qrl2_minutes_per_doc" placeholder="например, 45" inputmode="numeric"></div>
+      <div class="q"><label class="q-title" for="qrl3">Часовая ставка юриста/бухгалтера (₽)?</label>
+        <input id="qrl3" type="text" name="qrl3_hourly_rate" placeholder="например, 1500" inputmode="numeric"></div>
+    </div>
+
+    <!-- WHOLESALE (Авто-Сейлз) -->
+    <div class="niche-block" data-niche="wholesale">
+      <h2>Сколько заявок остывает, пока менеджер готовит КП?</h2>
+      <p class="lead">3 вопроса · посчитаем недополученную выручку</p>
+      <div class="q"><label class="q-title" for="qrw1">Сколько входящих заявок/запросов КП в месяц?</label>
+        <input id="qrw1" type="text" name="qrw1_leads_per_month" placeholder="например, 120" inputmode="numeric"></div>
+      <div class="q"><label class="q-title" for="qrw2">Сколько минут уходит на одну квалификацию + КП?</label>
+        <input id="qrw2" type="text" name="qrw2_minutes_per_kp" placeholder="например, 90" inputmode="numeric"></div>
+      <div class="q"><label class="q-title" for="qrw3">Средняя маржа на одной сделке (₽)?</label>
+        <input id="qrw3" type="text" name="qrw3_margin_per_deal" placeholder="например, 80000" inputmode="numeric"></div>
+    </div>
+
+    <!-- SERVICES (Авто-Сервис) -->
+    <div class="niche-block" data-niche="services">
+      <h2>Сколько времени админ теряет на ручной приём заявок?</h2>
+      <p class="lead">3 вопроса · посчитаем экономию</p>
+      <div class="q"><label class="q-title" for="qrs1">Сколько клиентских обращений в день?</label>
+        <input id="qrs1" type="text" name="qrs1_requests_per_day" placeholder="например, 20" inputmode="numeric"></div>
+      <div class="q"><label class="q-title" for="qrs2">Сколько минут админ тратит на одно обращение?</label>
+        <input id="qrs2" type="text" name="qrs2_minutes_per_request" placeholder="например, 10" inputmode="numeric"></div>
+      <div class="q"><label class="q-title" for="qrs3">Средняя зарплата администратора в месяц (₽)?</label>
+        <input id="qrs3" type="text" name="qrs3_admin_salary" placeholder="например, 50000" inputmode="numeric"></div>
+    </div>
+
+    <!-- SELLER (Авто-Селлер) -->
+    <div class="niche-block" data-niche="seller">
+      <h2>Сколько выручки теряете из-за неконкурентной цены?</h2>
+      <p class="lead">3 вопроса · посчитаем возвращаемую выручку</p>
+      <div class="q"><label class="q-title" for="qrsl1">Какой оборот на маркетплейсах в месяц (₽)?</label>
+        <input id="qrsl1" type="text" name="qrsl1_revenue_mp" placeholder="например, 2000000" inputmode="numeric"></div>
+      <div class="q"><label class="q-title" for="qrsl2">Сколько часов в неделю уходит на мониторинг цен конкурентов?</label>
+        <input id="qrsl2" type="text" name="qrsl2_hours_per_week" placeholder="например, 6" inputmode="numeric"></div>
+      <div class="q"><label class="q-title" for="qrsl3">Какую долю заказов теряете из-за того, что цена выше рынка (%)?</label>
+        <input id="qrsl3" type="text" name="qrsl3_lost_share_pct" placeholder="например, 10" inputmode="numeric"></div>
+    </div>
+
+    <button type="button" class="btn" id="calcBtn">Рассчитать</button>
+
+    <div class="roi-result" id="roiResult">
+      <div>Потенциальная выгода при автоматизации:</div>
+      <div class="roi-amount" id="roiAmount">— ₽/мес</div>
+      <div class="roi-note" id="roiNote"></div>
+      <a class="btn" id="meetingLink" href="#" role="button" style="margin-top:20px;">Получить бесплатный аудит</a>
+      <div class="roi-note" style="margin-top:10px; font-size:13px;">
+        5 предметных вопросов под вашу нишу. После аудита пришлю расчёт ROI и план MVP на вашу почту.
+      </div>
+    </div>
+
+    <div class="msg-err" id="roiError">Что-то пошло не так. Попробуйте ещё раз или напишите мне на почту.</div>
+  </form>
+</div>
+
+<script src="assets/form.js"></script>
+<script>
+(function () {
+  var prm = FormCore.parseParams();
+  var form = document.getElementById('roiForm');
+
+  if (!FormCore.fillHidden(prm)) {
+    form.innerHTML = '<div class="msg-err" style="display:block">Ссылка недействительна. ' +
+      'Откройте калькулятор по ссылке из письма.</div>';
+    return;
+  }
+  FormCore.activateBlock(prm.type);
+
+  // ─── Расчёт выгоды по нише ───
+  // AUTOMATION_FACTOR — доля операций, закрываемая автоматизацией (консервативно).
+  // WORK_HOURS_PER_MONTH — рабочих часов в месяце для пересчёта зарплаты в стоимость часа.
+  var AUTOMATION_FACTOR = 0.7;
+  var WORK_HOURS_PER_MONTH = 160;
+
+  function parseNum(id) {
+    var el = document.getElementById(id);
+    var v = el ? el.value : '';
+    var n = parseFloat(String(v).replace(/[^\d.,]/g, '').replace(',', '.'));
+    return isFinite(n) ? n : 0;
+  }
+
+  function calcAssistant() {
+    var hoursDay = parseNum('qra1');  // часов/день на рутину
+    var people = parseNum('qra2');    // людей занято
+    var salary = parseNum('qra3');    // зарплата/мес
+    if (!hoursDay || !people || !salary) return null;
+    var hoursPerMonth = hoursDay * 22 * people;
+    var costPerHour = salary / WORK_HOURS_PER_MONTH;
+    return Math.round(hoursPerMonth * costPerHour * AUTOMATION_FACTOR);
+  }
+
+  function calcManufacturing() {
+    var hours = parseNum('qrm1');   // часов/нед на ручной учёт
+    var people = parseNum('qrm2');  // людей задействовано
+    var salary = parseNum('qrm3');  // зарплата/мес
+    if (!hours || !people || !salary) return null;
+    var hoursPerMonth = hours * 4 * people;
+    var costPerHour = salary / WORK_HOURS_PER_MONTH;
+    return Math.round(hoursPerMonth * costPerHour * AUTOMATION_FACTOR);
+  }
+
+  function calcLegal() {
+    var docs = parseNum('qrl1');     // документов/мес
+    var minutes = parseNum('qrl2');  // мин на документ
+    var rate = parseNum('qrl3');     // часовая ставка
+    if (!docs || !minutes || !rate) return null;
+    var hoursPerMonth = (docs * minutes) / 60;
+    return Math.round(hoursPerMonth * rate * AUTOMATION_FACTOR);
+  }
+
+  function calcWholesale() {
+    var leads = parseNum('qrw1');    // заявок/мес
+    var minutes = parseNum('qrw2');  // мин на квалификацию + КП
+    var margin = parseNum('qrw3');   // маржа на сделку
+    if (!leads || !minutes || !margin) return null;
+    // Автоматизация позволяет обработать на 30% больше заявок, конверсия ~5%.
+    var extraDeals = leads * 0.30 * 0.05;
+    return Math.round(extraDeals * margin);
+  }
+
+  function calcServices() {
+    var requests = parseNum('qrs1'); // обращений/день
+    var minutes = parseNum('qrs2');  // мин на обращение
+    var salary = parseNum('qrs3');   // зарплата админа
+    if (!requests || !minutes || !salary) return null;
+    var hoursPerMonth = (requests * minutes * 22) / 60;
+    var costPerHour = salary / WORK_HOURS_PER_MONTH;
+    return Math.round(hoursPerMonth * costPerHour * AUTOMATION_FACTOR);
+  }
+
+  function calcSeller() {
+    var revenue = parseNum('qrsl1');     // оборот/мес
+    var lostPct = parseNum('qrsl3');     // доля потерь %
+    if (!revenue || !lostPct) return null;
+    // Возвращаемая выручка = оборот × доля_потерь% × фактор автоматизации репрайсинга.
+    return Math.round(revenue * (lostPct / 100) * AUTOMATION_FACTOR);
+  }
+
+  function calculate() {
+    if (prm.type === 'assistant')     return calcAssistant();
+    if (prm.type === 'manufacturing') return calcManufacturing();
+    if (prm.type === 'legal')         return calcLegal();
+    if (prm.type === 'wholesale')     return calcWholesale();
+    if (prm.type === 'services')      return calcServices();
+    if (prm.type === 'seller')        return calcSeller();
+    return null;
+  }
+
+  function formatRub(n) {
+    return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₽/мес';
+  }
+
+  // ─── «Рассчитать» ───
+  var calcBtn = document.getElementById('calcBtn');
+  var resultBox = document.getElementById('roiResult');
+  var amountEl = document.getElementById('roiAmount');
+  var noteEl = document.getElementById('roiNote');
+  var hiddenRoi = document.getElementById('hidden_roi');
+
+  calcBtn.addEventListener('click', function () {
+    var roi = calculate();
+    if (roi === null) {
+      amountEl.textContent = 'Заполните все поля';
+      noteEl.textContent = '';
+      hiddenRoi.value = '';
+      resultBox.style.display = 'block';
+      return;
+    }
+    hiddenRoi.value = String(roi);
+    amountEl.textContent = formatRub(roi);
+    var perYear = roi * 12;
+    noteEl.textContent = 'или ' + formatRub(perYear).replace('/мес', '/год') +
+      ' — это та сумма, которую сейчас съедает рутина и которую можно высвободить.';
+    resultBox.style.display = 'block';
+  });
+
+  // ─── «Получить аудит»: <a href> на /f/audit + sendBeacon на webhook ───
+  // Подпись HMAC привязана к (inn, type, exp), а не к URL — валидна и на /f/audit.
+  var meetingLink = document.getElementById('meetingLink');
+  var hiddenWants = document.getElementById('hidden_wants');
+  var errBox = document.getElementById('roiError');
+
+  function buildAuditUrl() {
+    var qs = new URLSearchParams();
+    if (prm.inn) qs.set('utm_inn', prm.inn);
+    qs.set('utm_source', 'roi_redirect');
+    qs.set('type', prm.type);
+    if (prm.exp) qs.set('exp', prm.exp);
+    if (prm.sig) qs.set('sig', prm.sig);
+    return '/f/audit?' + qs.toString();
+  }
+
+  meetingLink.href = buildAuditUrl();
+
+  meetingLink.addEventListener('click', function () {
+    // ev не отменяем — браузер сам перейдёт по href на /f/audit.
+    errBox.style.display = 'none';
+    hiddenWants.value = 'true';
+
+    var fd = new FormData(form);
+    fd.append('submitted_at', new Date().toISOString());
+
+    // sendBeacon — fire-and-forget, переживает unload страницы при переходе.
+    try {
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon(form.action, fd);
+      } else {
+        fetch(form.action, { method: 'POST', body: fd, keepalive: true });
+      }
+    } catch (e) {
+      console.warn('ROI submit failed (продолжаем переход):', e);
+    }
+  });
+})();
+</script>
+</body>
+</html>
