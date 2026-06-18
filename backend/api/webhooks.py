@@ -25,20 +25,26 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import time as _time
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from loguru import logger
 from pydantic import BaseModel, Field
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.agents.briefer.runner import VALID_NICHE_TYPES, process_audit_async
+from backend.agents.pain_mapper.runner import map_pain
 from backend.api.leads import get_db
 from backend.core.settings import settings
-from backend.db.models import EmailEvent, Lead, LeadStage
+from backend.db.models import EmailEvent, InboundLead, InboundStatus, Lead, LeadStage
+from backend.services.cold_roi import compute_cold_roi
+from backend.services.email_mx import has_mx_record
+from backend.services.okved_niche_bridge import resolve_niche_by_inn
+from backend.services.outreach_sender import safe_send_email
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -735,4 +741,164 @@ async def audit_tilda_webhook(
         new_stage=result.get("new_stage"),
         score=briefing.get("score") if briefing else None,
         recommended_package=briefing.get("recommended_package") if briefing else None,
+    )
+
+
+# ════════════════════════════════════════════════════════════════════════
+# Cold-lead webhook (сайт-витрина, холодный трафик). Ветвление A/B по ИНН.
+# ════════════════════════════════════════════════════════════════════════
+
+
+class ColdLeadOut(BaseModel):
+    """Ответ холодной формы. computed_roi_rub фронт показывает посетителю."""
+
+    status: str  # accepted_branch_a | accepted_branch_b | duplicate | rejected_mx | rejected_rate_limit
+    computed_roi_rub: int | None = None
+    inbound_id: str | None = None
+    lead_inn: str | None = None
+
+
+# In-memory rate-limiter по IP. Перезапуск процесса сбрасывает — приемлемо
+# для старта (защита от бот-флуда, не аудит). Состояние per-worker.
+_RATE_BUCKET: dict[str, list[float]] = {}
+
+
+def _rate_ok(ip: str, limit_per_min: int) -> bool:
+    now = _time.time()
+    window = [t for t in _RATE_BUCKET.get(ip, []) if now - t < 60]
+    if len(window) >= limit_per_min:
+        _RATE_BUCKET[ip] = window
+        return False
+    window.append(now)
+    _RATE_BUCKET[ip] = window
+    return True
+
+
+def _notify_cold_lead(db: Session, row: InboundLead) -> None:
+    """Вторичное уведомление по ветке B (источник истины — вкладка, не почта)."""
+    try:
+        safe_send_email(
+            db=db,
+            lead_inn=f"inbound:{row.id}",
+            tx_id=f"inbound-notify:{row.id}",
+            subject="Новая заявка с сайта (нужен ИНН)",
+            body=f"Email: {row.email}\nНиша(подсказка): {row.niche_type}\nROI: {row.computed_roi_rub}",
+            recipient_email=settings.cold_lead_notify_email,
+            recipient_name="Оператор",
+            fio_director=None,
+            template_version="cold-lead-notify-v1",
+        )
+    except Exception as exc:  # уведомление вторично — не валим приём заявки
+        logger.warning("cold-lead notify (branch B) failed for {}: {}", row.id, exc)
+
+
+def _notify_branch_a(
+    db: Session, *, inn: str, email: str, niche: str, roi: int | None
+) -> None:
+    """Вторичное уведомление по ветке A: горячий лид с сайта уже в leads (BRIEFED),
+    pitch на столе — оператор должен дать сигнал на ручную отправку (Замечание 3б)."""
+    try:
+        safe_send_email(
+            db=db,
+            lead_inn=inn,
+            tx_id=f"branch-a-notify:{inn}",
+            subject="Горячий лид с сайта (ИНН известен, pitch готов)",
+            body=(
+                f"ИНН: {inn}\nEmail: {email}\nНиша: {niche}\nROI: {roi}\n"
+                "Лид в leads (BRIEFED), pitch в карточке. Отправка — вручную."
+            ),
+            recipient_email=settings.cold_lead_notify_email,
+            recipient_name="Оператор",
+            fio_director=None,
+            template_version="branch-a-notify-v1",
+        )
+    except Exception as exc:  # вторично — не валим приём
+        logger.warning("cold-lead notify (branch A) failed for {}: {}", inn, exc)
+
+
+@router.post("/cold-lead", response_model=ColdLeadOut)
+async def cold_lead_webhook(
+    request: Request, db: Session = Depends(get_db)
+) -> ColdLeadOut:
+    """Приём холодной заявки с сайта-витрины. Без HMAC; ИНН опционален.
+
+    Ветка A (валидный ИНН): сразу в leads (BRIEFED), ниша по ОКВЭД, pitch
+    автоматом, письмо — вручную. Ветка B (нет/невалидный ИНН): в inbound_leads.
+    """
+    raw, data = await _parse_payload(request)
+    if data.get("test") == "test" and len(data) <= 2:
+        return ColdLeadOut(status="accepted_branch_b")
+
+    email = (data.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(status_code=400, detail="email_required")
+
+    ip = request.client.host if request.client else "unknown"
+    if not _rate_ok(ip, settings.cold_lead_rate_limit_per_min):
+        return ColdLeadOut(status="rejected_rate_limit")
+
+    if not has_mx_record(email):
+        return ColdLeadOut(status="rejected_mx")
+
+    inn_raw = (data.get("inn") or "").strip()
+    inn_valid = inn_raw.isdigit() and len(inn_raw) in (10, 12)
+
+    SERVICE = {"email", "inn", "name", "phone", "type", "test", "submitted_at"}
+    utm = {k: v for k, v in data.items() if k.startswith("utm_")}
+    roi_answers = {
+        k: v for k, v in data.items() if k not in SERVICE and not k.startswith("utm_")
+    }
+    niche_form = (data.get("type") or "").strip().lower() or None
+
+    if inn_valid:
+        # Ветка A: ниша ПО ОКВЭД из DaData (Блокер 1), fail-soft на name.
+        niche, _okved = await resolve_niche_by_inn(inn_raw, name=data.get("name"))
+        roi = compute_cold_roi(niche, roi_answers)
+        # process_audit_async создаёт/находит лид по inn и поднимает стадию.
+        await process_audit_async(
+            db=db, inn=inn_raw, raw_answers=roi_answers, niche_type=niche
+        )
+        # Pitch — падучий LLM-вызов: НЕ должен ломать показ ROI посетителю.
+        try:
+            await map_pain(inn_raw)  # pitch в enrichment; письмо НЕ шлём
+        except Exception as exc:  # noqa: BLE001 — pitch догенерим позже, ROI важнее
+            logger.warning("cold-lead ветка A: map_pain упал для {}: {!r}", inn_raw, exc)
+        _notify_branch_a(db, inn=inn_raw, email=email, niche=niche, roi=roi)
+        return ColdLeadOut(
+            status="accepted_branch_a", computed_roi_rub=roi, lead_inn=inn_raw
+        )
+
+    # Ветка B: нет/невалидный ИНН → inbound_leads.
+    roi = compute_cold_roi(niche_form, roi_answers)
+    existing = db.scalars(
+        select(InboundLead).where(
+            InboundLead.email == email,
+            InboundLead.status.in_([InboundStatus.NEW, InboundStatus.QUALIFIED]),
+        )
+    ).first()
+    if existing:
+        # Повторный заход с рекламы = интерес, не дубль: освежаем существующую.
+        existing.roi_answers = roi_answers
+        existing.utm = utm
+        existing.computed_roi_rub = roi
+        db.commit()
+        return ColdLeadOut(
+            status="duplicate", computed_roi_rub=roi, inbound_id=str(existing.id)
+        )
+
+    row = InboundLead(
+        email=email,
+        phone=data.get("phone"),
+        name=data.get("name"),
+        niche_type=niche_form,
+        roi_answers=roi_answers,
+        computed_roi_rub=roi,
+        utm=utm,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    _notify_cold_lead(db, row)  # вторичное уведомление
+    return ColdLeadOut(
+        status="accepted_branch_b", computed_roi_rub=roi, inbound_id=str(row.id)
     )
