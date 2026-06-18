@@ -1293,8 +1293,41 @@ st.title("AI Digital Service — Inbox")
 
 render_health_warning()
 
-tab_inbox, tab_review, tab_weights, tab_hunter = st.tabs(
-    ["📋 Inbox", "🔔 Требует внимания", "⚖️ Веса", "🔎 Hunter"]
+def render_inbound() -> None:
+    """Входящие холодные заявки (ветка B). Тонкий UI: рендер + вызовы API,
+    вся логика переноса — на бэке (/inbound/{id}/qualify)."""
+    st.subheader("Входящие холодные заявки")
+    data = _api_get("/inbound")
+    items = data.get("items", [])
+    if not items:
+        st.info("Нет новых холодных заявок.")
+        return
+    for it in items:
+        roi = it.get("computed_roi_rub")
+        roi_label = f"{roi} ₽/мес" if roi is not None else "—"
+        with st.expander(
+            f"{it['email']} · {it.get('niche_type') or '—'} · ROI {roi_label}"
+        ):
+            st.json(it["roi_answers"])
+            inn = st.text_input("ИНН для квалификации", key=f"inn_{it['id']}")
+            if st.button("Квалифицировать → leads", key=f"q_{it['id']}"):
+                resp = _api_post(
+                    f"/inbound/{it['id']}/qualify", {"inn": inn}, timeout=60.0
+                )
+                if resp.get("status") == "collision":
+                    st.warning(
+                        f"Лид уже есть, стадия {resp.get('existing_stage')} — "
+                        "стадия не откатана."
+                    )
+                else:
+                    st.success(
+                        f"Квалифицирован → leads ({resp.get('lead_inn')}), "
+                        "стадия BRIEFED, pitch на столе."
+                    )
+
+
+tab_inbox, tab_review, tab_weights, tab_hunter, tab_inbound = st.tabs(
+    ["📋 Inbox", "🔔 Требует внимания", "⚖️ Веса", "🔎 Hunter", "📨 Входящие холодные"]
 )
 with tab_inbox:
     render_inbox()
@@ -1304,3 +1337,5 @@ with tab_weights:
     render_weights_tuner()
 with tab_hunter:
     render_hunter()
+with tab_inbound:
+    render_inbound()
