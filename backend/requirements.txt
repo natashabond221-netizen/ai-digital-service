@@ -33,6 +33,9 @@ pyyaml
 # HTTP / async
 httpx
 
+# DNS (MX-валидация email для холодной формы)
+dnspython
+
 # Logging
 loguru
 
