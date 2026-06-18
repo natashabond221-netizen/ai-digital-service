@@ -96,8 +96,37 @@ h1, h2, h3 { font-family: 'Space Grotesk', sans-serif; letter-spacing: -0.02em; 
 .footer { background: var(--dark); color: #64748b; text-align: center; padding: 40px 24px; font-size: 13px; border-top: 1px solid #1e293b; }
 .footer a { color: #94a3b8; text-decoration: none; }
 
+/* ─── Анимации (уровень 2) ─── */
+/* reveal применяется ТОЛЬКО когда JS добавил .reveal-armed — при выключенном
+   JS / без IntersectionObserver контент виден сразу (no-JS safe). */
+.reveal.reveal-armed { opacity: 0; transform: translateY(16px); transition: opacity .6s ease, transform .6s ease; }
+.reveal.reveal-armed.revealed { opacity: 1; transform: none; }
+
+/* hover на карточках: приподнимание + усиление тени + синяя граница */
+.card { transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+.card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 1px 2px rgba(15,23,42,0.04), 0 22px 44px -18px rgba(37,99,235,0.42);
+  border-color: #93b4fb;
+}
+
+/* лёгкое парение иконок продуктов */
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+.card .icon { animation: float 3s ease-in-out infinite; }
+
 @media (max-width: 860px) {
   .cards, .cards.cols-2 { grid-template-columns: 1fr; }
   .hero h1 { font-size: 32px; }
   .section { padding: 64px 20px; }
+}
+
+/* На мобиле и при reduced-motion — выключаем тяжёлое движение */
+@media (max-width: 640px) {
+  .card .icon { animation: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .card .icon { animation: none; }
+  .card:hover { transform: none; }
+  .reveal.reveal-armed { opacity: 1; transform: none; transition: none; }
 }
