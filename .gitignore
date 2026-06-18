@@ -42,3 +42,6 @@ slide_*.png
 
 # SQL-сессии IDE (VSCode SQLTools / DBeaver)
 *.session.sql
+
+# Visual brainstorm companion
+.superpowers/
