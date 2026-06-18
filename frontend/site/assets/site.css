@@ -1,0 +1,103 @@
+/* site.css — сайт-витрина AI Digital Service.
+   Дизайн «Мягкие карточки» (как frontend/forms): Manrope/Space Grotesk,
+   синий #2563eb, светлый фон #eef1f6; Hero и подвал тёмные (#0b1220). */
+
+:root {
+  --blue: #2563eb;
+  --blue-dark: #1d4ed8;
+  --blue-light: #60a5fa;
+  --bg: #eef1f6;
+  --dark: #0b1220;
+  --ink: #0f172a;
+  --muted: #64748b;
+  --muted-2: #94a3b8;
+  --line: #e2e8f0;
+  --card-radius: 22px;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  line-height: 1.6;
+}
+h1, h2, h3 { font-family: 'Space Grotesk', sans-serif; letter-spacing: -0.02em; }
+.section { max-width: 1040px; margin: 0 auto; padding: 88px 24px; }
+.section h2 {
+  font-size: 30px; font-weight: 700; margin: 0 0 12px; text-align: center;
+}
+.section .lead {
+  text-align: center; color: var(--muted); max-width: 640px;
+  margin: 0 auto 48px; font-size: 16px;
+}
+.eyebrow {
+  text-align: center; font-size: 13px; font-weight: 700; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--blue); margin-bottom: 14px;
+}
+
+/* ─── Hero (тёмный) ─── */
+.hero {
+  background: var(--dark); color: #f8fafc; text-align: center;
+  padding: 104px 24px 96px;
+}
+.hero .eyebrow { color: var(--blue-light); }
+.hero h1 { font-size: 44px; font-weight: 700; margin: 0 0 18px; line-height: 1.12; }
+.hero h1 .accent { color: var(--blue-light); }
+.hero p { color: #94a3b8; max-width: 560px; margin: 0 auto 32px; font-size: 17px; }
+.hero .micro { margin-top: 20px; font-size: 13px; color: #64748b; }
+
+/* ─── Кнопка ─── */
+.btn {
+  display: inline-block; background: var(--blue); color: #fff;
+  border: none; border-radius: 12px; padding: 15px 30px;
+  font-size: 16px; font-weight: 700; cursor: pointer; text-decoration: none;
+  box-shadow: 0 8px 22px -6px rgba(37,99,235,0.6);
+  transition: background .15s, transform .15s;
+}
+.btn:hover { background: var(--blue-dark); }
+
+/* ─── Карточки ─── */
+.cards { display: grid; gap: 20px; grid-template-columns: repeat(3, 1fr); }
+.cards.cols-2 { grid-template-columns: repeat(2, 1fr); }
+.card {
+  background: #fff; border-radius: var(--card-radius); padding: 28px 26px;
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgba(15,23,42,0.04), 0 18px 40px -22px rgba(15,23,42,0.18);
+}
+.card h3 { font-size: 19px; font-weight: 700; margin: 0 0 10px; }
+.card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+.card .icon { font-size: 28px; display: inline-block; margin-bottom: 14px; }
+.card .badge {
+  display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em;
+  text-transform: uppercase; padding: 4px 10px; border-radius: 8px; margin-bottom: 12px;
+}
+.badge.prod { background: #e8f5e9; color: #1b7a32; }
+.badge.personal { background: #eef2ff; color: #4338ca; }
+.badge.rd { background: #fff4e5; color: #b45309; }
+
+/* ─── Шаги «как это работает» ─── */
+.steps { counter-reset: step; }
+.steps .card { position: relative; }
+.steps .card .num {
+  font-family: 'Space Grotesk', sans-serif; font-size: 14px; font-weight: 700;
+  color: var(--blue); margin-bottom: 8px;
+}
+
+/* ─── Блок выгоды + подвал ─── */
+.cta-block { background: var(--dark); color: #f8fafc; text-align: center; padding: 88px 24px; }
+.cta-block h2 { font-size: 30px; margin: 0 0 14px; }
+.cta-block p { color: #94a3b8; max-width: 540px; margin: 0 auto 32px; }
+.cta-block .figure { font-size: 40px; font-weight: 700; color: var(--blue-light); margin: 0 0 8px; font-family: 'Space Grotesk', sans-serif; }
+
+.footer { background: var(--dark); color: #64748b; text-align: center; padding: 40px 24px; font-size: 13px; border-top: 1px solid #1e293b; }
+.footer a { color: #94a3b8; text-decoration: none; }
+
+@media (max-width: 860px) {
+  .cards, .cards.cols-2 { grid-template-columns: 1fr; }
+  .hero h1 { font-size: 32px; }
+  .section { padding: 64px 20px; }
+}
