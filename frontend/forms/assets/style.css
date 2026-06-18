@@ -97,7 +97,35 @@ input:focus, textarea:focus, select:focus {
 .msg-ok  { display: none; padding: 24px; background: #e8f5e9; border-radius: 12px; margin-top: 20px; font-size: 15px; line-height: 1.5; }
 .msg-err { display: none; padding: 16px; background: #ffebee; border-radius: 12px; margin-top: 20px; color: #b71c1c; font-size: 14px; }
 
+/* Модалка ROI-результата (всплывающее окно поверх страницы) */
+.modal-overlay {
+  display: none;
+  position: fixed; inset: 0; z-index: 100;
+  background: rgba(15,23,42,0.55);
+  align-items: center; justify-content: center;
+  padding: 24px;
+  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+}
+.modal-overlay[data-open="true"] { display: flex; }
+.modal {
+  background: #fff; border-radius: 22px; padding: 36px 32px;
+  max-width: 440px; width: 100%;
+  box-shadow: 0 24px 60px -12px rgba(15,23,42,0.4);
+  position: relative; text-align: center;
+}
+.modal-close {
+  position: absolute; top: 16px; right: 18px;
+  background: none; border: none; cursor: pointer;
+  font-size: 24px; line-height: 1; color: #94a3b8; padding: 4px;
+}
+.modal-close:hover { color: #475569; }
+.modal .modal-label { font-size: 15px; color: #64748b; }
+.modal .roi-amount { font-size: 38px; margin: 12px 0 6px; }
+.modal .roi-note { font-size: 14px; color: #475569; margin: 0 0 24px; }
+
 @media (max-width: 520px) {
   body { padding: 32px 16px; }
   .radio-grid { grid-template-columns: 1fr; }
+  .modal { padding: 32px 22px; }
+  .modal .roi-amount { font-size: 32px; }
 }

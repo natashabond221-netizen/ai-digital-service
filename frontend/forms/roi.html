@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/style.css?v=2">
 </head>
 <body>
 <div class="wrap">
@@ -97,18 +97,23 @@
 
     <button type="button" class="btn" id="calcBtn">Рассчитать</button>
 
-    <div class="roi-result" id="roiResult">
-      <div>Потенциальная выгода при автоматизации:</div>
-      <div class="roi-amount" id="roiAmount">— ₽/мес</div>
-      <div class="roi-note" id="roiNote"></div>
-      <a class="btn" id="meetingLink" href="#" role="button" style="margin-top:20px;">Получить бесплатный аудит</a>
-      <div class="roi-note" style="margin-top:10px; font-size:13px;">
-        5 предметных вопросов под вашу нишу. После аудита пришлю расчёт ROI и план MVP на вашу почту.
-      </div>
-    </div>
-
-    <div class="msg-err" id="roiError">Что-то пошло не так. Попробуйте ещё раз или напишите мне на почту.</div>
+    <div class="msg-err" id="roiError">Заполните все поля, чтобы посчитать выгоду.</div>
   </form>
+</div>
+
+<!-- Модалка с результатом расчёта -->
+<div class="modal-overlay" id="roiModal" role="dialog" aria-modal="true" aria-labelledby="roiAmount">
+  <div class="modal">
+    <button type="button" class="modal-close" id="modalClose" aria-label="Закрыть">&times;</button>
+    <div class="modal-label">Потенциальная выгода при автоматизации:</div>
+    <div class="roi-amount" id="roiAmount">— ₽/мес</div>
+    <div class="roi-note" id="roiNote"></div>
+    <a class="btn" id="meetingLink" href="#" role="button">Получить бесплатный аудит</a>
+    <div class="roi-note" style="margin-top:12px; font-size:13px;">
+      5 предметных вопросов под вашу нишу. После аудита агент составит техническое
+      задание и план — пришлю на вашу почту.
+    </div>
+  </div>
 </div>
 
 <script src="assets/form.js"></script>
@@ -208,35 +213,47 @@
     return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₽/мес';
   }
 
-  // ─── «Рассчитать» ───
+  // ─── «Рассчитать» → результат во всплывающем окне ───
   var calcBtn = document.getElementById('calcBtn');
-  var resultBox = document.getElementById('roiResult');
+  var modal = document.getElementById('roiModal');
   var amountEl = document.getElementById('roiAmount');
   var noteEl = document.getElementById('roiNote');
   var hiddenRoi = document.getElementById('hidden_roi');
+  var errBox = document.getElementById('roiError');
+
+  function openModal() { modal.setAttribute('data-open', 'true'); }
+  function closeModal() { modal.setAttribute('data-open', 'false'); }
 
   calcBtn.addEventListener('click', function () {
     var roi = calculate();
     if (roi === null) {
-      amountEl.textContent = 'Заполните все поля';
-      noteEl.textContent = '';
+      // Незаполненные поля — подсказка прямо в форме, модалку не открываем.
+      errBox.style.display = 'block';
       hiddenRoi.value = '';
-      resultBox.style.display = 'block';
       return;
     }
+    errBox.style.display = 'none';
     hiddenRoi.value = String(roi);
     amountEl.textContent = formatRub(roi);
     var perYear = roi * 12;
     noteEl.textContent = 'или ' + formatRub(perYear).replace('/мес', '/год') +
       ' — это та сумма, которую сейчас съедает рутина и которую можно высвободить.';
-    resultBox.style.display = 'block';
+    openModal();
+  });
+
+  // Закрытие модалки: крестик, клик по фону, Esc.
+  document.getElementById('modalClose').addEventListener('click', closeModal);
+  modal.addEventListener('click', function (ev) {
+    if (ev.target === modal) closeModal();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') closeModal();
   });
 
   // ─── «Получить аудит»: <a href> на /f/audit + sendBeacon на webhook ───
   // Подпись HMAC привязана к (inn, type, exp), а не к URL — валидна и на /f/audit.
   var meetingLink = document.getElementById('meetingLink');
   var hiddenWants = document.getElementById('hidden_wants');
-  var errBox = document.getElementById('roiError');
 
   function buildAuditUrl() {
     var qs = new URLSearchParams();

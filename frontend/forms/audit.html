@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/style.css?v=2">
 </head>
 <body>
 <div class="wrap">
@@ -169,7 +169,7 @@
         <input id="qsl5" type="text" name="qsl5_revenue_mp" placeholder="например, 2 000 000 ₽"></div>
     </div>
 
-    <button type="submit" class="btn">Получить расчёт</button>
+    <button type="submit" class="btn">Получить разбор и ТЗ</button>
     <div class="msg-ok"  id="auditThanks">Спасибо за ответы! Я их посмотрю и пришлю расчёт и план на вашу почту в течение 1 рабочего дня.</div>
     <div class="msg-err" id="auditError">Что-то пошло не так. Попробуйте ещё раз или напишите мне на почту.</div>
   </form>
@@ -205,7 +205,7 @@
       ok.style.display = 'block';
     }).catch(function () {
       err.style.display = 'block';
-      btn.disabled = false; btn.textContent = 'Получить расчёт';
+      btn.disabled = false; btn.textContent = 'Получить разбор и ТЗ';
     });
   });
 })();
