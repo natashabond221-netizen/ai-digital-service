@@ -146,6 +146,11 @@ class Settings(BaseSettings):
     # 0-10 шкала, см. backend/agents/briefer/runner.py::calculate_score.
     briefer_score_threshold: int = 6
 
+    # Cold-lead приём (сайт-витрина, /webhooks/cold-lead):
+    cold_lead_dedup_window_seconds: int = 120  # защита от двойного клика
+    cold_lead_rate_limit_per_min: int = 5      # заявок с одного IP в минуту
+    cold_lead_notify_email: str = "m.gorbunov@aidigitalservice.ru"
+
     # SoW-Architect (Sprint 6): порог computed_confidence_score.
     # При score < порога — requires_human_review=True, в Inbox подсветка
     # красным. См. backend/agents/sow_architect/confidence.py.
