@@ -560,3 +560,55 @@ class Region(Base):
     kladr_id: Mapped[str] = mapped_column(String(13), primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     federal_district: Mapped[str | None] = mapped_column(String(64))
+
+
+class InboundStatus(str, Enum):
+    """Статусы холодной заявки до квалификации в leads."""
+
+    NEW = "new"
+    QUALIFIED = "qualified"
+    SPAM = "spam"
+
+
+class InboundLead(Base):
+    """Холодная заявка с сайта-витрины (ветка B — без ИНН).
+
+    Живёт отдельно от leads: inn там PRIMARY KEY, у холодного лида ИНН нет.
+    После квалификации (узнали ИНН) переносится в leads, status=qualified.
+    """
+
+    __tablename__ = "inbound_leads"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    phone: Mapped[str | None] = mapped_column(String(64))
+    name: Mapped[str | None] = mapped_column(String(512))
+    niche_type: Mapped[str | None] = mapped_column(String(32))
+    roi_answers: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    computed_roi_rub: Mapped[int | None] = mapped_column(BigInteger)
+    utm: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[InboundStatus] = mapped_column(
+        SAEnum(
+            InboundStatus,
+            name="inbound_status",
+            values_callable=lambda enum_cls: [e.value for e in enum_cls],
+        ),
+        nullable=False,
+        default=InboundStatus.NEW,
+        index=True,
+    )
+    qualified_lead_inn: Mapped[str | None] = mapped_column(String(12), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_activity_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<InboundLead {self.id} {self.email!r} status={self.status.value}>"
