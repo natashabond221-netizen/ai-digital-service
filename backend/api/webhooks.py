@@ -41,10 +41,11 @@ from backend.agents.pain_mapper.runner import map_pain
 from backend.api.leads import get_db
 from backend.core.settings import settings
 from backend.db.models import EmailEvent, InboundLead, InboundStatus, Lead, LeadStage
+from backend.channels.base import ChannelRecipient
+from backend.channels.email_unisender import EmailUnisenderChannel
 from backend.services.cold_roi import compute_cold_roi
 from backend.services.email_mx import has_mx_record
 from backend.services.okved_niche_bridge import resolve_niche_by_inn
-from backend.services.outreach_sender import safe_send_email
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -774,46 +775,41 @@ def _rate_ok(ip: str, limit_per_min: int) -> bool:
     return True
 
 
-def _notify_cold_lead(db: Session, row: InboundLead) -> None:
-    """Вторичное уведомление по ветке B (источник истины — вкладка, не почта)."""
+async def _notify_operator(subject: str, body: str) -> None:
+    """Вторичное уведомление оператору о холодной заявке.
+
+    Источник истины — таблица inbound_leads + Streamlit-вкладка; письмо лишь
+    дублирует сигнал (project_gmail_promotions_tab — может утонуть). Шлём через
+    EmailUnisenderChannel напрямую: уведомление НЕ привязано к лиду в воронке,
+    поэтому НЕ через safe_send_email/outreach_attempts (там FK на leads.inn и
+    lead_inn varchar(12)). Любая ошибка гасится — приём заявки не валим.
+    """
     try:
-        safe_send_email(
-            db=db,
-            lead_inn=f"inbound:{row.id}",
-            tx_id=f"inbound-notify:{row.id}",
-            subject="Новая заявка с сайта (нужен ИНН)",
-            body=f"Email: {row.email}\nНиша(подсказка): {row.niche_type}\nROI: {row.computed_roi_rub}",
-            recipient_email=settings.cold_lead_notify_email,
-            recipient_name="Оператор",
-            fio_director=None,
-            template_version="cold-lead-notify-v1",
+        channel = EmailUnisenderChannel()
+        recipient = ChannelRecipient(
+            inn="", name="Оператор", email=settings.cold_lead_notify_email
         )
-    except Exception as exc:  # уведомление вторично — не валим приём заявки
-        logger.warning("cold-lead notify (branch B) failed for {}: {}", row.id, exc)
+        await channel.send(recipient, subject, body)
+    except Exception as exc:  # вторично — не валим приём заявки
+        logger.warning("cold-lead notify оператору не ушло: {}", exc)
 
 
-def _notify_branch_a(
-    db: Session, *, inn: str, email: str, niche: str, roi: int | None
-) -> None:
-    """Вторичное уведомление по ветке A: горячий лид с сайта уже в leads (BRIEFED),
-    pitch на столе — оператор должен дать сигнал на ручную отправку (Замечание 3б)."""
-    try:
-        safe_send_email(
-            db=db,
-            lead_inn=inn,
-            tx_id=f"branch-a-notify:{inn}",
-            subject="Горячий лид с сайта (ИНН известен, pitch готов)",
-            body=(
-                f"ИНН: {inn}\nEmail: {email}\nНиша: {niche}\nROI: {roi}\n"
-                "Лид в leads (BRIEFED), pitch в карточке. Отправка — вручную."
-            ),
-            recipient_email=settings.cold_lead_notify_email,
-            recipient_name="Оператор",
-            fio_director=None,
-            template_version="branch-a-notify-v1",
-        )
-    except Exception as exc:  # вторично — не валим приём
-        logger.warning("cold-lead notify (branch A) failed for {}: {}", inn, exc)
+async def _notify_cold_lead(row: InboundLead) -> None:
+    """Ветка B: новая холодная заявка без ИНН."""
+    await _notify_operator(
+        "Новая заявка с сайта (нужен ИНН)",
+        f"Email: {row.email}\nНиша(подсказка): {row.niche_type}\nROI: {row.computed_roi_rub}",
+    )
+
+
+async def _notify_branch_a(*, inn: str, email: str, niche: str, roi: int | None) -> None:
+    """Ветка A: горячий лид с сайта уже в leads (BRIEFED), pitch на столе —
+    оператор должен дать сигнал на ручную отправку (Замечание 3б)."""
+    await _notify_operator(
+        "Горячий лид с сайта (ИНН известен, pitch готов)",
+        f"ИНН: {inn}\nEmail: {email}\nНиша: {niche}\nROI: {roi}\n"
+        "Лид в leads (BRIEFED), pitch в карточке. Отправка — вручную.",
+    )
 
 
 @router.post("/cold-lead", response_model=ColdLeadOut)
@@ -863,7 +859,7 @@ async def cold_lead_webhook(
             await map_pain(inn_raw)  # pitch в enrichment; письмо НЕ шлём
         except Exception as exc:  # noqa: BLE001 — pitch догенерим позже, ROI важнее
             logger.warning("cold-lead ветка A: map_pain упал для {}: {!r}", inn_raw, exc)
-        _notify_branch_a(db, inn=inn_raw, email=email, niche=niche, roi=roi)
+        await _notify_branch_a(inn=inn_raw, email=email, niche=niche, roi=roi)
         return ColdLeadOut(
             status="accepted_branch_a", computed_roi_rub=roi, lead_inn=inn_raw
         )
@@ -898,7 +894,7 @@ async def cold_lead_webhook(
     db.add(row)
     db.commit()
     db.refresh(row)
-    _notify_cold_lead(db, row)  # вторичное уведомление
+    await _notify_cold_lead(row)  # вторичное уведомление
     return ColdLeadOut(
         status="accepted_branch_b", computed_roi_rub=roi, inbound_id=str(row.id)
     )

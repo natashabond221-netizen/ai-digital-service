@@ -37,13 +37,15 @@ def client(db_factory):
 
 
 @pytest.fixture(autouse=True)
-def _isolate(monkeypatch):
+def _isolate():
     # MX всегда ок; rate-bucket сбрасывается между тестами (модульное состояние);
-    # safe_send_email замокан, чтобы уведомления не дёргали реальную отправку.
+    # _notify_operator замокан (async), чтобы уведомления не дёргали реальную отправку.
     import backend.api.webhooks as wh
     wh._RATE_BUCKET.clear()
+    async def _noop(*a, **k):
+        return None
     with patch("backend.api.webhooks.has_mx_record", return_value=True), \
-         patch("backend.api.webhooks.safe_send_email"):
+         patch("backend.api.webhooks._notify_operator", side_effect=_noop):
         yield
     wh._RATE_BUCKET.clear()
 
@@ -71,11 +73,11 @@ def test_branch_a_valid_inn_creates_lead_briefed_no_email(client, db_factory):
     async def _resolve(*a, **k): return ("assistant", "62.01")
     async def _audit(*a, **k): return {"status": "accepted", "new_stage": "briefed"}
     async def _pain(*a, **k): return None
+    async def _notify(*a, **k): return None
     with patch("backend.api.webhooks.resolve_niche_by_inn", side_effect=_resolve), \
          patch("backend.api.webhooks.process_audit_async", side_effect=_audit), \
          patch("backend.api.webhooks.map_pain", side_effect=_pain) as p_pain, \
-         patch("backend.api.webhooks.safe_send_email") as p_send, \
-         patch("backend.api.webhooks._notify_branch_a") as p_notify:
+         patch("backend.api.webhooks._notify_branch_a", side_effect=_notify) as p_notify:
         r = client.post("/webhooks/cold-lead", data={
             "email": "ceo@firma.ru", "inn": "7700000000", "type": "assistant",
             "qra1_hours_per_day": "3", "qra2_people": "2", "qra3_salary": "60000",
@@ -85,7 +87,6 @@ def test_branch_a_valid_inn_creates_lead_briefed_no_email(client, db_factory):
     assert body["status"] == "accepted_branch_a"
     assert body["computed_roi_rub"] is not None
     assert body["lead_inn"] == "7700000000"
-    p_send.assert_not_called()           # письмо НЕ ушло (отправка ручная)
     p_pain.assert_called_once()          # pitch сгенерён
     p_notify.assert_called_once()        # оператор уведомлён (Замечание 3б)
     with db_factory() as s:
@@ -97,10 +98,11 @@ def test_branch_a_map_pain_failure_still_returns_roi(client, db_factory):
     async def _resolve(*a, **k): return ("assistant", "62.01")
     async def _audit(*a, **k): return {"status": "accepted", "new_stage": "briefed"}
     async def _pain_boom(*a, **k): raise RuntimeError("LLM down")
+    async def _notify(*a, **k): return None
     with patch("backend.api.webhooks.resolve_niche_by_inn", side_effect=_resolve), \
          patch("backend.api.webhooks.process_audit_async", side_effect=_audit), \
          patch("backend.api.webhooks.map_pain", side_effect=_pain_boom), \
-         patch("backend.api.webhooks._notify_branch_a"):
+         patch("backend.api.webhooks._notify_branch_a", side_effect=_notify):
         r = client.post("/webhooks/cold-lead", data={
             "email": "ceo@firma.ru", "inn": "7700000000", "type": "assistant",
             "qra1_hours_per_day": "3", "qra2_people": "2", "qra3_salary": "60000",

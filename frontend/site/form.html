@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Посчитать выгоду — AI Digital Service</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=1">
+</head>
+<body>
+  <div class="form-wrap">
+    <div class="eyebrow">AI Digital Service</div>
+    <h2 style="text-align:center;margin:0 0 8px;">Посчитать выгоду</h2>
+    <p class="lead" style="margin-bottom:32px;">Несколько вопросов под вашу нишу. Посчитаем выгоду и пришлём расчёт на почту.</p>
+
+    <form class="form-card" id="coldForm" action="https://api.aidigitalservice.ru/webhooks/cold-lead" method="post">
+      <div class="field">
+        <label for="email">Email для расчёта *</label>
+        <input id="email" type="email" name="email" required placeholder="you@company.ru">
+      </div>
+
+      <div class="field">
+        <label for="type">Ваша ниша</label>
+        <select id="type" name="type">
+          <option value="assistant">Малый бизнес / рутина собственника</option>
+          <option value="manufacturing">Производство</option>
+          <option value="legal">Юристы / консалтинг</option>
+          <option value="wholesale">Опт / снабжение</option>
+          <option value="services">Сервис / автосервис</option>
+          <option value="seller">Селлер WB / Ozon</option>
+        </select>
+      </div>
+
+      <!-- assistant -->
+      <div class="niche-fields" data-niche="assistant" data-active="true">
+        <div class="field"><label for="qra1">Часов в день на рутину</label><input id="qra1" name="qra1_hours_per_day" inputmode="numeric" placeholder="например, 3"></div>
+        <div class="field"><label for="qra2">Сколько человек занято</label><input id="qra2" name="qra2_people" inputmode="numeric" placeholder="например, 2"></div>
+        <div class="field"><label for="qra3">Средняя зарплата, ₽/мес</label><input id="qra3" name="qra3_salary" inputmode="numeric" placeholder="например, 60000"></div>
+      </div>
+      <!-- manufacturing -->
+      <div class="niche-fields" data-niche="manufacturing">
+        <div class="field"><label for="qrm1">Часов в неделю на ручной учёт</label><input id="qrm1" name="qrm1_hours_per_week" inputmode="numeric" placeholder="например, 10"></div>
+        <div class="field"><label for="qrm2">Сколько человек задействовано</label><input id="qrm2" name="qrm2_people" inputmode="numeric" placeholder="например, 3"></div>
+        <div class="field"><label for="qrm3">Средняя зарплата, ₽/мес</label><input id="qrm3" name="qrm3_salary" inputmode="numeric" placeholder="например, 80000"></div>
+      </div>
+      <!-- legal -->
+      <div class="niche-fields" data-niche="legal">
+        <div class="field"><label for="qrl1">Документов в месяц</label><input id="qrl1" name="qrl1_docs_per_month" inputmode="numeric" placeholder="например, 50"></div>
+        <div class="field"><label for="qrl2">Минут на документ</label><input id="qrl2" name="qrl2_minutes_per_doc" inputmode="numeric" placeholder="например, 45"></div>
+        <div class="field"><label for="qrl3">Часовая ставка, ₽</label><input id="qrl3" name="qrl3_hourly_rate" inputmode="numeric" placeholder="например, 1500"></div>
+      </div>
+      <!-- wholesale -->
+      <div class="niche-fields" data-niche="wholesale">
+        <div class="field"><label for="qrw1">Заявок в месяц</label><input id="qrw1" name="qrw1_leads_per_month" inputmode="numeric" placeholder="например, 120"></div>
+        <div class="field"><label for="qrw2">Минут на квалификацию + КП</label><input id="qrw2" name="qrw2_minutes_per_kp" inputmode="numeric" placeholder="например, 90"></div>
+        <div class="field"><label for="qrw3">Маржа на сделку, ₽</label><input id="qrw3" name="qrw3_margin_per_deal" inputmode="numeric" placeholder="например, 80000"></div>
+      </div>
+      <!-- services -->
+      <div class="niche-fields" data-niche="services">
+        <div class="field"><label for="qrs1">Обращений в день</label><input id="qrs1" name="qrs1_requests_per_day" inputmode="numeric" placeholder="например, 20"></div>
+        <div class="field"><label for="qrs2">Минут на обращение</label><input id="qrs2" name="qrs2_minutes_per_request" inputmode="numeric" placeholder="например, 30"></div>
+        <div class="field"><label for="qrs3">Зарплата администратора, ₽/мес</label><input id="qrs3" name="qrs3_admin_salary" inputmode="numeric" placeholder="например, 50000"></div>
+      </div>
+      <!-- seller -->
+      <div class="niche-fields" data-niche="seller">
+        <div class="field"><label for="qrsl1">Оборот на маркетплейсах, ₽/мес</label><input id="qrsl1" name="qrsl1_revenue_mp" inputmode="numeric" placeholder="например, 1000000"></div>
+        <div class="field"><label for="qrsl3">Доля потерь из-за цены, %</label><input id="qrsl3" name="qrsl3_lost_share_pct" inputmode="numeric" placeholder="например, 15"></div>
+      </div>
+
+      <div class="field">
+        <label for="inn">ИНН (необязательно)</label>
+        <input id="inn" type="text" name="inn" inputmode="numeric" placeholder="ускорит подготовку предложения">
+        <div class="hint">Если укажете — подготовим персональное предложение быстрее.</div>
+      </div>
+      <div class="field">
+        <label for="company">Название компании или сайт</label>
+        <input id="company" type="text" name="name" placeholder="ООО «Ромашка» или romashka.ru">
+      </div>
+
+      <button class="btn" type="submit" style="width:100%;">Посчитать выгоду →</button>
+      <div class="form-msg err" id="formErr">Не удалось отправить. Попробуйте ещё раз.</div>
+      <div class="form-msg ok" id="formOk">Заявка принята! Расчёт пришлём на почту.</div>
+    </form>
+  </div>
+
+  <!-- Модалка результата -->
+  <div class="modal-overlay" id="roiModal" role="dialog" aria-modal="true">
+    <div class="modal">
+      <button type="button" class="modal-close" id="modalClose" aria-label="Закрыть">&times;</button>
+      <div class="modal-label">Потенциальная выгода при автоматизации:</div>
+      <div class="roi-amount" id="roiAmount">— ₽/мес</div>
+      <div class="roi-note" id="roiNote"></div>
+      <div class="roi-note" style="margin-top:12px;">Подробный расчёт и план пришлём на вашу почту.</div>
+    </div>
+  </div>
+
+  <script src="assets/form-cold.js?v=1"></script>
+</body>
+</html>
