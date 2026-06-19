@@ -1,17 +1,22 @@
 /* site.css — сайт-витрина AI Digital Service.
-   Дизайн «Мягкие карточки» (как frontend/forms): Manrope/Space Grotesk,
-   синий #2563eb, светлый фон #eef1f6; Hero и подвал тёмные (#0b1220). */
+   Визуальный язык: неоновый фиолетовый (референс dot.ai/dex.ai) — берём ВИД,
+   контент наш (MAS под SMB, спека раздел 3). «Мягкие карточки» на тёмном фоне.
+   Шрифты Manrope (текст) + Space Grotesk (заголовки) через Google Fonts. */
 
 :root {
-  --blue: #2563eb;
-  --blue-dark: #1d4ed8;
-  --blue-light: #60a5fa;
-  --bg: #eef1f6;
-  --dark: #0b1220;
-  --ink: #0f172a;
-  --muted: #64748b;
-  --muted-2: #94a3b8;
-  --line: #e2e8f0;
+  /* Неоновая фиолетовая палитра */
+  --violet: #7c3aed;
+  --violet-2: #8b5cf6;
+  --violet-glow: rgba(124, 58, 237, 0.55);
+  --blue-accent: #60a5fa;
+  --bg-0: #0b0518;
+  --bg-1: #1a0b2e;
+  --bg-2: #2d1b4e;
+  --card: #15102a;
+  --card-line: rgba(139, 92, 246, 0.22);
+  --ink: #f5f3ff;
+  --muted: #b8add6;
+  --muted-2: #7c719e;
   --card-radius: 22px;
 }
 
@@ -19,148 +24,169 @@
 html { scroll-behavior: smooth; }
 body {
   margin: 0;
-  background: var(--bg);
-  font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+  /* Фон «дышит» фиолетовым — многослойный радиальный + вертикальный градиент */
+  background:
+    radial-gradient(1100px 600px at 75% -5%, rgba(124,58,237,0.28), transparent 60%),
+    radial-gradient(900px 500px at 10% 20%, rgba(96,165,250,0.12), transparent 55%),
+    linear-gradient(180deg, var(--bg-0) 0%, var(--bg-1) 45%, var(--bg-2) 100%);
+  background-attachment: fixed;
   color: var(--ink);
+  font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
   -webkit-font-smoothing: antialiased;
   line-height: 1.6;
 }
 h1, h2, h3 { font-family: 'Space Grotesk', sans-serif; letter-spacing: -0.02em; }
-.section { max-width: 1040px; margin: 0 auto; padding: 88px 24px; }
-.section h2 {
-  font-size: 30px; font-weight: 700; margin: 0 0 12px; text-align: center;
-}
-.section .lead {
-  text-align: center; color: var(--muted); max-width: 640px;
-  margin: 0 auto 48px; font-size: 16px;
-}
+.section { max-width: 1080px; margin: 0 auto; padding: 96px 24px; }
+.section h2 { font-size: 32px; font-weight: 700; margin: 0 0 14px; text-align: center; }
+.section .lead { text-align: center; color: var(--muted); max-width: 660px; margin: 0 auto 52px; font-size: 16px; }
 .eyebrow {
-  text-align: center; font-size: 13px; font-weight: 700; letter-spacing: 0.14em;
-  text-transform: uppercase; color: var(--blue); margin-bottom: 14px;
+  text-align: center; font-size: 13px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--violet-2); margin-bottom: 14px;
 }
 
-/* ─── Hero (тёмный) ─── */
-.hero {
-  background: var(--dark); color: #f8fafc; text-align: center;
-  padding: 104px 24px 96px;
+/* Дуга-акцент под ключевым словом заголовка (как синяя кривая в референсе) */
+.arc {
+  position: relative; display: inline-block; white-space: nowrap;
 }
-.hero .eyebrow { color: var(--blue-light); }
-.hero h1 { font-size: 44px; font-weight: 700; margin: 0 0 18px; line-height: 1.12; }
-.hero h1 .accent { color: var(--blue-light); }
-.hero p { color: #94a3b8; max-width: 560px; margin: 0 auto 32px; font-size: 17px; }
-.hero .micro { margin-top: 20px; font-size: 13px; color: #64748b; }
+.arc::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -8px; height: 10px;
+  background: radial-gradient(60% 120% at 50% 0%, var(--blue-accent), transparent 72%);
+  border-radius: 50%; opacity: 0.9;
+}
 
-/* ─── Кнопка ─── */
+/* ─── Hero ─── */
+.hero { text-align: center; padding: 116px 24px 104px; position: relative; overflow: hidden; }
+.hero .eyebrow { color: var(--violet-2); }
+.hero h1 { font-size: 48px; font-weight: 700; margin: 0 0 20px; line-height: 1.1; }
+.hero h1 .accent { color: var(--blue-accent); }
+.hero p { color: var(--muted); max-width: 580px; margin: 0 auto 34px; font-size: 17px; }
+.hero .micro { margin-top: 22px; font-size: 13px; color: var(--muted-2); }
+.hero-actions { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+/* Слот под 3D-ассет (заполнить лицензионной картинкой к финалу) */
+.hero-visual {
+  width: min(420px, 80vw); height: 200px; margin: 40px auto 0; border-radius: 24px;
+  background:
+    radial-gradient(120px 120px at 30% 40%, var(--violet-glow), transparent 70%),
+    radial-gradient(140px 140px at 72% 60%, rgba(96,165,250,0.4), transparent 70%);
+  border: 1px solid var(--card-line);
+  filter: blur(0.3px);
+}
+
+/* ─── Кнопки ─── */
 .btn {
-  display: inline-block; background: var(--blue); color: #fff;
-  border: none; border-radius: 12px; padding: 15px 30px;
+  display: inline-block; border-radius: 12px; padding: 15px 30px;
   font-size: 16px; font-weight: 700; cursor: pointer; text-decoration: none;
-  box-shadow: 0 8px 22px -6px rgba(37,99,235,0.6);
-  transition: background .15s, transform .15s;
+  border: none; transition: transform .15s, box-shadow .15s, background .15s;
 }
-.btn:hover { background: var(--blue-dark); }
+.btn-primary {
+  background: linear-gradient(135deg, var(--violet) 0%, var(--violet-2) 100%);
+  color: #fff; box-shadow: 0 0 0 1px rgba(139,92,246,0.5), 0 10px 30px -8px var(--violet-glow);
+}
+.btn-primary:hover { box-shadow: 0 0 0 1px var(--violet-2), 0 14px 38px -8px var(--violet-glow); transform: translateY(-2px); }
+.btn-outline {
+  background: transparent; color: var(--ink);
+  border: 1px solid var(--card-line); box-shadow: inset 0 0 0 0 transparent;
+}
+.btn-outline:hover { border-color: var(--violet-2); box-shadow: 0 0 18px -4px var(--violet-glow); }
 
 /* ─── Карточки ─── */
 .cards { display: grid; gap: 20px; grid-template-columns: repeat(3, 1fr); }
 .cards.cols-2 { grid-template-columns: repeat(2, 1fr); }
 .card {
-  background: #fff; border-radius: var(--card-radius); padding: 28px 26px;
-  border: 1px solid var(--line);
-  box-shadow: 0 1px 2px rgba(15,23,42,0.04), 0 18px 40px -22px rgba(15,23,42,0.18);
+  background: var(--card); border-radius: var(--card-radius); padding: 28px 26px;
+  border: 1px solid var(--card-line);
+  box-shadow: 0 18px 44px -26px rgba(0,0,0,0.7);
 }
-.card h3 { font-size: 19px; font-weight: 700; margin: 0 0 10px; }
+.card h3 { font-size: 19px; font-weight: 700; margin: 0 0 10px; color: var(--ink); }
 .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
-.card .icon { font-size: 28px; display: inline-block; margin-bottom: 14px; }
+.card .icon {
+  font-size: 26px; display: inline-flex; align-items: center; justify-content: center;
+  width: 52px; height: 52px; border-radius: 14px; margin-bottom: 16px;
+  background: rgba(124,58,237,0.16);
+  box-shadow: 0 0 22px -6px var(--violet-glow), inset 0 0 0 1px var(--card-line);
+}
 .card .badge {
   display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em;
   text-transform: uppercase; padding: 4px 10px; border-radius: 8px; margin-bottom: 12px;
 }
-.badge.prod { background: #e8f5e9; color: #1b7a32; }
-.badge.personal { background: #eef2ff; color: #4338ca; }
-.badge.rd { background: #fff4e5; color: #b45309; }
+.badge.prod { background: rgba(34,197,94,0.16); color: #4ade80; }
+.badge.personal { background: rgba(139,92,246,0.18); color: var(--violet-2); }
+.badge.rd { background: rgba(245,158,11,0.16); color: #fbbf24; }
 
-/* ─── Шаги «как это работает» ─── */
-.steps { counter-reset: step; }
-.steps .card { position: relative; }
-.steps .card .num {
-  font-family: 'Space Grotesk', sans-serif; font-size: 14px; font-weight: 700;
-  color: var(--blue); margin-bottom: 8px;
-}
+/* ─── Шаги ─── */
+.steps .card .num { font-family: 'Space Grotesk', sans-serif; font-size: 14px; font-weight: 700; color: var(--violet-2); margin-bottom: 8px; }
 
 /* ─── Блок выгоды + подвал ─── */
-.cta-block { background: var(--dark); color: #f8fafc; text-align: center; padding: 88px 24px; }
-.cta-block h2 { font-size: 30px; margin: 0 0 14px; }
-.cta-block p { color: #94a3b8; max-width: 540px; margin: 0 auto 32px; }
-.cta-block .figure { font-size: 40px; font-weight: 700; color: var(--blue-light); margin: 0 0 8px; font-family: 'Space Grotesk', sans-serif; }
+.cta-block { text-align: center; padding: 96px 24px; position: relative; }
+.cta-block h2 { font-size: 32px; margin: 0 0 14px; }
+.cta-block p { color: var(--muted); max-width: 560px; margin: 0 auto 34px; }
+.cta-block .figure { font-size: 44px; font-weight: 700; color: var(--blue-accent); margin: 0 0 8px; font-family: 'Space Grotesk', sans-serif; text-shadow: 0 0 28px rgba(96,165,250,0.5); }
 
-.footer { background: var(--dark); color: #64748b; text-align: center; padding: 40px 24px; font-size: 13px; border-top: 1px solid #1e293b; }
-.footer a { color: #94a3b8; text-decoration: none; }
+.footer { text-align: center; padding: 44px 24px; font-size: 13px; color: var(--muted-2); border-top: 1px solid rgba(139,92,246,0.14); }
+.footer a { color: var(--muted); text-decoration: none; }
+.footer a:hover { color: var(--violet-2); }
 
 /* ─── Форма (холодная заявка) ─── */
-.form-wrap { max-width: 520px; margin: 0 auto; padding: 72px 24px; }
+.form-wrap { max-width: 540px; margin: 0 auto; padding: 80px 24px; }
 .form-card {
-  background: #fff; border-radius: var(--card-radius); padding: 36px 32px;
-  box-shadow: 0 1px 2px rgba(15,23,42,0.04), 0 18px 40px -16px rgba(15,23,42,0.18);
+  background: var(--card); border-radius: var(--card-radius); padding: 36px 32px;
+  border: 1px solid var(--card-line); box-shadow: 0 24px 60px -28px rgba(0,0,0,0.8);
 }
 .field { margin-bottom: 20px; }
-.field label { display: block; font-size: 14.5px; font-weight: 600; margin-bottom: 8px; }
+.field label { display: block; font-size: 14.5px; font-weight: 600; margin-bottom: 8px; color: var(--ink); }
 .field input, .field select {
-  width: 100%; padding: 13px 15px; border: 1px solid var(--line);
-  border-radius: 12px; font-size: 15px; font-family: inherit; color: var(--ink);
-  outline: none; background: #fff; transition: border-color .15s, box-shadow .15s;
+  width: 100%; padding: 13px 15px; border: 1px solid var(--card-line);
+  border-radius: 12px; font-size: 15px; font-family: inherit;
+  background: rgba(11,5,24,0.6); color: var(--ink);
+  outline: none; transition: border-color .15s, box-shadow .15s;
 }
-.field input:focus, .field select:focus {
-  border-color: var(--blue); box-shadow: 0 0 0 3px rgba(37,99,235,0.15);
-}
+.field input::placeholder { color: var(--muted-2); }
+.field input:focus, .field select:focus { border-color: var(--violet-2); box-shadow: 0 0 0 3px rgba(139,92,246,0.25); }
 .field .hint { font-size: 12.5px; color: var(--muted-2); margin-top: 6px; }
+.field select option { background: var(--bg-1); color: var(--ink); }
 .niche-fields { display: none; }
 .niche-fields[data-active="true"] { display: block; }
 .form-msg { display: none; margin-top: 16px; padding: 14px; border-radius: 12px; font-size: 14px; }
-.form-msg.err { display: block; background: #ffebee; color: #b71c1c; }
-.form-msg.ok { display: block; background: #e8f5e9; color: #1b5e20; }
+.form-msg.err { display: block; background: rgba(244,63,94,0.16); color: #fb7185; }
+.form-msg.ok { display: block; background: rgba(34,197,94,0.16); color: #4ade80; }
 
-/* Модалка результата (как в roi.html) */
+/* Модалка результата */
 .modal-overlay {
   display: none; position: fixed; inset: 0; z-index: 100;
-  background: rgba(15,23,42,0.55); align-items: center; justify-content: center; padding: 24px;
-  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+  background: rgba(11,5,24,0.7); align-items: center; justify-content: center; padding: 24px;
+  -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
 }
 .modal-overlay[data-open="true"] { display: flex; }
 .modal {
-  background: #fff; border-radius: var(--card-radius); padding: 36px 32px;
+  background: var(--card); border-radius: var(--card-radius); padding: 36px 32px;
   max-width: 440px; width: 100%; text-align: center; position: relative;
-  box-shadow: 0 24px 60px -12px rgba(15,23,42,0.4);
+  border: 1px solid var(--card-line);
+  box-shadow: 0 0 60px -10px var(--violet-glow), 0 24px 60px -12px rgba(0,0,0,0.8);
 }
 .modal-close { position: absolute; top: 16px; right: 18px; background: none; border: none; cursor: pointer; font-size: 24px; color: var(--muted-2); }
 .modal .modal-label { font-size: 15px; color: var(--muted); }
-.modal .roi-amount { font-size: 38px; font-weight: 700; color: var(--blue); margin: 12px 0 6px; font-family: 'Space Grotesk', sans-serif; }
-.modal .roi-note { font-size: 14px; color: #475569; margin: 0 0 8px; }
+.modal .roi-amount { font-size: 40px; font-weight: 700; color: var(--blue-accent); margin: 12px 0 6px; font-family: 'Space Grotesk', sans-serif; text-shadow: 0 0 26px rgba(96,165,250,0.5); }
+.modal .roi-note { font-size: 14px; color: var(--muted); margin: 0 0 8px; }
 
 /* ─── Анимации (уровень 2) ─── */
-/* reveal применяется ТОЛЬКО когда JS добавил .reveal-armed — при выключенном
-   JS / без IntersectionObserver контент виден сразу (no-JS safe). */
 .reveal.reveal-armed { opacity: 0; transform: translateY(16px); transition: opacity .6s ease, transform .6s ease; }
 .reveal.reveal-armed.revealed { opacity: 1; transform: none; }
 
-/* hover на карточках: приподнимание + усиление тени + синяя граница */
 .card { transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
 .card:hover {
   transform: translateY(-4px);
-  box-shadow: 0 1px 2px rgba(15,23,42,0.04), 0 22px 44px -18px rgba(37,99,235,0.42);
-  border-color: #93b4fb;
+  border-color: var(--violet-2);
+  box-shadow: 0 0 26px -6px var(--violet-glow), 0 22px 48px -22px rgba(0,0,0,0.8);
 }
 
-/* лёгкое парение иконок продуктов */
 @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 .card .icon { animation: float 3s ease-in-out infinite; }
 
 @media (max-width: 860px) {
   .cards, .cards.cols-2 { grid-template-columns: 1fr; }
-  .hero h1 { font-size: 32px; }
+  .hero h1 { font-size: 34px; }
   .section { padding: 64px 20px; }
 }
-
-/* На мобиле и при reduced-motion — выключаем тяжёлое движение */
 @media (max-width: 640px) {
   .card .icon { animation: none; }
 }
