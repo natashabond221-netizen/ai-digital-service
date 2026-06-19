@@ -3,12 +3,29 @@
 ## Контекст
 Репозиторий `ai-digital-service`, ветка **`feat/showcase-site-inbound`**.
 Лендинг — `frontend/site/index.html`, стили — `frontend/site/assets/site.css`, скрипты —
-`frontend/site/assets/site.js`. В hero уже есть слот:
+`frontend/site/assets/site.js`.
+
+## ⚠️ ТЕКУЩЕЕ СОСТОЯНИЕ СЛОТА (обновлено после вставки ассетов)
+Hero-слот УЖЕ заполнен статичной картинкой (предыдущий этап):
 ```html
-<div class="hero-visual" aria-hidden="true"></div>
+<div class="hero-visual" aria-hidden="true">
+  <img src="assets/hero.webp" alt="" width="1024" height="1024">
+</div>
 ```
-Сейчас он заполнен CSS-глоу + статичным `hero.webp`. **Задача — заменить hero-визуал на
-интерактивную CSS/JS-анимацию** по прилагаемому рабочему прототипу.
+CSS уже задаёт `.hero-visual` (рамка, `overflow:hidden`, `height:260px`, мобайл 180px) и
+`.hero-visual img` (кадрирование `object-fit:cover; object-position:left top; scale(1.15)` —
+скрывает угловую иконку генератора). Версия CSS — `site.css?v=2`.
+
+**НЕ удалять `<img hero.webp>` и его CSS.** Этот `<img>` — ИМЕННО fallback для
+`prefers-reduced-motion` и для случая «JS не выполнился». Задача — добавить анимационный
+слой (частицы) ПОВЕРХ/ВМЕСТО картинки, который:
+- при нормальном режиме перекрывает статичную картинку и проигрывает сценарий;
+- при `prefers-reduced-motion` или без JS — НЕ создаётся, и пользователь видит статичный hero.webp.
+Технически: анимация рисуется в дочернем контейнере внутри `.hero-visual` (или canvas/абсолютный
+оверлей), `<img>` остаётся под ним как базовый слой. Бамп версии `site.css?v=2`→`?v=3`.
+
+**Задача — добавить интерактивную CSS/JS-анимацию** по прилагаемому рабочему прототипу
+поверх существующего статичного hero.
 
 ## Главный референс (обязателен)
 **`hero-animation-prototype.html`** — самодостаточный файл, открывается в браузере, показывает
