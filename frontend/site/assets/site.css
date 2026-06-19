@@ -62,14 +62,19 @@ h1, h2, h3 { font-family: 'Space Grotesk', sans-serif; letter-spacing: -0.02em; 
 .hero p { color: var(--muted); max-width: 580px; margin: 0 auto 34px; font-size: 17px; }
 .hero .micro { margin-top: 22px; font-size: 13px; color: var(--muted-2); }
 .hero-actions { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
-/* Слот под 3D-ассет (заполнить лицензионной картинкой к финалу) */
+/* 3D-ассет HERO. overflow:hidden + зум кадрируют угловую иконку генератора за рамку. */
 .hero-visual {
-  width: min(420px, 80vw); height: 200px; margin: 40px auto 0; border-radius: 24px;
-  background:
-    radial-gradient(120px 120px at 30% 40%, var(--violet-glow), transparent 70%),
-    radial-gradient(140px 140px at 72% 60%, rgba(96,165,250,0.4), transparent 70%);
+  width: min(560px, 90vw); height: 260px; margin: 40px auto 0; border-radius: 24px;
   border: 1px solid var(--card-line);
-  filter: blur(0.3px);
+  overflow: hidden;
+}
+.hero-visual img {
+  width: 100%; height: 100%; display: block;
+  object-fit: cover; object-position: left top;
+  transform: scale(1.15); transform-origin: left top;
+}
+@media (max-width: 640px) {
+  .hero-visual { height: 180px; }
 }
 
 /* ─── Кнопки ─── */
@@ -99,11 +104,25 @@ h1, h2, h3 { font-family: 'Space Grotesk', sans-serif; letter-spacing: -0.02em; 
 }
 .card h3 { font-size: 19px; font-weight: 700; margin: 0 0 10px; color: var(--ink); }
 .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
-.card .icon {
-  font-size: 26px; display: inline-flex; align-items: center; justify-content: center;
-  width: 52px; height: 52px; border-radius: 14px; margin-bottom: 16px;
-  background: rgba(124,58,237,0.16);
+/* 3D-ассет ниши. overflow:hidden + зум кадрируют угловую иконку генератора за рамку. */
+.card .asset {
+  display: block; width: 100%; aspect-ratio: 1 / 1; margin-bottom: 16px;
+  border-radius: 14px; overflow: hidden;
   box-shadow: 0 0 22px -6px var(--violet-glow), inset 0 0 0 1px var(--card-line);
+}
+.card .asset img {
+  width: 100%; height: 100%; display: block;
+  object-fit: cover; object-position: left top;
+  transform: scale(1.15); transform-origin: left top;
+}
+/* niche-seller: рамка ассета у правого края — сильный зум её срезает.
+   Меньший зум сохраняет рамку, а угловую иконку генератора прячем плашкой. */
+.card .asset--seller { position: relative; }
+.card .asset--seller img { transform: scale(1.04); }
+.card .asset--seller::after {
+  content: ""; position: absolute; right: 0; bottom: 0;
+  width: 22%; height: 16%; pointer-events: none;
+  background: radial-gradient(120% 120% at 100% 100%, var(--bg-0) 45%, transparent 78%);
 }
 .card .badge {
   display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em;
@@ -179,20 +198,13 @@ h1, h2, h3 { font-family: 'Space Grotesk', sans-serif; letter-spacing: -0.02em; 
   box-shadow: 0 0 26px -6px var(--violet-glow), 0 22px 48px -22px rgba(0,0,0,0.8);
 }
 
-@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
-.card .icon { animation: float 3s ease-in-out infinite; }
-
 @media (max-width: 860px) {
   .cards, .cards.cols-2 { grid-template-columns: 1fr; }
   .hero h1 { font-size: 34px; }
   .section { padding: 64px 20px; }
 }
-@media (max-width: 640px) {
-  .card .icon { animation: none; }
-}
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .card .icon { animation: none; }
   .card:hover { transform: none; }
   .reveal.reveal-armed { opacity: 1; transform: none; transition: none; }
 }

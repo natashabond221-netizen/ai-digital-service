@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/site.css?v=1">
+<link rel="stylesheet" href="assets/site.css?v=3">
 </head>
 <body>
 
@@ -22,8 +22,10 @@
       <a class="btn btn-outline" href="#products">Смотреть продукты</a>
     </div>
     <div class="micro">Ответ на почту · без звонков · бесплатно</div>
-    <!-- Слот под лицензионный 3D-ассет (заполнить к финалу; пока CSS-глоу) -->
-    <div class="hero-visual" aria-hidden="true"></div>
+    <!-- 3D-ассет HERO; кадрирование убирает угловую иконку генератора (см. site.css) -->
+    <div class="hero-visual" aria-hidden="true">
+      <img src="assets/hero.webp" alt="" width="1024" height="1024">
+    </div>
   </header>
 
   <!-- ═══ КАК ЭТО РАБОТАЕТ ═══ -->
@@ -44,13 +46,13 @@
     <h2>Что мы строим под <span class="arc">вашу нишу</span></h2>
     <p class="lead">Семь готовых направлений. Каждое закрывает конкретную боль отрасли — точный пакет подбираем по вашему ОКВЭД и ответам аудита.</p>
     <div class="cards reveal">
-      <div class="card"><span class="icon">🪵</span><h3>Авто-Пилорама</h3><p>Производство: дефицит материала всплывает уже после того, как срок обещан клиенту. Связываем склад, производство и продажи в единый контур — дефицит виден заранее.</p></div>
-      <div class="card"><span class="icon">⚖️</span><h3>Авто-Юрист</h3><p>Юристам и консалтингу: типовые договоры собираются вручную, каждая правка — риск ошибки. AI-ассистент готовит документы из шаблона за минуты.</p></div>
-      <div class="card"><span class="icon">📦</span><h3>Авто-Сейлз</h3><p>Опт и снабжение: сделку забирает тот, кто ответил первым. Квалифицируем входящие за минуты и подсказываем, по какой заявке звонить раньше.</p></div>
-      <div class="card"><span class="icon">🔧</span><h3>Авто-Сервис</h3><p>Сервису: один-два плохих отзыва «не дозвонишься» — минус 20–30% записи. Держим клиента в курсе статуса автоматически, админ перестаёт быть узким горлышком.</p></div>
-      <div class="card"><span class="icon">🧮</span><h3>Авто-Бухгалтер</h3><p>Бухгалтерам: полдня в неделю — напоминания клиентам про первичку и сроки. Бот сам напоминает, собирает документы и складывает в одну папку.</p></div>
-      <div class="card"><span class="icon">🛒</span><h3>Авто-Селлер</h3><p>Селлерам WB/Ozon: конкурент снизил цену ночью — вы узнаёте утром, потеряв позиции. Агент следит за ценами круглосуточно и пересчитывает вашу с защитой маржи.</p></div>
-      <div class="card"><span class="icon">🤖</span><h3>Авто-Помощник</h3><p>Собственнику: день расходится на мелочи в мессенджерах и таблицах. Начинаем с одного Telegram-бота под самую болезненную рутину и наращиваем дальше.</p></div>
+      <div class="card"><span class="asset"><img src="assets/niche-manufacturing.webp" alt="Авто-Пилорама" width="1024" height="1024" loading="lazy"></span><h3>Авто-Пилорама</h3><p>Производство: дефицит материала всплывает уже после того, как срок обещан клиенту. Связываем склад, производство и продажи в единый контур — дефицит виден заранее.</p></div>
+      <div class="card"><span class="asset"><img src="assets/niche-legal.webp" alt="Авто-Юрист" width="1024" height="1024" loading="lazy"></span><h3>Авто-Юрист</h3><p>Юристам и консалтингу: типовые договоры собираются вручную, каждая правка — риск ошибки. AI-ассистент готовит документы из шаблона за минуты.</p></div>
+      <div class="card"><span class="asset"><img src="assets/niche-wholesale.webp" alt="Авто-Сейлз" width="1024" height="1024" loading="lazy"></span><h3>Авто-Сейлз</h3><p>Опт и снабжение: сделку забирает тот, кто ответил первым. Квалифицируем входящие за минуты и подсказываем, по какой заявке звонить раньше.</p></div>
+      <div class="card"><span class="asset"><img src="assets/niche-services.webp" alt="Авто-Сервис" width="1024" height="1024" loading="lazy"></span><h3>Авто-Сервис</h3><p>Сервису: один-два плохих отзыва «не дозвонишься» — минус 20–30% записи. Держим клиента в курсе статуса автоматически, админ перестаёт быть узким горлышком.</p></div>
+      <div class="card"><span class="asset"><img src="assets/niche-accountant.webp" alt="Авто-Бухгалтер" width="1024" height="1024" loading="lazy"></span><h3>Авто-Бухгалтер</h3><p>Бухгалтерам: полдня в неделю — напоминания клиентам про первичку и сроки. Бот сам напоминает, собирает документы и складывает в одну папку.</p></div>
+      <div class="card"><span class="asset asset--seller"><img src="assets/niche-seller.webp" alt="Авто-Селлер" width="1024" height="1024" loading="lazy"></span><h3>Авто-Селлер</h3><p>Селлерам WB/Ozon: конкурент снизил цену ночью — вы узнаёте утром, потеряв позиции. Агент следит за ценами круглосуточно и пересчитывает вашу с защитой маржи.</p></div>
+      <div class="card"><span class="asset"><img src="assets/niche-assistant.webp" alt="Авто-Помощник" width="1024" height="1024" loading="lazy"></span><h3>Авто-Помощник</h3><p>Собственнику: день расходится на мелочи в мессенджерах и таблицах. Начинаем с одного Telegram-бота под самую болезненную рутину и наращиваем дальше.</p></div>
     </div>
   </section>
 
