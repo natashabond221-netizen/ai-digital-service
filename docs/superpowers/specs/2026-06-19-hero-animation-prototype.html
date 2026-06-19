@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hero-анимация — прототип «хаос → взрыв → порядок»</title>
+<style>
+  :root{
+    --bg0:#0b0518; --bg1:#2d1b4e;
+    --violet:#8b5cf6; --blue:#60a5fa; --pink:#d946ef;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:'Manrope',system-ui,sans-serif;
+    background:radial-gradient(ellipse at 50% 40%, var(--bg1) 0%, var(--bg0) 70%);
+    color:#e8e2f5; min-height:100vh; overflow-x:hidden;
+  }
+
+  /* === СЦЕНА === */
+  .stage{
+    position:relative; width:100%; max-width:1100px; height:520px;
+    margin:40px auto; border-radius:24px; overflow:hidden;
+    background:radial-gradient(ellipse at 50% 50%, rgba(45,27,78,.5) 0%, rgba(11,5,24,.9) 75%);
+    box-shadow:inset 0 0 120px rgba(139,92,246,.12);
+  }
+
+  /* Подписи зон (только для прототипа, в проде убрать) */
+  .zone-label{
+    position:absolute; top:14px; font-size:12px; letter-spacing:.08em;
+    text-transform:uppercase; color:rgba(232,226,245,.4); z-index:5;
+  }
+  .zone-label.left{left:20px}
+  .zone-label.right{right:20px}
+
+  /* Частица-«рутина» (слева, хаос) и она же «узел» (справа, порядок) */
+  .particle{
+    position:absolute; width:30px; height:30px; left:0; top:0;
+    display:flex; align-items:center; justify-content:center;
+    will-change:transform,opacity;
+    filter:drop-shadow(0 0 6px var(--violet));   /* рутина — фиолетовое свечение */
+  }
+  .particle.agent{
+    width:42px; height:42px;                       /* агенты-ядра крупнее рутины */
+    filter:drop-shadow(0 0 10px var(--blue));      /* и ярче — синее свечение */
+  }
+  .particle svg{width:100%;height:100%}
+
+  /* Линии сети (рисуются на фазе порядка) */
+  .net-line{
+    position:absolute; height:1.5px; left:0; top:0; transform-origin:left center;
+    background:linear-gradient(90deg, rgba(96,165,250,.0), rgba(96,165,250,.7), rgba(139,92,246,.0));
+    opacity:0; will-change:opacity; z-index:1;
+  }
+
+  /* Вспышка взрыва */
+  .flash{
+    position:absolute; inset:0; z-index:4; opacity:0; pointer-events:none;
+    background:radial-gradient(circle at 50% 50%, rgba(255,255,255,.95) 0%, rgba(217,70,239,.6) 18%, rgba(139,92,246,.25) 35%, transparent 60%);
+    will-change:opacity,transform;
+  }
+  /* Лучи звезды / розы ветров (вместо круглого кольца) */
+  .ray{
+    position:absolute; left:50%; top:50%; z-index:3;
+    transform-origin:center bottom;   /* растём от центра наружу */
+    opacity:0; pointer-events:none; will-change:transform,opacity;
+    /* острый луч: узкий треугольный блик */
+    width:10px; height:160px;
+    background:linear-gradient(to top,
+      rgba(255,255,255,.95) 0%,
+      rgba(217,70,239,.85) 20%,
+      rgba(139,92,246,.5) 55%,
+      transparent 100%);
+    clip-path:polygon(50% 0, 100% 100%, 0 100%);   /* остриё наружу */
+    filter:drop-shadow(0 0 8px var(--pink));
+  }
+  /* Капля-вспышка, летящая вдоль луча */
+  .drop{
+    position:absolute; left:50%; top:50%; z-index:3;
+    width:10px; height:10px; opacity:0; pointer-events:none;
+    will-change:transform,opacity;
+    background:radial-gradient(circle at 50% 35%, #fff 0%, var(--pink) 55%, rgba(217,70,239,0) 100%);
+    /* форма капли: круглый верх + острый хвост */
+    border-radius:50% 50% 50% 50% / 60% 60% 40% 40%;
+    box-shadow:0 0 12px 3px rgba(217,70,239,.8);
+  }
+
+  .controls{text-align:center;margin:0 auto 60px}
+  .controls button{
+    font:inherit; font-weight:600; color:#0b0518; cursor:pointer;
+    background:linear-gradient(135deg,var(--violet),var(--blue));
+    border:0; border-radius:12px; padding:12px 26px; font-size:15px;
+  }
+  .controls button:hover{filter:brightness(1.1)}
+  .caption{max-width:1100px;margin:0 auto 16px;padding:0 20px;color:rgba(232,226,245,.6);font-size:14px;line-height:1.5}
+  h1{max-width:1100px;margin:30px auto 6px;padding:0 20px;font-size:22px;font-weight:800}
+
+  @media (prefers-reduced-motion: reduce){
+    .particle,.flash,.ray,.drop,.net-line{transition:none!important;animation:none!important}
+  }
+</style>
+</head>
+<body>
+
+  <h1>Прототип hero-анимации: «хаос рутины → взрыв → порядок MAS»</h1>
+  <div class="caption">
+    Это рабочий референс пути A (CSS/JS из элементов), вариант A2 (простые SVG-частицы).
+    Левая половина — хаотичная рутина; элементы сходятся к центру; взрыв даёт искры в 4 угла +
+    ударную волну; затем те же элементы выстраиваются аккуратной сеткой-«полками» справа и
+    соединяются линиями. В проде частицы A2 заменяются на 3D-иконки nano-banana (A1) без смены логики.
+  </div>
+
+  <div class="stage" id="stage">
+    <div class="zone-label left">рутина / хаос</div>
+    <div class="zone-label right">AI-агенты-ядра</div>
+    <div class="flash" id="flash"></div>
+  </div>
+
+  <div class="controls">
+    <button id="replay">▶ Запустить заново</button>
+  </div>
+
+<script>
+(() => {
+  const stage = document.getElementById('stage');
+  const flash = document.getElementById('flash');
+
+  const W = () => stage.clientWidth;
+  const H = () => stage.clientHeight;
+
+  // Тематические SVG-иконки рутины/ниш (A2). Каждая — символ нашей темы.
+  // В A1 заменяются на <img src="assets/icon-*.webp"> без смены логики.
+  const ICONS = [
+    // документ
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#c4b5fd" stroke-width="1.6"><rect x="5" y="3" width="14" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="13" y2="16"/></svg>',
+    // папка
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="1.6"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+    // шестерёнка (Авто-Сервис)
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#d8b4fe" stroke-width="1.5"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>',
+    // весы правосудия (Авто-Юрист)
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#f0abfc" stroke-width="1.5"><path d="M12 3v18M7 21h10M5 7h14M12 5l-6 2 3 5a3 3 0 0 1-6 0M12 5l6 2-3 5a3 3 0 0 0 6 0"/></svg>',
+    // калькулятор (Авто-Бухгалтер)
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#a5b4fc" stroke-width="1.5"><rect x="5" y="3" width="14" height="18" rx="2"/><line x1="8" y1="7" x2="16" y2="7"/><circle cx="8.5" cy="12" r=".6" fill="#a5b4fc"/><circle cx="12" cy="12" r=".6" fill="#a5b4fc"/><circle cx="15.5" cy="12" r=".6" fill="#a5b4fc"/><circle cx="8.5" cy="16" r=".6" fill="#a5b4fc"/><circle cx="12" cy="16" r=".6" fill="#a5b4fc"/><circle cx="15.5" cy="16" r=".6" fill="#a5b4fc"/></svg>',
+    // часы / дедлайн
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#c4b5fd" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+    // коробка / товар (Авто-Опт, Авто-Селлер)
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="1.5"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>',
+    // график роста / деньги (продажи)
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#d8b4fe" stroke-width="1.6"><path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 3 5-6"/></svg>',
+    // чек-лист
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#c4b5fd" stroke-width="1.6"><path d="M9 11l2 2 4-4"/><rect x="4" y="4" width="16" height="16" rx="2"/></svg>',
+    // чат / сообщение (Авто-Помощник)
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#f0abfc" stroke-width="1.5"><path d="M4 5h16v11H9l-4 4z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12.5" x2="13" y2="12.5"/></svg>',
+  ];
+
+  // «Агенты-ядра» (стартуют СПРАВА, в финале — верхний ряд, управляют рутиной).
+  // Крупные яркие узлы-«мозги»: гексагон-ядро с орбитами/сиянием — НЕ роботы, фирменный стиль.
+  const AGENTS = [
+    // гексагон-ядро с пульсирующим центром и орбитой
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.4"><path d="M12 2l8.5 5v10L12 22l-8.5-5V7z"/><circle cx="12" cy="12" r="3.2" fill="#60a5fa" fill-opacity=".25"/><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="1" fill="#bfdbfe"/></svg>',
+    // нейро-ядро с орбитами
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.3"><circle cx="12" cy="12" r="2.6" fill="#38bdf8" fill-opacity=".3"/><circle cx="12" cy="12" r="2.6"/><ellipse cx="12" cy="12" rx="9" ry="3.4"/><ellipse cx="12" cy="12" rx="9" ry="3.4" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.4" transform="rotate(120 12 12)"/></svg>',
+    // узел-хаб с исходящими связями (управляющий)
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#818cf8" stroke-width="1.3"><circle cx="12" cy="12" r="3.4" fill="#818cf8" fill-opacity=".25"/><circle cx="12" cy="12" r="3.4"/><circle cx="4.5" cy="6" r="1.5"/><circle cx="19.5" cy="6" r="1.5"/><circle cx="5" cy="19" r="1.5"/><circle cx="19" cy="19" r="1.5"/><path d="M9.5 9.8L6 7M14.5 9.8L18 7M9.7 14.3L6.2 17.5M14.3 14.3l3.5 3.2"/></svg>',
+  ];
+
+  let particles = [];
+
+  function buildParticles(){
+    particles.forEach(p => p.el.remove());
+    particles = [];
+    // ФИНАЛ-ИЕРАРХИЯ по центру: АГЕНТЫ — верхний ряд (управляют), РУТИНА — ряды ниже (под контролем).
+    const cx0 = W()/2, cy0 = H()/2;
+    const N_AGENTS = 5;                    // верхний ряд: агенты-ядра
+    const N_ROUTINE = 12;                  // нижний блок: рутина 6×2
+    const total = N_AGENTS + N_ROUTINE;
+
+    // геометрия блоков
+    const gw = Math.min(W()*0.5, 580);
+    const topY = cy0 - Math.min(H()*0.22, 110);    // ряд агентов — выше центра
+    const rcols = 6, rrows = 2;
+    const rgw = gw, rgh = Math.min(H()*0.26, 130);
+    const rX0 = cx0 - rgw/2, rX1 = cx0 + rgw/2;
+    const rY0 = cy0 + Math.min(H()*0.02, 10);      // рутина — ниже центра
+    const rY1 = rY0 + rgh;
+
+    for(let i=0;i<total;i++){
+      const isAgent = i < N_AGENTS;
+      const el = document.createElement('div');
+      el.className = 'particle' + (isAgent ? ' agent' : '');
+      el.innerHTML = isAgent ? AGENTS[i % AGENTS.length] : ICONS[(i-N_AGENTS) % ICONS.length];
+      stage.appendChild(el);
+
+      // СТАРТ: агенты роятся СПРАВА, рутина — СЛЕВА
+      let sx, sy = Math.random()*(H()-60) + 15;
+      if(isAgent) sx = W()*0.58 + Math.random()*W()*0.40;
+      else        sx = Math.random()*W()*0.42 + 10;
+
+      // ЦЕЛЬ: агенты — верхний ряд (равномерно по ширине), рутина — сетка 6×2 ниже
+      let tx, ty;
+      if(isAgent){
+        tx = cx0 - gw/2 + gw*(i/(N_AGENTS-1));
+        ty = topY;
+      } else {
+        const k = i - N_AGENTS, c = k % rcols, r = Math.floor(k/rcols);
+        tx = rX0 + (rX1-rX0)*(c/(rcols-1));
+        ty = rY0 + (rrows>1 ? (rY1-rY0)*(r/(rrows-1)) : 0);
+      }
+      particles.push({el, sx, sy, tx, ty, isAgent,
+        wob: Math.random()*6+2, ph: Math.random()*Math.PI*2});
+    }
+  }
+
+  // утилита: задать transform
+  const at = (p, x, y, s=1, o=1, rot=0) => {
+    p.el.style.transform = `translate(${x}px,${y}px) scale(${s}) rotate(${rot}deg)`;
+    p.el.style.opacity = o;
+  };
+
+  // ——— ТАЙМЛАЙН ———
+  // Фаза 1: хаос (0–1.6s) — лёгкое броуновское движение слева
+  // Фаза 2: схождение к центру (1.6–2.8s)
+  // Фаза 3: ВЗРЫВ (2.8–3.3s) — вспышка + ударная волна + искры в 4 угла
+  // Фаза 4: раскладка по сетке справа (3.3–4.8s) + линии сети
+  let raf, t0;
+  const DUR = {chaos:1600, gather:1200, blast:500, settle:1500};
+  const TOTAL = DUR.chaos+DUR.gather+DUR.blast+DUR.settle;
+
+  function ease(t){return t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2}      // easeInOutQuad
+  function easeOut(t){return 1-Math.pow(1-t,3)}                    // easeOutCubic
+  function easeIn(t){return t*t*t}
+
+  // 8 направлений «розы ветров»: 4 главных (0°,90°,180°,270°) яркие, 4 диагональных слабее.
+  // angle — куда летит луч (0 = вверх), потому что .ray растёт вверх и мы её поворачиваем.
+  const DIRS = [
+    {ang:0,   main:true},   // ↑
+    {ang:90,  main:true},   // →
+    {ang:180, main:true},   // ↓
+    {ang:270, main:true},   // ←
+    {ang:45,  main:false},  // ↗
+    {ang:135, main:false},  // ↘
+    {ang:225, main:false},  // ↙
+    {ang:315, main:false},  // ↖
+  ];
+
+  function spawnRays(){
+    DIRS.forEach(d=>{
+      const ray=document.createElement('div'); ray.className='ray'; stage.appendChild(ray);
+      const len = d.main ? (Math.max(W(),H())*0.55) : (Math.max(W(),H())*0.30);
+      const w   = d.main ? 14 : 8;
+      ray.style.height = len+'px';
+      ray.style.width  = w+'px';
+      if(!d.main) ray.style.opacity='.55';
+      // луч стартует точечным и выстреливает наружу вдоль своего угла
+      ray.animate([
+        {transform:`translate(-50%,-100%) rotate(${d.ang}deg) scaleY(0)`,  opacity:d.main?1:.6, offset:0},
+        {transform:`translate(-50%,-100%) rotate(${d.ang}deg) scaleY(1)`,  opacity:d.main?1:.55, offset:0.35},
+        {transform:`translate(-50%,-100%) rotate(${d.ang}deg) scaleY(1.05)`,opacity:0, offset:1}
+      ],{duration: d.main?620:480, easing:'cubic-bezier(.15,.7,.2,1)', fill:'forwards'});
+      setTimeout(()=>ray.remove(), 800);
+    });
+  }
+
+  function spawnDrops(){
+    // капли-вспышки летят вдоль главных лучей, вытягиваясь хвостом
+    DIRS.forEach(d=>{
+      const count = d.main ? 4 : 2;
+      const reach = d.main ? Math.max(W(),H())*0.5 : Math.max(W(),H())*0.28;
+      for(let k=0;k<count;k++){
+        const drop=document.createElement('div'); drop.className='drop'; stage.appendChild(drop);
+        const rad = (d.ang-90)*Math.PI/180;          // -90: переводим «0=вверх» в матем. угол
+        const dist = reach*(0.55+Math.random()*0.55);
+        const jitter = (Math.random()-0.5)*0.18;     // лёгкий разброс вокруг направления
+        const tx = Math.cos(rad+jitter)*dist;
+        const ty = Math.sin(rad+jitter)*dist;
+        const sz = d.main ? (8+Math.random()*8) : (5+Math.random()*4);
+        drop.style.width=sz+'px'; drop.style.height=sz+'px';
+        // вытягиваем каплю по направлению полёта (хвост) + рост-затухание
+        const tailAng = (d.ang) + 'deg';
+        drop.animate([
+          {transform:`translate(-50%,-50%) rotate(${tailAng}) translate(0,0) scale(.6,.6)`, opacity:1, offset:0},
+          {transform:`translate(-50%,-50%) rotate(${tailAng}) translate(${tx*0.5}px,${ty*0.5}px) scale(.9,1.6)`, opacity:1, offset:0.4},
+          {transform:`translate(-50%,-50%) rotate(${tailAng}) translate(${tx}px,${ty}px) scale(.3,.8)`, opacity:0, offset:1}
+        ],{duration:600+Math.random()*300, easing:'cubic-bezier(.2,.75,.25,1)', fill:'forwards', delay:Math.random()*80});
+        setTimeout(()=>drop.remove(),1050);
+      }
+    });
+  }
+
+  function fireBlast(){
+    // короткая центральная вспышка-ядро
+    flash.animate([
+      {opacity:0,transform:'scale(.5)'},
+      {opacity:1,transform:'scale(1)'},
+      {opacity:0,transform:'scale(1.3)'}
+    ],{duration:450,easing:'ease-out'});
+    spawnRays();   // звезда / роза ветров
+    spawnDrops();  // яркие капли вдоль лучей
+  }
+
+  let blasted=false;
+  function frame(now){
+    if(!t0) t0=now;
+    let e = now - t0;
+    if(e>TOTAL) e = TOTAL;
+
+    const cx=W()/2, cy=H()/2;
+
+    if(e < DUR.chaos){                                   // ФАЗА 1: хаос
+      const t = e/DUR.chaos;
+      particles.forEach(p=>{
+        const dx=Math.sin(e/300+p.ph)*p.wob, dy=Math.cos(e/260+p.ph)*p.wob;
+        at(p, p.sx+dx, p.sy+dy, 1, 1, dx*0.6);
+      });
+    } else if(e < DUR.chaos+DUR.gather){                 // ФАЗА 2: схождение
+      const t = ease((e-DUR.chaos)/DUR.gather);
+      particles.forEach(p=>{
+        const x=p.sx+(cx-p.sx)*t, y=p.sy+(cy-p.sy)*t;
+        const s=1-0.45*t;
+        at(p, x, y, s, 1, t*180);
+      });
+    } else if(e < DUR.chaos+DUR.gather+DUR.blast){       // ФАЗА 3: взрыв
+      if(!blasted){blasted=true; fireBlast();}
+      const t=(e-DUR.chaos-DUR.gather)/DUR.blast;
+      particles.forEach(p=> at(p, cx, cy, 0.55, 1-t, 180+t*120));  // схлопнулись и гаснут
+    } else {                                             // ФАЗА 4: раскладка
+      const t = easeOut((e-DUR.chaos-DUR.gather-DUR.blast)/DUR.settle);
+      particles.forEach(p=>{
+        const x=cx+(p.tx-cx)*t, y=cy+(p.ty-cy)*t;
+        at(p, x, y, 0.55+0.45*t, t, 120-120*t);
+      });
+      drawNet(t);
+    }
+
+    if(e<TOTAL) raf=requestAnimationFrame(frame);
+  }
+
+  // Линии управления: от КАЖДОГО агента (сверху) вниз к рутине под ним — «агенты контролируют».
+  let links=[];   // {ai, bi} индексы агент→рутина
+  let lines=[];
+  function buildLines(){
+    lines.forEach(l=>l.remove()); lines=[]; links=[];
+    const agents = particles.filter(p=>p.isAgent);
+    const routine = particles.filter(p=>!p.isAgent);
+    // каждую иконку рутины «ведёт» ближайший по X агент → лучи вниз
+    routine.forEach(r=>{
+      let best=agents[0], bd=Infinity;
+      agents.forEach(a=>{ const d=Math.abs(a.tx-r.tx); if(d<bd){bd=d;best=a;} });
+      links.push({a:best, b:r});
+      const el=document.createElement('div'); el.className='net-line'; stage.appendChild(el);
+      lines.push(el);
+    });
+  }
+  function drawNet(t){
+    const o = (t>0.5 ? (t-0.5)*2 : 0) * 0.55;
+    links.forEach((lk,i)=>{
+      const el=lines[i]; if(!el) return;
+      // центр иконки = tx+половина её размера; агент крупнее (42), рутина 30
+      const ax=lk.a.tx+21, ay=lk.a.ty+21, bx=lk.b.tx+15, by=lk.b.ty+15;
+      const dx=bx-ax, dy=by-ay, len=Math.hypot(dx,dy), ang=Math.atan2(dy,dx)*180/Math.PI;
+      el.style.width=len+'px';
+      el.style.transform=`translate(${ax}px,${ay}px) rotate(${ang}deg)`;
+      el.style.opacity=o;
+    });
+  }
+
+  function play(){
+    cancelAnimationFrame(raf);
+    blasted=false; t0=null;
+    buildParticles(); buildLines();
+    raf=requestAnimationFrame(frame);
+  }
+
+  document.getElementById('replay').addEventListener('click', play);
+  window.addEventListener('resize', ()=>{ /* перестроим на следующем запуске */ });
+  play();
+})();
+</script>
+</body>
+</html>
