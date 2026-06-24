@@ -62,19 +62,26 @@ h1, h2, h3 { font-family: 'Space Grotesk', sans-serif; letter-spacing: -0.02em; 
 .hero p { color: var(--muted); max-width: 580px; margin: 0 auto 34px; font-size: 17px; }
 .hero .micro { margin-top: 22px; font-size: 13px; color: var(--muted-2); }
 .hero-actions { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
-/* 3D-ассет HERO. overflow:hidden + зум кадрируют угловую иконку генератора за рамку. */
+/* Hero-визуал — крупная полоса ВЫШЕ кнопок (между подзаголовком и .hero-actions).
+   Без рамки, фон слит с hero: анимация «живёт» в герое, а не в коробке.
+   <img hero.webp> — базовый fallback-слой; .hero-anim — оверлей с JS-анимацией поверх. */
 .hero-visual {
-  width: min(560px, 90vw); height: 260px; margin: 40px auto 0; border-radius: 24px;
-  border: 1px solid var(--card-line);
-  overflow: hidden;
+  position: relative;
+  width: min(960px, 92vw); height: clamp(360px, 38vw, 440px);
+  margin: 36px auto 38px; overflow: hidden;
 }
 .hero-visual img {
   width: 100%; height: 100%; display: block;
   object-fit: cover; object-position: left top;
   transform: scale(1.15); transform-origin: left top;
 }
+/* Контейнер анимации перекрывает fallback-картинку, когда JS её запустил. */
+.hero-anim {
+  position: absolute; inset: 0; z-index: 2;
+}
+.hero-anim:empty { display: none; }   /* пусто (no-JS / reduced-motion) → виден hero.webp */
 @media (max-width: 640px) {
-  .hero-visual { height: 180px; }
+  .hero-visual { height: clamp(220px, 56vw, 260px); margin: 28px auto 30px; }
 }
 
 /* ─── Кнопки ─── */
@@ -112,17 +119,7 @@ h1, h2, h3 { font-family: 'Space Grotesk', sans-serif; letter-spacing: -0.02em; 
 }
 .card .asset img {
   width: 100%; height: 100%; display: block;
-  object-fit: cover; object-position: left top;
-  transform: scale(1.15); transform-origin: left top;
-}
-/* niche-seller: рамка ассета у правого края — сильный зум её срезает.
-   Меньший зум сохраняет рамку, а угловую иконку генератора прячем плашкой. */
-.card .asset--seller { position: relative; }
-.card .asset--seller img { transform: scale(1.04); }
-.card .asset--seller::after {
-  content: ""; position: absolute; right: 0; bottom: 0;
-  width: 22%; height: 16%; pointer-events: none;
-  background: radial-gradient(120% 120% at 100% 100%, var(--bg-0) 45%, transparent 78%);
+  object-fit: contain; object-position: center;
 }
 .card .badge {
   display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em;
