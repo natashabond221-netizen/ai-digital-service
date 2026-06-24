@@ -10,7 +10,7 @@ python-multipart
 litellm
 
 # Multi-agent orchestration
-langgraph
+langgraph>=1.2,<2.0
 
 # Persistence
 sqlalchemy
