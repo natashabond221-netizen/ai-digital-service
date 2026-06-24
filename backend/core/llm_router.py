@@ -68,6 +68,10 @@ def _build_chains() -> dict[str, list[str]]:
             claude_sonnet,
             "openrouter/deepseek/deepseek-chat",
         ],
+        "consultant": [
+            "openrouter/google/gemini-2.0-flash-001",
+            "openrouter/deepseek/deepseek-chat",
+        ],
         # SoW-Architect (Sprint 6): только Claude Sonnet 4.5, без silent
         # fallback. Why: ТЗ — документ перед оплатой, тихая деградация на
         # слабую модель опаснее, чем явный fail с записью в Inbox для
