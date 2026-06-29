@@ -41,8 +41,12 @@ def classify_node(state: ConsultantState) -> dict:
 
 
 def escalate_node(state: ConsultantState) -> dict:
-    """Помечает горячий лид для последующего уведомления оператору."""
-    return {"is_hot_lead": state["intent"] == "hot_lead"}
+    """Помечает тёплый/горячий лид для уведомления оператору.
+
+    И hot_lead (спросил цену/сроки), и wants_contact (явно просит связаться) —
+    повод дёрнуть оператора: клиент готов к разговору.
+    """
+    return {"is_hot_lead": state["intent"] in ("hot_lead", "wants_contact")}
 
 
 async def respond_node(state: ConsultantState, router) -> dict:

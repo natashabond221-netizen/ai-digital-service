@@ -331,17 +331,18 @@
         return r.json();
       })
       .then(function (res) {
-        if (!res || !Array.isArray(res.messages) || res.messages.length === 0) {
+        // /chat/history отдаёт голый массив [{role, content}], НЕ {messages:[...]}
+        if (!Array.isArray(res) || res.length === 0) {
           // Сессия пустая или невалидна — остаёмся на экране регистрации
           sessionId = null;
           try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
           return;
         }
-        // Восстанавливаем переписку
+        // Восстанавливаем переписку (поле content; роль assistant → bot для класса пузыря)
         switchToChat();
-        res.messages.forEach(function (m) {
-          if (m && m.role && m.text) {
-            renderMessage(m.role, m.text);
+        res.forEach(function (m) {
+          if (m && m.role && m.content) {
+            renderMessage(m.role === 'assistant' ? 'bot' : m.role, m.content);
           }
         });
       })
