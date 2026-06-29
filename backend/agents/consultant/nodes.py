@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from loguru import logger
 
+from backend.agents.consultant.prompt import build_system_prompt
 from backend.agents.consultant.state import ConsultantState
 
 _INJECTION_MARKERS = (
@@ -42,3 +43,35 @@ def classify_node(state: ConsultantState) -> dict:
 def escalate_node(state: ConsultantState) -> dict:
     """Помечает горячий лид для последующего уведомления оператору."""
     return {"is_hot_lead": state["intent"] == "hot_lead"}
+
+
+async def respond_node(state: ConsultantState, router) -> dict:
+    """Генерирует ответ через LLMRouter с graceful fallback.
+
+    Args:
+        state: состояние графа.
+        router: объект с async-методом acomplete(...).
+    """
+    cfg = state["cfg"]
+    if state["guard_verdict"] == "limit":
+        return {"reply": f"Мы хорошо поговорили! Чтобы продолжить предметно — {cfg.cta.primary}."}
+    if state["guard_verdict"] == "blocked":
+        return {"reply": cfg.guardrails.off_topic_redirect}
+
+    history = "\n".join(f"{m['role']}: {m['content']}" for m in state["messages"])
+    prompt = f"{history}\nuser: {state['user_msg']}" if history else state["user_msg"]
+    system = build_system_prompt(cfg, state.get("returning_summary"))
+    try:
+        reply = await router.acomplete(
+            prompt=prompt,
+            task_type="consultant",
+            system_prompt=system,
+            temperature=0.6,
+            max_tokens=500,
+            raise_on_exhausted=True,
+            metadata={"session_id": state["session_id"], "task": "consultant"},
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("consultant respond LLM упал session={}: {!r}", state["session_id"], exc)
+        return {"reply": cfg.guardrails.error_fallback}
+    return {"reply": reply}

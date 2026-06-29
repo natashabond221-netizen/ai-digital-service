@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from backend.agents.consultant.config import load_tenant_config
 from backend.agents.consultant.nodes import guard_node, classify_node, escalate_node
 
@@ -41,3 +43,41 @@ def test_classify_product():
 def test_escalate_sets_flag():
     s = _state(intent="hot_lead")
     assert escalate_node(s)["is_hot_lead"] is True
+
+
+class _FakeRouter:
+    def __init__(self, reply="Авто-Юрист готовит договоры из шаблона.", boom=False):
+        self._reply, self._boom = reply, boom
+
+    async def acomplete(self, **kw):
+        if self._boom:
+            raise RuntimeError("chain exhausted")
+        return self._reply
+
+
+def test_respond_ok():
+    from backend.agents.consultant.nodes import respond_node
+    s = _state(guard_verdict="ok")
+    out = asyncio.run(respond_node(s, _FakeRouter()))
+    assert "Авто-Юрист" in out["reply"]
+
+
+def test_respond_llm_down_uses_fallback():
+    from backend.agents.consultant.nodes import respond_node
+    s = _state(guard_verdict="ok")
+    out = asyncio.run(respond_node(s, _FakeRouter(boom=True)))
+    assert out["reply"] == s["cfg"].guardrails.error_fallback
+
+
+def test_respond_limit():
+    from backend.agents.consultant.nodes import respond_node
+    s = _state(guard_verdict="limit")
+    out = asyncio.run(respond_node(s, _FakeRouter()))
+    assert "заявк" in out["reply"].lower()
+
+
+def test_respond_blocked():
+    from backend.agents.consultant.nodes import respond_node
+    s = _state(guard_verdict="blocked")
+    out = asyncio.run(respond_node(s, _FakeRouter()))
+    assert out["reply"] == s["cfg"].guardrails.off_topic_redirect
