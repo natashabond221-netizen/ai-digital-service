@@ -20,6 +20,7 @@ EmailUnisenderChannel — реальная отправка через UniSender
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
@@ -46,12 +47,35 @@ PERMANENT_FAIL_REASONS = (
 )
 
 
+# URL до первого пробела/переноса. Финальную пунктуацию (.,;) отсекаем
+# отдельно — чтобы «смотрите http://x/abc.» не утащило точку в href.
+_URL_RE = re.compile(r"(https?://[^\s<]+)")
+_TRAILING_PUNCT = ".,;:!?)"
+
+
+def _linkify(text: str) -> str:
+    """Обернуть голые URL в кликабельный <a href>.
+
+    Голый URL в HTML некоторые почтовики не делают кликабельным (или ломают
+    при переносе строки) — оборачиваем сами. Текст ссылки = сам URL.
+    """
+    def _wrap(m: "re.Match[str]") -> str:
+        url = m.group(1)
+        trail = ""
+        while url and url[-1] in _TRAILING_PUNCT:
+            trail = url[-1] + trail
+            url = url[:-1]
+        return f'<a href="{url}">{url}</a>{trail}'
+
+    return _URL_RE.sub(_wrap, text)
+
+
 def _plain_to_html(plain: str) -> str:
     """Превратить plain-текст в простой HTML.
 
     Никаких inline-стилей и сложной разметки — большинство почтовиков
     лучше реагируют на «лёгкий» HTML, и mail-tester уже подтвердил 10/10.
-    Просто `<br>` для переносов и обёртка в `<p>`.
+    `<br>` для переносов, обёртка в `<p>`, голые URL → кликабельные `<a>`.
     """
     if not plain:
         return ""
@@ -59,7 +83,7 @@ def _plain_to_html(plain: str) -> str:
     paragraphs = plain.strip().split("\n\n")
     html_parts = []
     for p in paragraphs:
-        p_clean = p.strip().replace("\n", "<br>")
+        p_clean = _linkify(p.strip()).replace("\n", "<br>")
         html_parts.append(f"<p>{p_clean}</p>")
     return "\n".join(html_parts)
 
