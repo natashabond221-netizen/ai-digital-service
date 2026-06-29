@@ -2,6 +2,10 @@
 
 **Дата:** 2026-06-29
 **Статус:** дизайн утверждён, ожидает плана реализации
+**Ревью советника (2026-06-29):** внесены поправки по итогам ревью — помечены
+маркером `[review-2026-06-29]`. Затрагивают: event-loop httpx (§4), таймаут polling
+(§4), счётчик ротации (§5), скачивание медиа (§5/§7), абсолютный MEDIA_DIR (§4),
+типизацию State (§5), дедуп запусков (§8). Уроки прошлых багов проекта вынесены явно.
 **Контекст:** автоматизация Instagram-витрины AI Digital Service (вариант «аккаунт как живая
 демонстрация продукта»). Канал — витрина доверия, не основной лидоген. Лицо — бренд.
 Ресурс — полная автоматизация генерации контента через собственную платформу.
@@ -100,6 +104,13 @@ class KieClient:
 Один метод на видео и картинку. Клиент **бросает** при ошибке — решение «фатально или
 graceful» принимает узел агента, не клиент.
 
+> **[review-2026-06-29] Event-loop.** `httpx.AsyncClient` создаётся **per-call**
+> (внутри `create_and_wait`, через `async with`), НЕ как атрибут-синглтон клиента.
+> Прямой урок проекта: DaData-клиент привязался к закрытому event loop от
+> `asyncio.run()` → повторные прогоны давали 0 (фикс 80be731, 2026-06-01). Контентщик
+> стартует из разных мест (cron/скрипт/Streamlit), поэтому синглтон-клиент здесь —
+> та же мина.
+
 ### Реестр фактов KIE (из docs.kie.ai, 2026-06-29)
 
 | Параметр | Значение |
@@ -120,15 +131,22 @@ graceful» принимает узел агента, не клиент.
 ### Polling (внутри create_and_wait)
 
 ```
-1. POST createTask {model, input}        → data.taskId
+0. start = time.monotonic()                # [review] монотонные часы, не time.time()
+1. POST createTask {model, input}          → data.taskId
 2. loop:
+   - if time.monotonic() - start > max_wait → raise KieTimeoutError   # [review] проверка ДО запроса
    - GET recordInfo?taskId=...            → data.state
    - state == "success"  → parse data.resultJson → return resultUrls[0]
    - state == "fail"     → raise KieError(failMsg)
    - state in (waiting/queuing/generating):
         sleep(poll_interval)
-        if elapsed > max_wait → raise KieTimeoutError
 ```
+
+> **[review-2026-06-29] Таймаут.** `elapsed` считается от `time.monotonic()` (скачок
+> NTP не сломает таймаут). Проверка лимита — в начале итерации, ДО `sleep`, иначе при
+> медленном/висящем `recordInfo` реальное ожидание = `max_wait + n×(время запроса)`.
+> Отдельно: на **каждый** httpx-запрос (`createTask`/`recordInfo`) ставится свой
+> `timeout=` (например 30с) — иначе зависший сокет игнорирует `max_wait` целиком.
 
 `callBackUrl` НЕ передаём (polling-режим).
 
@@ -161,7 +179,10 @@ VIDEO_POLL_INTERVAL = 5     # сек
 VIDEO_MAX_WAIT      = 180   # сек
 IMAGE_POLL_INTERVAL = 3
 IMAGE_MAX_WAIT      = 60
-MEDIA_DIR           = "media/content_drafts"   # куда скачивать
+# [review-2026-06-29] АБСОЛЮТНЫЙ путь от корня проекта, не относительный к cwd.
+# Cron/Docker стартуют с другим cwd → файлы улетят, а image_path в БД станет
+# неразрешимым. Узел делает mkdir(parents=True, exist_ok=True) перед скачиванием.
+MEDIA_DIR           = Path(__file__).resolve().parents[3] / "media" / "content_drafts"
 ```
 Модели в конфиге — смена Seedance→Kling/Veo одной строкой, без правки клиента.
 
@@ -188,7 +209,7 @@ class ContentState(TypedDict):
     # результат
     draft_id: str | None
     errors: list[str]
-    kie_task_ids: dict          # {"image": "...", "video": "..."}
+    kie_task_ids: dict[str, str]   # [review] типизировать значения (правило CLAUDE.md)
 ```
 
 ### Поток узлов (линейный, паттерн consultant)
@@ -203,6 +224,12 @@ select_topic → generate_text → generate_image → generate_video → persist
 | `generate_text` | `prompts` (тон Pain-Mapper, боль ниши) → `llm_router.acomplete()` → `post_text` | **ФАТАЛЬНО** — текст это ядро, нет текста → стоп |
 | `generate_image` | `KieClient.create_and_wait(image_model, ...)` → скачать → `image_path` | **graceful** — `image_path=None`, errors+, идём дальше |
 | `generate_video` | `KieClient.create_and_wait(video_model, ...)` → скачать → `video_path`, `video_status="ok"` | **graceful** — `video_status="failed"`, errors+, идём дальше |
+
+> **[review-2026-06-29] Скачивание медиа.** Скачивание файла по URL — это **вторая**
+> сетевая операция после `create_and_wait`, живёт **в узле** (не в клиенте — клиент
+> отдаёт только URL). Её сбой (URL протух / 404 / диск полон) идёт по тому же
+> graceful-пути: `image_path=None` / `video_status="failed"`, errors+, дальше. См.
+> новый тест в §7.
 | `persist_draft` | запись в `content_drafts` (status=`review`), медиа уже скачаны локально | — |
 
 ### Принцип деградации по слоям важности
@@ -213,17 +240,25 @@ select_topic → generate_text → generate_image → generate_video → persist
 
 ### Ротация (rotation.py)
 
-5 рубрик × 6 ниш. `next_pair()` читает последнюю запись `content_drafts`, берёт
-следующую пару по кругу (рубрика+1, ниша+1). Без отдельной таблицы-планировщика —
-это и есть «агент сам выбирает» лёгким способом (~5 строк, не планировщик).
+5 рубрик × 6 ниш. `next_pair()` берёт **счётчик шага** `step = COUNT(*) из
+content_drafts` и возвращает `(rubrics[step % 5], niches[step % 6])`. Без отдельной
+таблицы-планировщика — это и есть «агент сам выбирает» лёгким способом (~5 строк, не
+планировщик).
+
+> **[review-2026-06-29] Почему счётчик, а не «индекс из последней записи +1».**
+> Восстановление позиции из `(last.rubric_idx+1, last.niche_idx+1)` хрупкое: удаление
+> черновика, вклинившийся `rejected`, или параллельный запуск сдвигают
+> последовательность. `step = COUNT(*)` детерминирован и тривиально тестируется.
+> (Если в будущем COUNT тоже поедет из-за удалений — завести явное автоинкрементное
+> поле `rotation_step`; для MVP COUNT достаточно.)
 
 Рубрики (порядок ротации): `agent_in_action`, `before_after`, `how_it_works`,
 `meta_case`, `niche_pain`.
 Ниши (порядок ротации): `sto`, `wholesale`, `furniture`, `legal`, `seller`, `accountant`.
 
-Пустая БД → стартовая пара = (`agent_in_action`, `sto`). Каждая следующая запись
-сдвигает обе оси на +1 независимо (рубрики по модулю 5, ниши по модулю 6) — за счёт
-разной длины списков пары не повторяются 30 шагов.
+Пустая БД (`step=0`) → стартовая пара = (`agent_in_action`, `sto`). Каждая следующая
+запись увеличивает `step` на 1; оси сдвигаются независимо (`step % 5`, `step % 6`).
+Длины 5 и 6 взаимно просты (НОК = 30), поэтому пара не повторяется 30 шагов.
 
 ---
 
@@ -247,7 +282,7 @@ kie_task_ids  jsonb         {"image": "...", "video": "..."} для аудита
 
 - `*_path` (а не URL) — медиа KIE живёт 14 дней, потому скачиваем локально.
 - `status` двигает человек: `review → published` / `→ rejected`.
-- ротация читает последнюю запись по `created_at`.
+- ротация берёт `step = COUNT(*)` по таблице (см. §5), не последнюю запись.
 - модель `ContentDraft` в `backend/db/models.py` (SQLAlchemy 2.0 `Mapped`).
 - миграция Alembic `alembic/versions/YYYYMMDD_HHMM_content_drafts.py`.
 
@@ -268,11 +303,13 @@ KIE-сеть **замокана** во всех тестах (быстро, бе
 - `select_topic`: ротация даёт следующую пару
 - `generate_text`: LLM упал → фатально (стоп)
 - `generate_image`: KIE упал → `image_path=None`, errors+, идём дальше
+- `generate_image`: генерация ОК, но **скачивание упало** → `image_path=None`, errors+, дальше  *(review-2026-06-29)*
 - `generate_video`: таймаут → `video_status="failed"`, идём дальше (главный тест деградации)
 - `persist_draft`: запись в БД, status=review
 
-**Ротация** (`test_content_rotation.py`): пустая БД → стартовая пара; последняя
-запись → следующая пара по кругу; перенос через конец списка.
+**Ротация** (`test_content_rotation.py`): пустая БД → стартовая пара; `step=N` →
+ожидаемая пара `(rubrics[N%5], niches[N%6])`; перенос через конец списка; **удаление
+средней записи не ломает последовательность** (счётчик по COUNT, не по индексу). *(review-2026-06-29)*
 
 **Сквозные** (`test_content_graph.py`):
 - happy: trigger=auto → черновик текст+картинка+видео, status=review
@@ -292,3 +329,8 @@ KIE-сеть **замокана** во всех тестах (быстро, бе
 - Авто-retry зависших видео (по `KieTimeoutError`) — отдельная задача, не MVP.
 - 4-недельный календарь с привязкой к датам — если понадобится точное расписание
   вместо ротации по кругу.
+- **[review-2026-06-29] Дедуп запусков (защита кредитов KIE).** Cron + человек
+  одновременно, или cron перекрывается сам с собой при зависшем видео (180с) →
+  уходят два платных задания. Риск денежный, не репутационный. На потом: лок «один
+  running-черновик за раз» (advisory-lock, как в outreach). Урок-аналог —
+  ASOIK triple-send (idempotent-паттерн). Для MVP при ручном/одиночном cron — терпимо.
