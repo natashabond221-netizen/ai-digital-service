@@ -41,3 +41,41 @@ def test_success_returns_url():
     ))
     assert url == "https://cdn/x.mp4"
     assert task_id == "t1"
+
+
+def test_state_fail_raises_kieerror():
+    create = _resp(200, {"code": 200, "data": {"taskId": "t1"}})
+    failed = _resp(200, {"code": 200, "data": {
+        "taskId": "t1", "state": "fail", "failMsg": "model overloaded"}})
+    client = _client_with([create, failed])
+    with pytest.raises(KieError, match="model overloaded"):
+        asyncio.run(client.create_and_wait(
+            model="m", input={}, max_wait=10, poll_interval=0))
+
+
+def test_timeout_raises():
+    create = _resp(200, {"code": 200, "data": {"taskId": "t1"}})
+    generating = _resp(200, {"code": 200, "data": {"taskId": "t1", "state": "generating"}})
+    # max_wait=0 → проверка лимита срабатывает на первой же итерации
+    client = _client_with([create, generating])
+    with pytest.raises(KieTimeoutError):
+        asyncio.run(client.create_and_wait(
+            model="m", input={}, max_wait=0, poll_interval=0))
+
+
+def test_http_401_raises_kieerror():
+    create = _resp(401, {"code": 401, "msg": "You do not have access permissions"})
+    client = _client_with([create])
+    with pytest.raises(KieError, match="401"):
+        asyncio.run(client.create_and_wait(
+            model="m", input={}, max_wait=10, poll_interval=0))
+
+
+def test_bad_result_json_raises():
+    create = _resp(200, {"code": 200, "data": {"taskId": "t1"}})
+    done = _resp(200, {"code": 200, "data": {
+        "taskId": "t1", "state": "success", "resultJson": "not-json"}})
+    client = _client_with([create, done])
+    with pytest.raises(KieError, match="bad resultJson"):
+        asyncio.run(client.create_and_wait(
+            model="m", input={}, max_wait=10, poll_interval=0))
