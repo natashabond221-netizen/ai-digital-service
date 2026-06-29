@@ -19,6 +19,10 @@ _TERMINAL_OK = "success"
 _TERMINAL_FAIL = "fail"
 _PER_REQUEST_TIMEOUT_S = 30.0
 
+_MAX_RETRIES = 3
+_RETRY_STATUSES = {429, 500, 502, 503, 504}
+_BACKOFF_BASE_S = 1.0
+
 
 class KieError(Exception):
     """Задача упала, сетевой/HTTP сбой или кривой ответ KIE."""
@@ -67,6 +71,59 @@ class KieClient:
         return url, task_id
 
     # ── внутреннее ──────────────────────────────────────────────────────
+    async def _request_with_retry(
+        self,
+        method: str,
+        path: str,
+        *,
+        label: str,
+        **kwargs,
+    ) -> httpx.Response:
+        """Выполняет HTTP-запрос с retry/backoff на 429/5xx и сетевые ошибки.
+
+        Args:
+            method: HTTP-метод («GET» или «POST»).
+            path: путь относительно base_url.
+            label: метка для логов/ошибок (например «createTask»).
+            **kwargs: дополнительные аргументы httpx (json, params и т.п.).
+
+        Returns:
+            httpx.Response с кодом 200.
+
+        Raises:
+            KieError: 4xx (кроме 429), или retry-попытки исчерпаны.
+        """
+        last_exc: Exception | None = None
+        for attempt in range(_MAX_RETRIES):
+            try:
+                async with self._new_client() as c:
+                    r = await c.request(method, path, **kwargs)
+            except httpx.HTTPError as e:
+                last_exc = e
+                logger.warning(
+                    "{} network error attempt {}/{}: {}", label, attempt + 1, _MAX_RETRIES, e
+                )
+                await asyncio.sleep(_BACKOFF_BASE_S * (2 ** attempt))
+                continue
+
+            if r.status_code == 200:
+                return r
+
+            if r.status_code in _RETRY_STATUSES:
+                last_exc = KieError(f"{label} HTTP {r.status_code}: {r.text[:200]}")
+                logger.warning(
+                    "{} retryable HTTP {} attempt {}/{}", label, r.status_code, attempt + 1, _MAX_RETRIES
+                )
+                await asyncio.sleep(_BACKOFF_BASE_S * (2 ** attempt))
+                continue
+
+            # 4xx (кроме 429) — retry бесполезен
+            raise KieError(f"{label} HTTP {r.status_code}: {r.text[:200]}")
+
+        raise KieError(
+            f"{label} failed after {_MAX_RETRIES} retries: {last_exc}"
+        ) from last_exc
+
     def _new_client(self) -> httpx.AsyncClient:
         """per-call клиент (урок DaData 80be731: не привязываемся к event loop)."""
         kwargs = {
@@ -92,13 +149,7 @@ class KieClient:
             KieError: сетевой сбой, HTTP ошибка, или кривой ответ.
         """
         body = {"model": model, "input": input}
-        try:
-            async with self._new_client() as c:
-                r = await c.post(_CREATE_PATH, json=body)
-        except httpx.HTTPError as e:
-            raise KieError(f"createTask network error: {e}") from e
-        if r.status_code != 200:
-            raise KieError(f"createTask HTTP {r.status_code}: {r.text[:200]}")
+        r = await self._request_with_retry("POST", _CREATE_PATH, label="createTask", json=body)
         data = (r.json() or {}).get("data") or {}
         task_id = data.get("taskId")
         if not task_id:
@@ -124,13 +175,9 @@ class KieClient:
         while True:
             if time.monotonic() - start > max_wait:
                 raise KieTimeoutError(f"task {task_id} not ready in {max_wait}s")
-            try:
-                async with self._new_client() as c:
-                    r = await c.get(_RECORD_PATH, params={"taskId": task_id})
-            except httpx.HTTPError as e:
-                raise KieError(f"recordInfo network error: {e}") from e
-            if r.status_code != 200:
-                raise KieError(f"recordInfo HTTP {r.status_code}: {r.text[:200]}")
+            r = await self._request_with_retry(
+                "GET", _RECORD_PATH, label="recordInfo", params={"taskId": task_id}
+            )
             data = (r.json() or {}).get("data") or {}
             state = data.get("state")
             if state == _TERMINAL_OK:

@@ -3,6 +3,7 @@ import asyncio
 import json
 import httpx
 import pytest
+from unittest.mock import AsyncMock, patch
 from backend.services.kie_client import KieClient, KieError, KieTimeoutError
 
 
@@ -79,3 +80,34 @@ def test_bad_result_json_raises():
     with pytest.raises(KieError, match="bad resultJson"):
         asyncio.run(client.create_and_wait(
             model="m", input={}, max_wait=10, poll_interval=0))
+
+
+def test_retry_on_429_then_success():
+    """429 на createTask → retry → 200 → polling → success → url возвращается."""
+    retry_429 = _resp(429, {"code": 429, "msg": "rate limit"})
+    create_ok = _resp(200, {"code": 200, "data": {"taskId": "t-retry"}})
+    done = _resp(200, {"code": 200, "data": {
+        "taskId": "t-retry", "state": "success",
+        "resultJson": json.dumps({"resultUrls": ["https://cdn/retry.mp4"]}),
+    }})
+    client = _client_with([retry_429, create_ok, done])
+    # monkeypatch asyncio.sleep чтобы backoff не тормозил тест
+    with patch("backend.services.kie_client.asyncio.sleep", new=AsyncMock(return_value=None)):
+        url, task_id = asyncio.run(client.create_and_wait(
+            model="m", input={}, max_wait=10, poll_interval=0,
+        ))
+    assert url == "https://cdn/retry.mp4"
+    assert task_id == "t-retry"
+
+
+def test_retry_exhausted_raises_kieerror():
+    """503 на каждый createTask (_MAX_RETRIES раз) → KieError после исчерпания."""
+    import backend.services.kie_client as kie_mod
+    # создаём ответов с запасом (_MAX_RETRIES + 1)
+    responses = [_resp(503, {"msg": "unavailable"})] * (kie_mod._MAX_RETRIES + 1)
+    client = _client_with(responses)
+    with patch("backend.services.kie_client.asyncio.sleep", new=AsyncMock(return_value=None)):
+        with pytest.raises(KieError):
+            asyncio.run(client.create_and_wait(
+                model="m", input={}, max_wait=10, poll_interval=0,
+            ))
