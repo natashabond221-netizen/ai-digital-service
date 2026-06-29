@@ -57,11 +57,16 @@ async def register(body: RegisterIn, db: Session = Depends(get_db)) -> RegisterO
     if not body.email and not body.phone:
         raise HTTPException(status_code=422, detail="Нужен email или телефон")
 
-    # Память B: ищем вернувшегося клиента по email
+    # Память B: ищем вернувшегося клиента по email, затем по телефону
     lead = None
     if body.email:
         lead = db.execute(
             select(InboundLead).where(InboundLead.email == body.email)
+        ).scalar_one_or_none()
+
+    if lead is None and body.phone:
+        lead = db.execute(
+            select(InboundLead).where(InboundLead.phone == body.phone)
         ).scalar_one_or_none()
 
     if lead is None:

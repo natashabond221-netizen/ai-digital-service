@@ -52,7 +52,6 @@ def client(db_factory):
 @pytest.fixture(autouse=True)
 def _isolate():
     """Мокаем _notify_operator, чтобы уведомления не дёргали реальную отправку."""
-    import backend.api.webhooks as wh  # noqa: PLC0415
     async def _noop(*a, **k):
         return None
     with patch("backend.api.webhooks._notify_operator", side_effect=_noop), \
@@ -91,6 +90,27 @@ def test_register_reuses_existing_lead_memory_b(client, db_factory):
     sid1 = resp1.json()["session_id"]
     sid2 = resp2.json()["session_id"]
     assert sid1 != sid2
+
+
+def test_register_reuses_lead_by_phone_memory_b(client, db_factory):
+    """Второй /register с тем же phone (без email) переиспользует InboundLead (память B)."""
+    resp1 = client.post("/chat/register", json={"name": "Олег", "phone": "+79001234567"})
+    resp2 = client.post("/chat/register", json={"name": "Олег", "phone": "+79001234567"})
+    assert resp1.status_code == 200
+    assert resp2.status_code == 200
+    # Должен быть ровно один InboundLead
+    with db_factory() as s:
+        leads = s.scalars(select(InboundLead)).all()
+        assert len(leads) == 1
+    # Обе сессии ссылаются на один lead_id
+    import uuid
+    sid1 = resp1.json()["session_id"]
+    sid2 = resp2.json()["session_id"]
+    assert sid1 != sid2
+    with db_factory() as s:
+        sess1 = s.get(ChatSession, uuid.UUID(sid1))
+        sess2 = s.get(ChatSession, uuid.UUID(sid2))
+        assert sess1.lead_id == sess2.lead_id
 
 
 # ---------------------------------------------------------------------------
