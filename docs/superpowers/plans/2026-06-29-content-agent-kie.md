@@ -55,15 +55,18 @@
 - Produces:
   - `class KieError(Exception)`, `class KieTimeoutError(KieError)`
   - `class KieClient(base_url: str, api_key: str)`
-  - `async def create_and_wait(self, *, model: str, input: dict, max_wait: int, poll_interval: int) -> str` — возвращает URL результата.
+  - `async def create_and_wait(self, *, model: str, input: dict, max_wait: int, poll_interval: int) -> tuple[str, str]` — возвращает `(url, task_id)`. task_id нужен узлам для `kie_task_ids` (аудит в KIE /logs, иначе поле мёртвое — П3).
 
 - [ ] **Step 1: Write the failing test**
 
 ```python
 # tests/test_kie_client.py
+# ВАЖНО: проект НЕ использует pytest-asyncio. Async тестируется через
+# asyncio.run() в синхронных функциях (эталон: tests/test_consultant_graph.py).
+import asyncio
 import json
-import pytest
 import httpx
+import pytest
 from backend.services.kie_client import KieClient, KieError, KieTimeoutError
 
 
@@ -88,8 +91,7 @@ def _client_with(responses):
     return client
 
 
-@pytest.mark.asyncio
-async def test_success_returns_url():
+def test_success_returns_url():
     create = _resp(200, {"code": 200, "msg": "ok", "data": {"taskId": "t1"}})
     waiting = _resp(200, {"code": 200, "data": {"taskId": "t1", "state": "waiting"}})
     done = _resp(200, {"code": 200, "data": {
@@ -97,12 +99,15 @@ async def test_success_returns_url():
         "resultJson": json.dumps({"resultUrls": ["https://cdn/x.mp4"]}),
     }})
     client = _client_with([create, waiting, done])
-    url = await client.create_and_wait(
+    url, task_id = asyncio.run(client.create_and_wait(
         model="bytedance/seedance-2", input={"prompt": "p"},
         max_wait=10, poll_interval=0,
-    )
+    ))
     assert url == "https://cdn/x.mp4"
+    assert task_id == "t1"
 ```
+
+Примечание для реализатора: `KieClient._new_client` должен передавать `transport=self._transport` в `httpx.AsyncClient` только если он задан (в проде `None` → реальная сеть; в тесте → MockTransport).
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -170,14 +175,15 @@ class KieClient:
             poll_interval: пауза между опросами статуса, сек.
 
         Returns:
-            URL готового медиа.
+            Кортеж (url готового медиа, task_id для аудита).
 
         Raises:
             KieTimeoutError: результат не готов за max_wait.
             KieError: задача упала / сетевой сбой / кривой ответ.
         """
         task_id = await self._create_task(model=model, input=input)
-        return await self._poll(task_id, max_wait=max_wait, poll_interval=poll_interval)
+        url = await self._poll(task_id, max_wait=max_wait, poll_interval=poll_interval)
+        return url, task_id
 
     # ── внутреннее ──────────────────────────────────────────────────────
     def _new_client(self) -> httpx.AsyncClient:
@@ -262,47 +268,43 @@ git commit -m "feat(content): KieClient — createTask + polling happy path"
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-# tests/test_kie_client.py — добавить
-@pytest.mark.asyncio
-async def test_state_fail_raises_kieerror():
+# tests/test_kie_client.py — добавить (синхронные тесты + asyncio.run)
+def test_state_fail_raises_kieerror():
     create = _resp(200, {"code": 200, "data": {"taskId": "t1"}})
     failed = _resp(200, {"code": 200, "data": {
         "taskId": "t1", "state": "fail", "failMsg": "model overloaded"}})
     client = _client_with([create, failed])
     with pytest.raises(KieError, match="model overloaded"):
-        await client.create_and_wait(
-            model="m", input={}, max_wait=10, poll_interval=0)
+        asyncio.run(client.create_and_wait(
+            model="m", input={}, max_wait=10, poll_interval=0))
 
 
-@pytest.mark.asyncio
-async def test_timeout_raises():
+def test_timeout_raises():
     create = _resp(200, {"code": 200, "data": {"taskId": "t1"}})
     generating = _resp(200, {"code": 200, "data": {"taskId": "t1", "state": "generating"}})
     # max_wait=0 → проверка лимита срабатывает на первой же итерации
     client = _client_with([create, generating])
     with pytest.raises(KieTimeoutError):
-        await client.create_and_wait(
-            model="m", input={}, max_wait=0, poll_interval=0)
+        asyncio.run(client.create_and_wait(
+            model="m", input={}, max_wait=0, poll_interval=0))
 
 
-@pytest.mark.asyncio
-async def test_http_401_raises_kieerror():
+def test_http_401_raises_kieerror():
     create = _resp(401, {"code": 401, "msg": "You do not have access permissions"})
     client = _client_with([create])
     with pytest.raises(KieError, match="401"):
-        await client.create_and_wait(
-            model="m", input={}, max_wait=10, poll_interval=0)
+        asyncio.run(client.create_and_wait(
+            model="m", input={}, max_wait=10, poll_interval=0))
 
 
-@pytest.mark.asyncio
-async def test_bad_result_json_raises():
+def test_bad_result_json_raises():
     create = _resp(200, {"code": 200, "data": {"taskId": "t1"}})
     done = _resp(200, {"code": 200, "data": {
         "taskId": "t1", "state": "success", "resultJson": "not-json"}})
     client = _client_with([create, done])
     with pytest.raises(KieError, match="bad resultJson"):
-        await client.create_and_wait(
-            model="m", input={}, max_wait=10, poll_interval=0)
+        asyncio.run(client.create_and_wait(
+            model="m", input={}, max_wait=10, poll_interval=0))
 ```
 
 - [ ] **Step 2: Run tests to verify they pass**
@@ -433,7 +435,7 @@ Expected: FAIL — `ImportError: cannot import name 'ContentDraft'`
 
 - [ ] **Step 3: Add model**
 
-Открыть `backend/db/models.py`, посмотреть верх файла на точные импорты (`Base`, `Mapped`, `mapped_column`, `JSONB`, `String`, `Text`, `DateTime`, `func`). Добавить в конец файла:
+Открыть `backend/db/models.py`, посмотреть верх файла на точные импорты. Проект УЖЕ импортирует: `uuid`, `from sqlalchemy.dialects.postgresql import UUID, JSONB`, `Mapped`, `mapped_column`, `String`, `Text`, `DateTime`, `func` (см. образец `OutreachAttempt`, строки ~210-217 — повторить его стиль PK один в один). Если `datetime`/`Text` ещё не импортированы — добавить, не дублируя. Добавить в конец файла:
 
 ```python
 class ContentDraft(Base):
@@ -441,9 +443,11 @@ class ContentDraft(Base):
 
     __tablename__ = "content_drafts"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True,
-        server_default=func.gen_random_uuid().cast(String),
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=func.gen_random_uuid(),
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -491,8 +495,8 @@ depends_on = None
 def upgrade() -> None:
     op.create_table(
         "content_drafts",
-        sa.Column("id", sa.String(36), primary_key=True,
-                  server_default=sa.text("gen_random_uuid()::text")),
+        sa.Column("id", UUID(as_uuid=True), primary_key=True,
+                  server_default=sa.text("gen_random_uuid()")),
         sa.Column("created_at", sa.DateTime(timezone=True),
                   server_default=sa.text("now()"), nullable=False),
         sa.Column("rubric", sa.String(64), nullable=False),
@@ -611,10 +615,11 @@ git commit -m "feat(content): rotation.next_pair — детерминирова�
 - Test: `tests/test_content_nodes.py`
 
 **Interfaces:**
-- Consumes: словари боли из `backend.agents.pain_mapper.prompts` (`NICHE_PAIN_HINT`, `NICHE_PRODUCT_DESC` — переиспользуем тон). Маппинг наших ниш (`sto/wholesale/...`) на ключи pain_mapper делаем явным словарём (ключи pain_mapper — production/legal/wholesale/services; наши шире, для отсутствующих берём общий fallback-текст).
+- Consumes: `NICHE_PAIN_HINT` из `backend.agents.pain_mapper.prompts`. ВАЖНО (П4): ключи там — это НАЗВАНИЯ ПАКЕТОВ на русском (`"Авто-Сервис"`, `"Авто-Юрист"`, `"Авто-Сейлз"`, `"Авто-Пилорама"`), НЕ ниши. Поэтому нужен явный маппинг наших ниш (`sto/legal/...`) → ключ pain_mapper. Для ниш без прямого аналога (`furniture`, `seller`, `accountant`) — ближайший по смыслу или общий fallback.
 - Produces:
   - `RUBRIC_BRIEF: dict[str, str]` — что показывает рубрика.
   - `SYSTEM_PROMPT: str` — тон голоса (живой коллега-предприниматель, без штампов).
+  - `NICHE_TO_PAIN_KEY: dict[str, str]` — маппинг ниша → ключ pain_mapper.
   - `def build_post_prompt(rubric: str, niche: str) -> str`.
 
 - [ ] **Step 1: Write the failing test**
@@ -650,9 +655,12 @@ Expected: FAIL — `ImportError: cannot import name 'build_post_prompt'`
 """Промпт генерации текста Instagram-поста по (рубрика, ниша).
 
 Тон — живой коллега-предприниматель, без рекламных штампов (паттерн
-pain_mapper v9.7). Боль ниши переиспользует подсказки pain_mapper.
+pain_mapper v9.7). Боль ниши ПЕРЕИСПОЛЬЗУЕТ NICHE_PAIN_HINT из pain_mapper
+через маппинг ниша → ключ-пакет (П4).
 """
 from __future__ import annotations
+
+from backend.agents.pain_mapper.prompts import NICHE_PAIN_HINT
 
 SYSTEM_PROMPT = (
     "Ты ведёшь Instagram-аккаунт AI Digital Service — мы собираем команды "
@@ -669,7 +677,7 @@ RUBRIC_BRIEF = {
     "niche_pain": "одна конкретная боль владельца бизнеса и как агент её снимает",
 }
 
-# Наши ниши → человекочитаемое описание + намёк на боль.
+# Наши ниши → человекочитаемое описание.
 _NICHE_DESC = {
     "sto": "автосервис/СТО",
     "wholesale": "оптовая торговля",
@@ -677,6 +685,17 @@ _NICHE_DESC = {
     "legal": "юридические услуги",
     "seller": "селлеры на WB/Ozon",
     "accountant": "бухгалтерские услуги",
+}
+
+# П4: ниша → ключ NICHE_PAIN_HINT (ключи pain_mapper — названия пакетов).
+# Для ниш без прямого аналога берём ближайший по смыслу пакет.
+NICHE_TO_PAIN_KEY = {
+    "sto": "Авто-Сервис",
+    "wholesale": "Авто-Сейлз",      # опт/снабжение
+    "furniture": "Авто-Пилорама",   # производство
+    "legal": "Авто-Юрист",
+    "seller": "Авто-Сейлз",         # маркетплейс-продажи ближе к опту
+    "accountant": "Авто-Юрист",     # услуги с типовыми документами
 }
 
 
@@ -692,10 +711,13 @@ def build_post_prompt(rubric: str, niche: str) -> str:
     """
     brief = RUBRIC_BRIEF.get(rubric, "пост о пользе AI-агентов для бизнеса")
     niche_human = _NICHE_DESC.get(niche, "малый бизнес")
+    pain_key = NICHE_TO_PAIN_KEY.get(niche)
+    pain_hint = NICHE_PAIN_HINT.get(pain_key, "") if pain_key else ""
+    pain_block = f"\nТипичная боль ниши (опирайся на неё): {pain_hint}" if pain_hint else ""
     return (
         f"Напиши текст поста для Instagram.\n"
         f"Рубрика: {brief}.\n"
-        f"Ниша: {niche_human} ({niche}).\n"
+        f"Ниша: {niche_human} ({niche}).{pain_block}\n"
         f"Длина — до 600 знаков. В конце добавь строку "
         f"«⚙️ собрано AI-агентом AI Digital Service». Без хэштегов-простыней "
         f"(максимум 3 по теме)."
@@ -738,8 +760,11 @@ git commit -m "feat(content): prompts — текст поста по рубри�
 
 ```python
 # tests/test_content_nodes.py — добавить
+# Узлы generate_* асинхронные → зовём через asyncio.run (паттерн проекта).
+# select_topic/persist_draft синхронные → зовём напрямую.
+import asyncio
 import pytest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from backend.agents.content import nodes
 from backend.agents.content.state import ContentState
 from backend.services.kie_client import KieError, KieTimeoutError
@@ -757,48 +782,77 @@ def _base_state(**over) -> dict:
     return s
 
 
-@pytest.mark.asyncio
-async def test_generate_text_fatal_on_llm_failure():
+def _session_factory_count(n: int):
+    """Фабрика синхронной сессии: COUNT(*) → n; .add/.commit — заглушки."""
+    def _factory():
+        s = MagicMock()
+        s.execute.return_value.scalar.return_value = n
+        cm = MagicMock()
+        cm.__enter__.return_value = s
+        cm.__exit__.return_value = None
+        return cm
+    return _factory
+
+
+def test_generate_text_fatal_on_llm_failure():
     from backend.core.llm_router import LLMChainExhaustedError
     router = AsyncMock()
     router.acomplete.side_effect = LLMChainExhaustedError(
         task_type="content", last_error="down")
     with pytest.raises(LLMChainExhaustedError):
-        await nodes.generate_text_node(_base_state(), router=router)
+        asyncio.run(nodes.generate_text_node(_base_state(), router=router))
 
 
-@pytest.mark.asyncio
-async def test_generate_image_graceful_on_kie_error(monkeypatch):
+def test_generate_image_graceful_on_kie_error():
     client = AsyncMock()
     client.create_and_wait.side_effect = KieError("kie down")
-    out = await nodes.generate_image_node(_base_state(), client=client)
+    out = asyncio.run(nodes.generate_image_node(_base_state(), client=client))
     assert out["image_path"] is None
     assert out["errors"]  # ошибка записана
 
 
-@pytest.mark.asyncio
-async def test_generate_image_graceful_on_download_failure(monkeypatch):
+def test_generate_image_graceful_on_download_failure(monkeypatch):
     client = AsyncMock()
-    client.create_and_wait.return_value = "https://cdn/x.png"
+    client.create_and_wait.return_value = ("https://cdn/x.png", "img-task-1")
     async def _boom(url, dest): raise OSError("disk full")
     monkeypatch.setattr(nodes, "_download", _boom)
-    out = await nodes.generate_image_node(_base_state(), client=client)
+    out = asyncio.run(nodes.generate_image_node(_base_state(), client=client))
     assert out["image_path"] is None
     assert out["errors"]
 
 
-@pytest.mark.asyncio
-async def test_generate_video_graceful_on_timeout(monkeypatch):
+def test_generate_video_graceful_on_timeout():
     client = AsyncMock()
     client.create_and_wait.side_effect = KieTimeoutError("slow")
-    out = await nodes.generate_video_node(_base_state(), client=client)
+    out = asyncio.run(nodes.generate_video_node(_base_state(), client=client))
     assert out["video_status"] == "failed"
     assert out["errors"]
+
+
+# П7: юнит-тесты синхронных узлов (раньше покрывались только сквозными)
+def test_select_topic_auto_uses_rotation():
+    out = nodes.select_topic_node(
+        _base_state(trigger="auto"), session_factory=_session_factory_count(0))
+    assert out == {"rubric": "agent_in_action", "niche": "sto"}
+
+
+def test_select_topic_manual_uses_forced():
+    out = nodes.select_topic_node(
+        _base_state(trigger="manual", forced_rubric="meta_case", forced_niche="legal"),
+        session_factory=_session_factory_count(99))
+    assert out == {"rubric": "meta_case", "niche": "legal"}
+
+
+def test_persist_draft_writes_and_returns_id():
+    factory = _session_factory_count(0)
+    out = nodes.persist_draft_node(
+        _base_state(post_text="готово", video_status="ok"), session_factory=factory)
+    assert out["draft_id"]  # uuid-строка
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `python -m pytest tests/test_content_nodes.py -k "generate_" -v`
+Run: `python -m pytest tests/test_content_nodes.py -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'backend.agents.content.state'`
 
 - [ ] **Step 3: Write state.py**
@@ -891,12 +945,13 @@ async def generate_image_node(state: ContentState, *, client) -> dict:
     errors = list(state["errors"])
     task_ids = dict(state["kie_task_ids"])
     try:
-        url = await client.create_and_wait(
+        url, task_id = await client.create_and_wait(
             model=config.KIE_IMAGE_MODEL,
             input={"prompt": _visual_prompt(state), "aspect_ratio": "9:16",
                    "output_format": "png"},
             max_wait=config.IMAGE_MAX_WAIT, poll_interval=config.IMAGE_POLL_INTERVAL,
         )
+        task_ids["image"] = task_id
         dest = config.MEDIA_DIR / f"{_draft_slug(state)}_cover.png"
         await _download(url, dest)
         return {"image_path": str(dest), "kie_task_ids": task_ids}
@@ -911,12 +966,13 @@ async def generate_video_node(state: ContentState, *, client) -> dict:
     errors = list(state["errors"])
     task_ids = dict(state["kie_task_ids"])
     try:
-        url = await client.create_and_wait(
+        url, task_id = await client.create_and_wait(
             model=config.KIE_VIDEO_MODEL,
             input={"prompt": _visual_prompt(state), "aspect_ratio": "9:16",
                    "resolution": "720p", "duration": 10},
             max_wait=config.VIDEO_MAX_WAIT, poll_interval=config.VIDEO_POLL_INTERVAL,
         )
+        task_ids["video"] = task_id
         dest = config.MEDIA_DIR / f"{_draft_slug(state)}_reel.mp4"
         await _download(url, dest)
         return {"video_path": str(dest), "video_status": "ok", "kie_task_ids": task_ids}
@@ -928,18 +984,21 @@ async def generate_video_node(state: ContentState, *, client) -> dict:
 
 def persist_draft_node(state: ContentState, *, session_factory=get_session) -> dict:
     """Сохраняет черновик в content_drafts (status=review)."""
-    draft_id = str(uuid.uuid4())
+    draft = ContentDraft(
+        rubric=state["rubric"], niche=state["niche"],
+        post_text=state["post_text"], image_path=state["image_path"],
+        video_path=state["video_path"], video_status=state["video_status"],
+        status="review", errors=state["errors"] or None,
+        kie_task_ids=state["kie_task_ids"] or None,
+    )
+    # id генерится default=uuid.uuid4 (как OutreachAttempt). Берём через uuid4()
+    # заранее, чтобы вернуть его без обращения к БД после commit.
+    draft.id = uuid.uuid4()
     with session_factory() as s:
-        s.add(ContentDraft(
-            id=draft_id, rubric=state["rubric"], niche=state["niche"],
-            post_text=state["post_text"], image_path=state["image_path"],
-            video_path=state["video_path"], video_status=state["video_status"],
-            status="review", errors=state["errors"] or None,
-            kie_task_ids=state["kie_task_ids"] or None,
-        ))
+        s.add(draft)
         s.commit()
-    logger.info("content draft saved: {}", draft_id)
-    return {"draft_id": draft_id}
+    logger.info("content draft saved: {}", draft.id)
+    return {"draft_id": str(draft.id)}
 
 
 def _visual_prompt(state: ContentState) -> str:
@@ -957,7 +1016,7 @@ def _draft_slug(state: ContentState) -> str:
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `python -m pytest tests/test_content_nodes.py -k "generate_" -v`
+Run: `python -m pytest tests/test_content_nodes.py -v`
 Expected: PASS (4 теста)
 
 - [ ] **Step 6: Commit**
@@ -983,22 +1042,14 @@ git commit -m "feat(content): state + узлы графа (деградация 
 
 ```python
 # tests/test_content_graph.py
-import pytest
+# Сквозные тесты графа через asyncio.run (паттерн проекта, без pytest-asyncio).
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
-from contextlib import contextmanager
 from backend.agents.content import graph
 
 
-@contextmanager
-def _fake_session_factory_count_zero():
-    s = MagicMock()
-    s.execute.return_value.scalar.return_value = 0
-    s.__enter__ = lambda self: s
-    s.__exit__ = lambda *a: None
-    yield s
-
-
 def _session_factory():
+    """Фабрика синхронной сессии: COUNT(*)→0, .add/.commit — заглушки."""
     s = MagicMock()
     s.execute.return_value.scalar.return_value = 0
     cm = MagicMock()
@@ -1007,33 +1058,32 @@ def _session_factory():
     return cm
 
 
-@pytest.mark.asyncio
-async def test_happy_path_creates_draft(monkeypatch):
+def test_happy_path_creates_draft(monkeypatch):
     router = AsyncMock()
     router.acomplete.return_value = "Готовый текст поста"
     client = AsyncMock()
-    client.create_and_wait.return_value = "https://cdn/x"
+    client.create_and_wait.return_value = ("https://cdn/x", "task-1")
     monkeypatch.setattr(graph.nodes, "_download", AsyncMock())
-    out = await graph.run(
+    out = asyncio.run(graph.run(
         trigger="auto", client=client, router=router,
         session_factory=_session_factory,
-    )
+    ))
     assert out["draft_id"]
     assert out["post_text"] == "Готовый текст поста"
     assert out["video_status"] == "ok"
+    assert out["kie_task_ids"]["video"] == "task-1"  # П3: аудит-id заполнен
 
 
-@pytest.mark.asyncio
-async def test_degraded_kie_down_still_creates_draft(monkeypatch):
+def test_degraded_kie_down_still_creates_draft():
     from backend.services.kie_client import KieError
     router = AsyncMock()
     router.acomplete.return_value = "Текст всё равно есть"
     client = AsyncMock()
     client.create_and_wait.side_effect = KieError("kie fully down")
-    out = await graph.run(
+    out = asyncio.run(graph.run(
         trigger="auto", client=client, router=router,
         session_factory=_session_factory,
-    )
+    ))
     assert out["draft_id"]
     assert out["post_text"] == "Текст всё равно есть"
     assert out["image_path"] is None
@@ -1151,13 +1201,13 @@ git commit -m "feat(content): сборка графа + run() (happy + degraded 
 
 - [ ] **Step 1: Write the script**
 
-Посмотреть существующий скрипт для паттерна (`scripts/send_pilot.py` или подобный — как они делают `asyncio.run` и загрузку `.env`). Создать:
+П5/П6: образец точки входа — `scripts/send_pilot.py` (argparse + `if __name__` + sys.exit). Проект НЕ грузит `.env` через `load_dotenv` в скриптах: переменные окружения берутся из среды (Docker `ai-sdr-backend` / экспорт перед запуском). Чтение `KIE_API_KEY` происходит внутри `graph._load_kie_client()` через `os.environ`. Поэтому скрипт `.env` сам НЕ грузит — он лишь предупреждает, если ключа нет. Создать:
 
 ```python
 # scripts/generate_content.py
 """Ручной запуск агента-контентщика: генерит один черновик в content_drafts.
 
-Usage:
+Запуск (KIE_API_KEY должен быть в окружении — Docker или export):
     python scripts/generate_content.py                 # auto-ротация
     python scripts/generate_content.py --rubric niche_pain --niche seller
 """
@@ -1165,30 +1215,32 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
+import sys
 
-from dotenv import load_dotenv
-
-load_dotenv("backend/.env")
-
-from backend.agents.content.graph import run  # noqa: E402
+from backend.agents.content.graph import run
 
 
-async def _main() -> None:
+def _main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--rubric")
     ap.add_argument("--niche")
     args = ap.parse_args()
+    if not os.environ.get("KIE_API_KEY"):
+        print("KIE_API_KEY не задан в окружении — генерация медиа упадёт (graceful).")
     trigger = "manual" if args.rubric and args.niche else "auto"
-    out = await run(trigger=trigger, forced_rubric=args.rubric, forced_niche=args.niche)
+    out = asyncio.run(run(
+        trigger=trigger, forced_rubric=args.rubric, forced_niche=args.niche))
     print(f"draft_id={out['draft_id']} rubric={out['rubric']} niche={out['niche']}")
     print(f"text:\n{out['post_text']}")
     print(f"image={out['image_path']} video={out['video_path']} ({out['video_status']})")
     if out["errors"]:
         print(f"errors: {out['errors']}")
+    return 0
 
 
 if __name__ == "__main__":
-    asyncio.run(_main())
+    sys.exit(_main())
 ```
 
 - [ ] **Step 2: Smoke-check import (без реального вызова KIE)**
@@ -1202,6 +1254,84 @@ Expected: импорт проходит без SyntaxError.
 git add scripts/generate_content.py
 git commit -m "feat(content): CLI scripts/generate_content.py (ручной триггер)"
 ```
+
+---
+
+## Поправки советника (review 2026-06-29) — сверка плана с реальным кодом
+
+Факты проверены по реальным файлам проекта. Ниже — расхождения плана с кодом.
+**Блокеры (🔴) решить ДО старта Task 1.** Остальное — по ходу соответствующих задач.
+
+### 🔴 Б1. Async-тесты: проект НЕ использует `@pytest.mark.asyncio`
+Реальность: `pytest.ini` без `asyncio_mode=auto`, `pytest-asyncio` в зависимостях
+не подтверждён. Существующие тесты (`tests/test_consultant_graph.py`) зовут
+`asyncio.run(run_turn(...))` вручную, БЕЗ маркера. План же ставит
+`@pytest.mark.asyncio` во всех async-тестах (Task 1, 2, 7, 8).
+**Риск:** без установленного `pytest-asyncio` эти тесты молча уходят в SKIP/ERROR —
+«зелёный» прогон, который ничего не проверил.
+**Действие (выбрать одно, зафиксировать в Task 1):**
+- (A) переписать async-тесты на `asyncio.run(...)` — как в проекте; ИЛИ
+- (B) добавить `pytest-asyncio` в зависимости + `asyncio_mode = auto` в `pytest.ini`
+  отдельным первым шагом. Рекомендация: (A) — следовать паттерну проекта, без новой зависимости.
+
+### 🔴 Б2. PK `id` — привести к проектному стилю
+План Task 4 изобретает `String(36)` + `func.gen_random_uuid().cast(String)`.
+Реальный проектный образец (`OutreachAttempt`, `backend/db/models.py:193`):
+```python
+id: Mapped[uuid.UUID] = mapped_column(
+    UUID(as_uuid=True), primary_key=True,
+    default=uuid.uuid4, server_default=func.gen_random_uuid(),
+)
+```
+`UUID` уже импортирован (`from sqlalchemy.dialects.postgresql import ... UUID`).
+**Действие:** в модели и миграции Task 4 использовать `UUID(as_uuid=True)`, а НЕ
+`String(36).cast`. `persist_draft_node` тогда не задаёт `id` вручную (default сам);
+либо `id=uuid.uuid4()` — но тип колонки UUID, не строка. Правило CLAUDE.md «подбери
+стиль, соответствующий существующему».
+
+### 🟡 П3. `kie_task_ids` — мёртвое поле (никогда не заполнится)
+Спека §5/§6 обещает `{"image": taskId, "video": taskId}` «для аудита в KIE /logs».
+Но `create_and_wait` возвращает **только URL**, не `taskId`. Узлы в плане копируют
+`dict(state["kie_task_ids"])` и НЕ пишут в него — колонка всегда останется `{}`→`None`.
+**Действие (выбрать):** (A) `create_and_wait` возвращает `(task_id, url)`, узел кладёт
+task_id в `kie_task_ids`; ИЛИ (B) убрать колонку и поле State из MVP (YAGNI). Рекомендация:
+(A) дёшево и даёт реальный аудит-след в KIE /logs (см. §8 дедуп — тот же task_id).
+
+### 🟡 П4. Промпты не переиспользуют pain_mapper, хотя план это заявляет
+Task 6 «Consumes: `NICHE_PAIN_HINT`/`NICHE_PRODUCT_DESC` из pain_mapper». Но реальные
+ключи там — русские имена пакетов (`"Авто-Сервис"`, `"Авто-Юрист"`…), а ниши контентщика —
+`sto`/`wholesale`/`legal`. Код Task 6 НЕ импортирует pain_mapper и НЕ содержит маппинга;
+`_NICHE_DESC` — самодельные подписи. Заявленное переиспользование тона отсутствует.
+**Действие (выбрать):** (A) добавить явный маппинг `niche → ключ pain_mapper` и реальный
+импорт; ИЛИ (B) убрать упоминание pain_mapper из плана/спеки — промпт самодостаточен.
+Рекомендация: (B) — меньше связности, тон задаётся `SYSTEM_PROMPT`. Тогда снять строку
+«Consumes pain_mapper» в Task 6 и в §3 спеки.
+
+### 🟡 П5. Образец паттерна consultant — это `run_turn`, не `run`
+Публичная функция в `consultant/graph.py` называется `run_turn(..., router=None)`,
+метод запуска — `.ainvoke()`. План назвал свою `run(...)` — это нормально (имя своё),
+но при словах «паттерн consultant» сверяться надо с `run_turn`. `.ainvoke()` — верно.
+
+### 🟡 П6. `.env` в скрипте — свериться со способом проекта
+Task 9 грузит `load_dotenv("backend/.env")`. Реальные скрипты (`send_pilot.py`) `.env`
+через `load_dotenv` НЕ грузят — конфиг идёт через `backend.core.settings` (Pydantic).
+Путь `backend/.env` верный. **Действие:** подтвердить, откуда `_load_kie_client` берёт
+`KIE_API_KEY` — из `os.environ` (тогда `load_dotenv` в скрипте нужен) или через
+`settings` (тогда убрать `load_dotenv`, читать ключ из settings). Не блокер, но
+рассинхрон способа конфигурации.
+
+### 🟢 П7. Юнит-тесты `select_topic`/`persist_draft` — покрыты только сквозными
+Спека §7 явно перечисляет их как отдельные тесты узлов. План покрывает их лишь через
+Task 8 (MagicMock-сессия). Допустимо, но это отступление от списка спеки — осознать,
+что покрытие сквозное, не юнитовое. Можно добавить 2 узловых теста в Task 7 при желании.
+
+### ✅ Что подтверждено верным
+- `llm_router`: синглтон `router`, `acomplete(prompt, task_type, system_prompt,
+  raise_on_exhausted, …) -> str`, `LLMChainExhaustedError(task_type, last_error)` — план совпал.
+- `get_session()` синхронный, `with get_session() as s:` работает (SQLAlchemy `Session`).
+- Alembic: формат `YYYYMMDD_HHMM`, head = `20260619_1200`, `revision`/`down_revision` — совпало.
+- `functools.partial`-инъекция, `.ainvoke()`, импорты в `models.py` (все есть) — совпало.
+- Все review-поправки спеки (per-call httpx, monotonic, MEDIA_DIR, COUNT-ротация) — на месте.
 
 ---
 

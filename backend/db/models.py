@@ -642,3 +642,28 @@ class ChatMessage(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     intent: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ContentDraft(Base):
+    """Черновик Instagram-контента на ручное ревью (human-in-the-loop)."""
+
+    __tablename__ = "content_drafts"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=func.gen_random_uuid(),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    rubric: Mapped[str] = mapped_column(String(64), nullable=False)
+    niche: Mapped[str] = mapped_column(String(64), nullable=False)
+    post_text: Mapped[str] = mapped_column(Text, nullable=False)
+    image_path: Mapped[str | None] = mapped_column(Text)
+    video_path: Mapped[str | None] = mapped_column(Text)
+    video_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="review")
+    errors: Mapped[list | None] = mapped_column(JSONB)
+    kie_task_ids: Mapped[dict | None] = mapped_column(JSONB)

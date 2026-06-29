@@ -45,6 +45,17 @@ def test_escalate_sets_flag():
     assert escalate_node(s)["is_hot_lead"] is True
 
 
+def test_escalate_wants_contact_also_hot():
+    # явный запрос контакта — тоже повод дёрнуть оператора
+    s = _state(intent="wants_contact")
+    assert escalate_node(s)["is_hot_lead"] is True
+
+
+def test_escalate_product_not_hot():
+    s = _state(intent="product")
+    assert escalate_node(s)["is_hot_lead"] is False
+
+
 class _FakeRouter:
     def __init__(self, reply="Авто-Юрист готовит договоры из шаблона.", boom=False):
         self._reply, self._boom = reply, boom
