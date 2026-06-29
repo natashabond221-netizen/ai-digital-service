@@ -304,7 +304,9 @@
   // ─── Рендер пузыря ─────────────────────────────────────────────────────────
   function renderMessage(role, text) {
     var msg = document.createElement('div');
-    msg.className = 'chat-msg ' + role;
+    // whitelist роли — сервер не должен влиять на className произвольной строкой
+    var safeRole = (role === 'user' || role === 'bot') ? role : 'bot';
+    msg.className = 'chat-msg ' + safeRole;
     // textContent — защита от XSS (никакого innerHTML с пользовательскими данными)
     msg.textContent = text;
     chatLog.appendChild(msg);
