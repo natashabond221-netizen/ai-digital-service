@@ -263,9 +263,11 @@
           renderMessage('bot', 'Извините, временные неполадки. Оставьте заявку — ответим лично.');
         }
       })
-      .catch(function () {
+      .catch(function (err) {
         setSendLoading(false);
         hideTyping();
+        // лог в консоль для отладки (CF-таймаут / сеть / 5xx) — пользователю показываем мягкий fallback
+        if (window.console) { console.warn('chat-widget: /chat/message failed', err); }
         renderMessage('bot', 'Извините, временные неполадки. Оставьте заявку — ответим лично.');
       });
   }
