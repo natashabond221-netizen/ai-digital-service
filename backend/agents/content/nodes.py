@@ -51,14 +51,23 @@ async def generate_text_node(state: ContentState, *, router) -> dict:
     return {"post_text": text.strip()}
 
 
-async def generate_image_node(state: ContentState, *, client) -> dict:
-    """Генерит обложку через KIE. Graceful: сбой → image_path=None."""
+async def generate_image_node(
+    state: ContentState, *, client, aspect_ratio: str = "9:16",
+) -> dict:
+    """Генерит обложку через KIE. Graceful: сбой → image_path=None.
+
+    Args:
+        state: состояние контентщика.
+        client: KieClient.
+        aspect_ratio: формат картинки (9:16 | 16:9 | 1:1). Дефолт 9:16 —
+            обратная совместимость с графом/CLI.
+    """
     errors = list(state["errors"])
     task_ids = dict(state["kie_task_ids"])
     try:
         url, task_id = await client.create_and_wait(
             model=config.KIE_IMAGE_MODEL,
-            input={"prompt": _visual_prompt(state), "aspect_ratio": "9:16",
+            input={"prompt": _visual_prompt(state), "aspect_ratio": aspect_ratio,
                    "output_format": "png"},
             max_wait=config.IMAGE_MAX_WAIT, poll_interval=config.IMAGE_POLL_INTERVAL,
         )
@@ -72,14 +81,22 @@ async def generate_image_node(state: ContentState, *, client) -> dict:
         return {"image_path": None, "errors": errors, "kie_task_ids": task_ids}
 
 
-async def generate_video_node(state: ContentState, *, client) -> dict:
-    """Генерит Reels через KIE. Graceful: сбой → video_status=failed."""
+async def generate_video_node(
+    state: ContentState, *, client, aspect_ratio: str = "9:16",
+) -> dict:
+    """Генерит Reels через KIE. Graceful: сбой → video_status=failed.
+
+    Args:
+        state: состояние контентщика.
+        client: KieClient.
+        aspect_ratio: формат видео (9:16 | 16:9 | 1:1). Дефолт 9:16.
+    """
     errors = list(state["errors"])
     task_ids = dict(state["kie_task_ids"])
     try:
         url, task_id = await client.create_and_wait(
             model=config.KIE_VIDEO_MODEL,
-            input={"prompt": _visual_prompt(state), "aspect_ratio": "9:16",
+            input={"prompt": _visual_prompt(state), "aspect_ratio": aspect_ratio,
                    "resolution": "720p", "duration": 10},
             max_wait=config.VIDEO_MAX_WAIT, poll_interval=config.VIDEO_POLL_INTERVAL,
         )

@@ -115,3 +115,40 @@ def test_persist_draft_writes_and_returns_id():
     out = nodes.persist_draft_node(
         _base_state(post_text="готово", video_status="ok"), session_factory=factory)
     assert out["draft_id"]  # uuid-строка
+
+
+# --- Task 1: aspect_ratio параметр узлов ---
+def test_generate_image_default_aspect_ratio_is_9_16():
+    """Проверяет, что дефолт aspect_ratio=9:16 передается в KIE input."""
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("https://cdn/x.png", "tid")
+    from unittest.mock import patch
+    with patch.object(nodes, "_download", AsyncMock()):
+        asyncio.run(nodes.generate_image_node(_base_state(), client=client))
+    # без aspect_ratio → дефолт 9:16 в input
+    called_input = client.create_and_wait.call_args.kwargs["input"]
+    assert called_input["aspect_ratio"] == "9:16"
+
+
+def test_generate_image_custom_aspect_ratio():
+    """Проверяет, что custom aspect_ratio передается в KIE input."""
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("https://cdn/x.png", "tid")
+    from unittest.mock import patch
+    with patch.object(nodes, "_download", AsyncMock()):
+        asyncio.run(nodes.generate_image_node(
+            _base_state(), client=client, aspect_ratio="16:9"))
+    called_input = client.create_and_wait.call_args.kwargs["input"]
+    assert called_input["aspect_ratio"] == "16:9"
+
+
+def test_generate_video_custom_aspect_ratio():
+    """Проверяет, что custom aspect_ratio передается в KIE input для видео."""
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("https://cdn/x.mp4", "tid")
+    from unittest.mock import patch
+    with patch.object(nodes, "_download", AsyncMock()):
+        asyncio.run(nodes.generate_video_node(
+            _base_state(), client=client, aspect_ratio="1:1"))
+    called_input = client.create_and_wait.call_args.kwargs["input"]
+    assert called_input["aspect_ratio"] == "1:1"
