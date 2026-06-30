@@ -28,7 +28,9 @@ from backend.core.settings import settings
 litellm.drop_params = True
 litellm.set_verbose = False
 
-OPENROUTER_BASE = "https://openrouter.ai/api/v1"
+# База OpenRouter. По умолчанию прямой URL; на VPS подменяется на
+# Cloudflare-Worker-прокси через OPENROUTER_BASE_URL в .env (см. settings.py).
+OPENROUTER_BASE = settings.openrouter_base_url
 # OpenRouter требует эти headers для идентификации приложения; без них
 # Cloudflare возвращает 401 "No cookie auth credentials found".
 OPENROUTER_HEADERS = {
