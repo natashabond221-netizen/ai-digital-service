@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
+from backend.agents.content.config import MEDIA_DIR
 from backend.agents.hunter.jobs import sanate_stale_jobs
 from backend.api.admin import router as admin_router
 from backend.api.chat import router as chat_router
@@ -49,6 +51,11 @@ app.include_router(inbound_router)
 app.include_router(admin_router)
 app.include_router(redirects_router)
 app.include_router(chat_router)
+
+# StaticFiles mount для контент-агента: медиа из media/content_drafts доступны по /media/content_drafts/<file>
+# Монтируем MEDIA_DIR.parent (media/), чтобы URL совпал со структурой.
+MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/media", StaticFiles(directory=str(MEDIA_DIR.parent)), name="media")
 
 
 @app.get("/")
