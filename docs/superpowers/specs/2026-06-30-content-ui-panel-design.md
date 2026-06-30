@@ -16,9 +16,13 @@
 через готовый агент-контентщик. Без терминала: 3 кнопки, результат (текст/картинка/видео)
 на экране.
 
-**Этап 1 (эта спека):** 3 кнопки генерации + просмотр результата.
+**Этап 1 (эта спека):** 3 кнопки генерации + выбор формата (9:16/16:9/1:1) + просмотр результата.
 **Этап 2 (отдельная спека позже):** редактирование текста, список черновиков, отметка
 «опубликовано».
+
+**Зачем форматы:** 9:16 — Reels/сторис Instagram; 16:9 — сайт-витрина (наглядность);
+1:1 — лента Instagram. KIE поддерживает все три (Nano Banana: 1:1/9:16/16:9/3:4...;
+Seedance принимает aspect_ratio). Один агент покрывает все каналы.
 
 **Не входит в Этап 1 (явно):**
 - Редактирование текста в UI, история черновиков, статус «опубликовано», удаление.
@@ -33,7 +37,9 @@
 1. Во вкладке «🎨 Контент»: выбор рубрики+ниши → кнопка «Создать текст» → текст на экране.
 2. Кнопка «Создать картинку» → картинка на экране браузера.
 3. Кнопка «Создать видео» → видео на экране браузера.
-4. Сбой KIE (картинка/видео) → понятное сообщение, черновик и текст не теряются.
+4. Можно выбрать формат (9:16/16:9/1:1) перед генерацией картинки/видео; CLI/граф без
+   указания формата по-прежнему дают 9:16 (обратная совместимость).
+5. Сбой KIE (картинка/видео) → понятное сообщение, черновик и текст не теряются.
 5. Всё без терминала. Узлы агента/таблица/KieClient переиспользованы без изменений.
 6. API-тесты зелёные (узлы/KIE замоканы).
 
@@ -65,10 +71,14 @@ content_drafts (БД, УЖЕ ГОТОВА)
    `image_path` → возвращает `image_url`. UI показывает `st.image`.
 3. «Создать видео» → аналогично, `video_path`/`video_status` → `video_url`.
 
-**Переиспользуется без изменений:** узлы, `content_drafts`, `KieClient`, `_load_kie_client`,
+**Переиспользуется без изменений:** `content_drafts`, `KieClient`, `_load_kie_client`,
 `next_pair`, `default_router`, сессия БД, промпты.
+**Доработка узлов (хирургическая):** `generate_image_node`/`generate_video_node` получают
+параметр `aspect_ratio: str = "9:16"` (сейчас `9:16` захардкожен на строках nodes.py:61,82).
+Дефолт `9:16` — чтобы граф `run()`/CLI/cron, которые НЕ передают формат, работали как прежде
+(обратная совместимость). Узел подставляет `aspect_ratio` в `input` для KIE.
 **Новое:** роутер `content.py` (3 эндпоинта), `render_content()` в Streamlit, StaticFiles mount.
-**Не трогаем:** граф `run()`, CLI, узлы (только вызываем).
+**Не трогаем:** граф `run()`, CLI (продолжают давать 9:16 по дефолту), таблицу, KieClient.
 
 ---
 
@@ -104,11 +114,13 @@ image_path=None, video_path=None) → commit.
 
 ### POST /content/draft/{draft_id}/image
 ```
-body: {} (пусто)
+body: {"aspect_ratio": "9:16" | "16:9" | "1:1"}   # дефолт "9:16" если не задан
 ```
-Логика: прочитать ContentDraft по draft_id (404 если нет) → собрать ContentState из строки →
-`await generate_image_node(state, client=_load_kie_client())` → если узел вернул image_path →
-UPDATE строки → вернуть. Деградация узла (image_path=None) пробрасывается как ok=false.
+Валидация: `aspect_ratio` ∈ {"9:16","16:9","1:1"} (иначе HTTP 422). Логика: прочитать
+ContentDraft по draft_id (404 если нет) → собрать ContentState из строки →
+`await generate_image_node(state, client=_load_kie_client(), aspect_ratio=aspect_ratio)` →
+если узел вернул image_path → UPDATE строки → вернуть. Деградация узла (image_path=None)
+пробрасывается как ok=false.
 ```
 200 happy:     {"draft_id": "...", "image_path": "media/content_drafts/<...>.png",
                 "image_url": "/media/content_drafts/<...>.png", "ok": true}
@@ -118,7 +130,11 @@ UPDATE строки → вернуть. Деградация узла (image_pat
 ```
 
 ### POST /content/draft/{draft_id}/video
-Аналогично image: `generate_video_node`, дописывает `video_path`/`video_status`.
+```
+body: {"aspect_ratio": "9:16" | "16:9" | "1:1"}   # дефолт "9:16"
+```
+Аналогично image: валидация формата → `generate_video_node(state, client=..., aspect_ratio=aspect_ratio)`,
+дописывает `video_path`/`video_status`.
 ```
 200 happy:     {"draft_id": "...", "video_path": "...", "video_url": "/media/...",
                 "video_status": "ok", "ok": true}
@@ -154,10 +170,15 @@ UPDATE строки → вернуть. Деградация узла (image_pat
 ─── (после текста) ───
 Черновик #<id8> · <rubric> · <niche>
 [ текст поста в рамке ]
-[ 🖼 Создать картинку ]  [ 🎬 Создать видео ]
+Формат: ( ) 9:16 Reels/сторис  ( ) 16:9 сайт  ( ) 1:1 лента     ← st.radio, дефолт 9:16
+[ 🖼 Создать картинку ]  [ 🎬 Создать видео ]    ← оба используют выбранный формат
 [ st.image(image_url) ]  [ st.video(video_url) ]
 [ 🔄 Новый черновик ]
 ```
+
+Формат (`st.radio`, значения 9:16/16:9/1:1, дефолт 9:16) хранится в `st.session_state`,
+передаётся в body запросов image/video. Можно сменить формат и перегенерить — получишь
+тот же контент в другом соотношении (вертикаль для Reels, горизонталь для сайта).
 
 **Состояние (`st.session_state`):**
 - `content_draft_id` — None пока не создан текст; тогда видны только селекторы + «Создать текст».
@@ -187,9 +208,15 @@ UPDATE строки → вернуть. Деградация узла (image_pat
 - text с авто-ротацией (пустые rubric/niche) → берёт next_pair
 - LLM упал (LLMChainExhaustedError) → HTTP 503
 - POST /{id}/image happy → image_path записан в БД, image_url в ответе, ok=true
+- POST /{id}/image с aspect_ratio="16:9" → узел вызван с этим форматом (проверка проброса)
+- POST /{id}/image с невалидным aspect_ratio (напр. "4:5") → HTTP 422
 - POST /{id}/image при сбое KIE → HTTP 200, ok=false, image_path остался null
 - POST /{id}/video happy → video_path, video_status="ok"
 - POST /{unknown_id}/image → HTTP 404
+
+**Тест узлов** (`tests/test_content_nodes.py` — добавить): `generate_image_node`/
+`generate_video_node` без `aspect_ratio` → дефолт 9:16 в input (обратная совместимость);
+с `aspect_ratio="16:9"` → этот формат в input для KIE.
 - StaticFiles mount: /media/<file> отдаёт файл (или проверка регистрации mount)
 
 Тесты синхронные (паттерн проекта: FastAPI TestClient синхронный; async-узлы внутри
