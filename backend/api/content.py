@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from backend.agents.content.graph import _load_kie_client
 from backend.agents.content.nodes import generate_image_node, generate_text_node, generate_video_node
 from backend.agents.content.rotation import next_pair
 from backend.core.llm_router import LLMChainExhaustedError, router as default_router
@@ -69,18 +70,6 @@ def _empty_state(rubric: str, niche: str) -> dict:
         "video_path": None, "video_status": "skipped", "draft_id": None,
         "errors": [], "kie_task_ids": {},
     }
-
-
-def _load_kie_client():
-    """Создаёт KieClient из переменных окружения.
-
-    Returns:
-        Настроенный KieClient.
-    """
-    import os
-    from backend.services.kie_client import KieClient
-    from backend.agents.content import config as _cfg
-    return KieClient(base_url=_cfg.KIE_BASE_URL, api_key=os.environ["KIE_API_KEY"])
 
 
 class MediaIn(BaseModel):
