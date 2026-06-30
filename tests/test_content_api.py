@@ -80,3 +80,85 @@ def test_create_text_llm_down_returns_503(client):
                    task_type="content", last_error="down"))):
         r = c.post("/content/draft/text", json={"rubric": "niche_pain", "niche": "seller"})
     assert r.status_code == 503
+
+
+# ---------------------------------------------------------------------------
+# Task 4: image / video endpoints
+# ---------------------------------------------------------------------------
+
+def _make_draft(Session_) -> str:
+    """Создаёт черновик в тестовой БД и возвращает его id (str)."""
+    import uuid as _u
+    did = _u.uuid4()
+    with Session_() as db:
+        db.add(ContentDraft(id=did, rubric="niche_pain", niche="seller",
+                            post_text="t", video_status="skipped", status="review"))
+        db.commit()
+    return str(did)
+
+
+def test_image_happy(client):
+    """POST /content/draft/{id}/image с валидным ratio → 200 ok=True, image_url /media/."""
+    c, Session_ = client
+    did = _make_draft(Session_)
+
+    async def _fake_image(state, *, client, aspect_ratio="9:16"):
+        return {"image_path": "/abs/media/content_drafts/x_cover.png", "kie_task_ids": {}}
+
+    with patch("backend.api.content.generate_image_node", new=_fake_image), \
+         patch("backend.api.content._load_kie_client"):
+        r = c.post(f"/content/draft/{did}/image", json={"aspect_ratio": "16:9"})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["ok"] is True
+    assert data["image_path"].endswith("x_cover.png")
+    assert data["image_url"].startswith("/media/")
+
+
+def test_image_invalid_ratio_422(client):
+    """aspect_ratio не из списка → 422."""
+    c, Session_ = client
+    did = _make_draft(Session_)
+    r = c.post(f"/content/draft/{did}/image", json={"aspect_ratio": "4:5"})
+    assert r.status_code == 422
+
+
+def test_image_degraded_returns_200_ok_false(client):
+    """Узел вернул image_path=None (деградация) → HTTP 200, ok=False."""
+    c, Session_ = client
+    did = _make_draft(Session_)
+
+    async def _fail_image(state, *, client, aspect_ratio="9:16"):
+        return {"image_path": None, "errors": ["image: kie down"], "kie_task_ids": {}}
+
+    with patch("backend.api.content.generate_image_node", new=_fail_image), \
+         patch("backend.api.content._load_kie_client"):
+        r = c.post(f"/content/draft/{did}/image", json={"aspect_ratio": "9:16"})
+    assert r.status_code == 200
+    assert r.json()["ok"] is False
+    assert r.json()["image_path"] is None
+
+
+def test_image_unknown_draft_404(client):
+    """Несуществующий draft_id → 404."""
+    c, _ = client
+    import uuid as _u
+    r = c.post(f"/content/draft/{_u.uuid4()}/image", json={"aspect_ratio": "9:16"})
+    assert r.status_code == 404
+
+
+def test_video_happy(client):
+    """POST /content/draft/{id}/video с валидным ratio → 200 ok=True, video_status=ok."""
+    c, Session_ = client
+    did = _make_draft(Session_)
+
+    async def _fake_video(state, *, client, aspect_ratio="9:16"):
+        return {"video_path": "/abs/media/content_drafts/x_reel.mp4",
+                "video_status": "ok", "kie_task_ids": {}}
+
+    with patch("backend.api.content.generate_video_node", new=_fake_video), \
+         patch("backend.api.content._load_kie_client"):
+        r = c.post(f"/content/draft/{did}/video", json={"aspect_ratio": "9:16"})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    assert r.json()["video_status"] == "ok"

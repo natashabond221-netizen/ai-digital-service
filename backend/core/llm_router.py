@@ -69,10 +69,11 @@ def _build_chains() -> dict[str, list[str]]:
             "openrouter/deepseek/deepseek-chat",
         ],
         "consultant": [
-            # gemini-2.0-flash-001 снят с OpenRouter (HTTP 404 No endpoints, 2026-06-30) —
-            # каждый ответ тратил лишний round-trip на мёртвую модель. deepseek жив и быстр.
+            # Проверено по OpenRouter 2026-06-30 (endpoints>0): gemini-2.0-flash-001 и
+            # claude-3.5-sonnet СНЯТЫ (0 endpoints на любом ключе). Живые: gemini-2.5-flash (4),
+            # deepseek-chat (3). Быстрый основной + fallback другого провайдера.
+            "openrouter/google/gemini-2.5-flash",
             "openrouter/deepseek/deepseek-chat",
-            "openrouter/anthropic/claude-3.5-sonnet",
         ],
         # SoW-Architect (Sprint 6): только Claude Sonnet 4.5, без silent
         # fallback. Why: ТЗ — документ перед оплатой, тихая деградация на
