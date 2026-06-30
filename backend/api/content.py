@@ -14,7 +14,6 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from backend.agents.content.config import MEDIA_DIR
 from backend.agents.content.nodes import generate_image_node, generate_text_node, generate_video_node
 from backend.agents.content.rotation import next_pair
 from backend.core.llm_router import LLMChainExhaustedError, router as default_router
