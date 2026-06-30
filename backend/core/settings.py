@@ -31,6 +31,12 @@ class Settings(BaseSettings):
 
     # --- LLM-провайдеры ---
     openrouter_api_key: str | None = None
+    # База OpenRouter API (без хвостового /v1). По умолчанию — прямой URL.
+    # На VPS (РФ-IP) прямой маршрут к openrouter.ai режется ТСПУ (connect
+    # timeout) — там в .env прописывается URL Cloudflare-Worker-прокси
+    # (deploy/cloudflare/openrouter-proxy-worker.js), который ходит к
+    # OpenRouter со своих не-РФ IP. Откат = убрать переменную из .env.
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
     anthropic_api_key: str | None = None
     yandex_api_key: str | None = None
     yandex_folder_id: str | None = None
