@@ -304,13 +304,54 @@
   }
 
   // ─── Рендер пузыря ─────────────────────────────────────────────────────────
+  // Ссылки, которые бот шлёт клиенту: полные https://… и относительные пути
+  // вида /form.html. Относительные превращаем в абсолютные на текущем origin.
+  var LINK_RE = /(https?:\/\/[^\s]+|\/[A-Za-z0-9_\-]+\.html\b)/g;
+
+  // Кладём текст в узел, превращая ссылки в кликабельные <a>. XSS-безопасно:
+  // и текст, и href ставятся через textContent/href-свойство (не innerHTML),
+  // href дополнительно ограничен схемами http/https/относительный путь.
+  function appendLinkified(node, text) {
+    var last = 0, m;
+    LINK_RE.lastIndex = 0;
+    while ((m = LINK_RE.exec(text)) !== null) {
+      if (m.index > last) {
+        node.appendChild(document.createTextNode(text.slice(last, m.index)));
+      }
+      var raw = m[0];
+      // Хвостовая пунктуация (точка/запятая/скобка) — не часть ссылки.
+      var trail = '';
+      while (raw.length && '.,;:!?)]}'.indexOf(raw.charAt(raw.length - 1)) !== -1) {
+        trail = raw.charAt(raw.length - 1) + trail;
+        raw = raw.slice(0, -1);
+      }
+      var href = raw.charAt(0) === '/' ? (window.location.origin + raw) : raw;
+      if (/^https?:\/\//.test(href)) {
+        var a = document.createElement('a');
+        a.href = href;
+        a.textContent = raw;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        node.appendChild(a);
+      } else {
+        node.appendChild(document.createTextNode(raw));
+      }
+      if (trail) node.appendChild(document.createTextNode(trail));
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) {
+      node.appendChild(document.createTextNode(text.slice(last)));
+    }
+  }
+
   function renderMessage(role, text) {
     var msg = document.createElement('div');
     // whitelist роли — сервер не должен влиять на className произвольной строкой
     var safeRole = (role === 'user' || role === 'bot') ? role : 'bot';
     msg.className = 'chat-msg ' + safeRole;
-    // textContent — защита от XSS (никакого innerHTML с пользовательскими данными)
-    msg.textContent = text;
+    // Ссылки бота (/form.html, https://…) делаем кликабельными; остальной
+    // текст — через textContent (XSS-safe, никакого innerHTML).
+    appendLinkified(msg, text);
     chatLog.appendChild(msg);
     scrollBottom();
   }
