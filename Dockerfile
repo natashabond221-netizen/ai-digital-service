@@ -61,8 +61,16 @@ EXPOSE 8001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl --fail --silent http://127.0.0.1:8001/health || exit 1
 
+# --workers 4: без этого uvicorn запускает ОДИН процесс, который при
+# LLM-запросе (2-3с через прокси, до 30с при неудаче) блокирует обработку
+# ВСЕХ остальных запросов — /health, /chat/register и другие клиенты встают
+# в очередь и ловят timeout («чат работает через раз», «временные неполадки»).
+# 4 независимых процесса: один занят LLM — остальные продолжают отвечать.
+# 4 × ~250MiB = ~1Gi при 3.8Gi RAM на VPS — большой запас. imap-контейнер
+# делит этот образ, но переопределяет команду в docker-compose.prod.yml,
+# поэтому воркеры его не касаются.
 # --no-access-log: uvicorn пишет полный URL в access-логи (включая ?token=...),
 # а nginx уже делает то же самое с маскировкой для /webhooks/audit-tilda
 # (формат api_secret_safe). Поэтому дубль не нужен — отключаем, чтобы токен
 # не утекал в `docker logs ai-sdr-backend`. См. project_etap_f_findings.md.
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log", "--workers", "4"]
