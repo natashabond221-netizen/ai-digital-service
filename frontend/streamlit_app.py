@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 import pandas as pd
 import streamlit as st
+from backend.agents.content.config import NICHES, RUBRICS
 
 API_BASE = os.environ.get("AIDS_API_BASE", "http://127.0.0.1:8001")
 TIMEOUT_S = 15.0
@@ -1326,8 +1327,86 @@ def render_inbound() -> None:
                     )
 
 
-tab_inbox, tab_review, tab_weights, tab_hunter, tab_inbound = st.tabs(
-    ["📋 Inbox", "🔔 Требует внимания", "⚖️ Веса", "🔎 Hunter", "📨 Входящие холодные"]
+def render_content() -> None:
+    """Вкладка пошаговой генерации Instagram-контента."""
+    st.subheader("🎨 Контент")
+
+    col1, col2 = st.columns(2)
+    with col1:
+        rubric = st.selectbox("Рубрика", RUBRICS, key="content_rubric")
+    with col2:
+        niche = st.selectbox("Ниша", NICHES, key="content_niche")
+
+    if st.button("✍️ Создать текст", use_container_width=True):
+        with st.spinner("Генерирую текст..."):
+            try:
+                data = _api_post("/content/draft/text",
+                                 {"rubric": rubric, "niche": niche}, timeout=90.0)
+                st.session_state["content_draft_id"] = data["draft_id"]
+                st.session_state["content_text"] = data["post_text"]
+                st.session_state["content_image_url"] = None
+                st.session_state["content_video_url"] = None
+            except httpx.HTTPError as e:
+                st.error(f"Не удалось создать текст: {e}")
+
+    draft_id = st.session_state.get("content_draft_id")
+    if not draft_id:
+        return
+
+    st.markdown(f"**Черновик #{draft_id[:8]}** · {rubric} · {niche}")
+    st.text_area("Текст поста", st.session_state.get("content_text", ""),
+                 height=200, disabled=True, key="content_text_view")
+
+    aspect = st.radio("Формат", ["9:16", "16:9", "1:1"], horizontal=True,
+                      key="content_aspect",
+                      help="9:16 Reels/сторис · 16:9 сайт · 1:1 лента")
+
+    bcol1, bcol2 = st.columns(2)
+    with bcol1:
+        if st.button("🖼 Создать картинку", use_container_width=True):
+            with st.spinner("Генерирую картинку..."):
+                _gen_media("image", draft_id, aspect)
+    with bcol2:
+        if st.button("🎬 Создать видео", use_container_width=True):
+            with st.spinner("Генерирую видео, до 3 минут..."):
+                _gen_media("video", draft_id, aspect)
+
+    img_url = st.session_state.get("content_image_url")
+    vid_url = st.session_state.get("content_video_url")
+    mcol1, mcol2 = st.columns(2)
+    with mcol1:
+        if img_url:
+            st.image(f"{API_BASE}{img_url}", caption="Обложка")
+    with mcol2:
+        if vid_url:
+            st.video(f"{API_BASE}{vid_url}")
+
+    if st.button("🔄 Новый черновик"):
+        for k in ("content_draft_id", "content_text", "content_image_url",
+                  "content_video_url"):
+            st.session_state.pop(k, None)
+        st.rerun()
+
+
+def _gen_media(kind: str, draft_id: str, aspect: str) -> None:
+    """Зовёт API картинки/видео, кладёт URL в session_state или показывает ошибку."""
+    timeout = 210.0 if kind == "video" else 90.0
+    try:
+        data = _api_post(f"/content/draft/{draft_id}/{kind}",
+                         {"aspect_ratio": aspect}, timeout=timeout)
+    except httpx.HTTPError as e:
+        st.error(f"Ошибка запроса: {e}")
+        return
+    if data.get("ok"):
+        st.session_state[f"content_{kind}_url"] = data.get(f"{kind}_url")
+    else:
+        st.warning(f"{'Картинку' if kind == 'image' else 'Видео'} не удалось "
+                   f"создать: {data.get('error', '')}. Попробуйте ещё раз.")
+
+
+tab_inbox, tab_review, tab_weights, tab_hunter, tab_inbound, tab_content = st.tabs(
+    ["📋 Inbox", "🔔 Требует внимания", "⚖️ Веса", "🔎 Hunter",
+     "📨 Входящие холодные", "🎨 Контент"]
 )
 with tab_inbox:
     render_inbox()
@@ -1339,3 +1418,5 @@ with tab_hunter:
     render_hunter()
 with tab_inbound:
     render_inbound()
+with tab_content:
+    render_content()
