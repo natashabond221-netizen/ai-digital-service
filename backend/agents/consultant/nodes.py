@@ -71,7 +71,11 @@ async def respond_node(state: ConsultantState, router) -> dict:
             task_type="consultant",
             system_prompt=system,
             temperature=0.6,
-            max_tokens=500,
+            # 500 токенов ≈ 1200 символов на русском — длинный ответ обрывался
+            # на полуслове (клиент видел «...Решение:» и пустоту). 800 даёт
+            # запас дописать мысль. Стиль ответа (коротко, 1 ниша за раз)
+            # держим в промпте, не лимитом.
+            max_tokens=800,
             raise_on_exhausted=True,
             metadata={"session_id": state["session_id"], "task": "consultant"},
         )
