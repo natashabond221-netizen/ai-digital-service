@@ -378,6 +378,16 @@ h1, h2, h3 { font-family: 'Space Grotesk', sans-serif; letter-spacing: -0.02em; 
   border: 1px solid var(--card-line);
   border-bottom-left-radius: 4px;
 }
+/* Структура ответа бота: абзацы и списки читаются раздельно, не простынёй. */
+.chat-msg.bot .chat-p { margin: 0 0 10px; }
+.chat-msg.bot .chat-p:last-child { margin-bottom: 0; }
+.chat-msg.bot .chat-list {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+.chat-msg.bot .chat-list:last-child { margin-bottom: 0; }
+.chat-msg.bot .chat-list li { margin: 4px 0; }
+.chat-msg.bot strong { font-weight: 600; }
 
 /* Индикатор «печатает…» */
 .chat-typing { min-width: 56px; }

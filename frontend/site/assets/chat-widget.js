@@ -344,14 +344,78 @@
     }
   }
 
+  // Inline-разметка внутри строки: **жирный** + ссылки. Разбиваем по **…**,
+  // жирные куски кладём в <strong>, остальное — через appendLinkified.
+  // XSS-safe: только createElement/textContent, никакого innerHTML.
+  function appendInline(node, text) {
+    var parts = text.split(/\*\*(.+?)\*\*/g); // нечётные индексы = содержимое **…**
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      if (i % 2 === 1) {
+        var strong = document.createElement('strong');
+        appendLinkified(strong, parts[i]);
+        node.appendChild(strong);
+      } else {
+        appendLinkified(node, parts[i]);
+      }
+    }
+  }
+
+  // Разбор ответа бота на блоки: пустая строка → новый абзац <p>; строки
+  // «* », «- », «• » → пункты списка <ul><li>. Внутри блоков — appendInline
+  // (жирный + кликабельные ссылки). Так простыня превращается в читаемую
+  // структуру. Всё XSS-safe (createElement/textContent).
+  function renderRichText(container, text) {
+    var lines = text.replace(/\r\n/g, '\n').split('\n');
+    var para = null; // накопитель строк текущего абзаца
+    var list = null;  // текущий <ul>
+
+    function flushPara() {
+      if (!para) return;
+      var p = document.createElement('p');
+      p.className = 'chat-p';
+      para.forEach(function (l, idx) {
+        if (idx > 0) p.appendChild(document.createElement('br'));
+        appendInline(p, l);
+      });
+      container.appendChild(p);
+      para = null;
+    }
+    function flushList() {
+      if (list) { container.appendChild(list); list = null; }
+    }
+
+    lines.forEach(function (raw) {
+      var l = raw.trim();
+      if (!l) { flushPara(); flushList(); return; } // пустая строка = разрыв блока
+      if (/^[*\-•]\s+/.test(l)) {                    // пункт списка
+        flushPara();
+        if (!list) { list = document.createElement('ul'); list.className = 'chat-list'; }
+        var li = document.createElement('li');
+        appendInline(li, l.replace(/^[*\-•]\s+/, ''));
+        list.appendChild(li);
+      } else {                                        // обычная строка абзаца
+        flushList();
+        if (!para) para = [];
+        para.push(l);
+      }
+    });
+    flushPara();
+    flushList();
+  }
+
   function renderMessage(role, text) {
     var msg = document.createElement('div');
     // whitelist роли — сервер не должен влиять на className произвольной строкой
     var safeRole = (role === 'user' || role === 'bot') ? role : 'bot';
     msg.className = 'chat-msg ' + safeRole;
-    // Ссылки бота (/form.html, https://…) делаем кликабельными; остальной
-    // текст — через textContent (XSS-safe, никакого innerHTML).
-    appendLinkified(msg, text);
+    // Бот отвечает структурой (абзацы, списки, **жирный**) — рендерим её
+    // читаемо. Реплики пользователя — простой текст (без разметки).
+    if (safeRole === 'bot') {
+      renderRichText(msg, text);
+    } else {
+      appendLinkified(msg, text);
+    }
     chatLog.appendChild(msg);
     scrollBottom();
   }
