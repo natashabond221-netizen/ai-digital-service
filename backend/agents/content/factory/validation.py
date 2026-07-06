@@ -17,11 +17,12 @@ class StoryboardError(ValueError):
     """Бриф не прошёл валидацию (см. .args[0] — список причин)."""
 
 
-def validate_brief(brief: VideoBrief) -> list[str]:
+def validate_brief(brief: VideoBrief, known_roles: set[str] | None = None) -> list[str]:
     """Проверяет бриф по детерминированным правилам continuity/хронометража.
 
     Args:
         brief: storyboard-бриф от Режиссёра.
+        known_roles: множество валидных ролей каста; если передано — каждая роль сцены обязана в нём быть.
 
     Returns:
         Список человекочитаемых ошибок; пустой список = бриф валиден.
@@ -46,6 +47,12 @@ def validate_brief(brief: VideoBrief) -> list[str]:
 
     if len(brief.hero.appearance.strip()) < MIN_HERO_APPEARANCE:
         errors.append(f"hero.appearance слишком короткий (<{MIN_HERO_APPEARANCE} симв.) — будет рассинхрон героя")
+
+    if known_roles is not None:
+        for pos, sc in enumerate(scenes):
+            for role in sc.cast_in_scene:
+                if role not in known_roles:
+                    errors.append(f"сцена {pos}: роль '{role}' отсутствует в касте ролика")
 
     return errors
 
