@@ -26,6 +26,7 @@ def upgrade() -> None:
         sa.Column("name", sa.String(128), nullable=False),
         sa.Column("appearance", sa.Text, nullable=False),
         sa.Column("voice_desc", sa.Text, nullable=False),
+        sa.Column("role", sa.String(64), nullable=False, server_default=""),
         sa.Column("ref_image_path", sa.Text),
     )
     op.create_table(

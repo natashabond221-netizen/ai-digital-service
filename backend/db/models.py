@@ -684,6 +684,7 @@ class ContentHero(Base):
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     appearance: Mapped[str] = mapped_column(Text, nullable=False)
     voice_desc: Mapped[str] = mapped_column(Text, nullable=False)
+    role: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
     ref_image_path: Mapped[str | None] = mapped_column(Text)
 
 

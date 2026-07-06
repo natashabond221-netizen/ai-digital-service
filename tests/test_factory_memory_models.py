@@ -27,3 +27,8 @@ def test_content_feedback_columns():
             "comments", "saves", "watch_time", "verdict",
             "linked_hero_id", "linked_prompt_ids"} <= cols
     assert ContentFeedback.__tablename__ == "content_feedback"
+
+
+def test_content_hero_has_role_column():
+    """Проверяет, что ContentHero имеет колонку role."""
+    assert "role" in ContentHero.__table__.columns.keys()
