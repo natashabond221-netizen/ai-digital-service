@@ -49,7 +49,7 @@ def build_scene_prompt(
         parts.append(f"Персонаж — {app}")
     parts.append(f"В кадре: {scene.visual_desc}. Движение: {scene.motion}. "
                  f"План: {scene.shot_type}.")
-    if scene.continuity_from_prev:
+    if scene.continuity_from_prev and scene.index > 0:
         parts.append(f"Кадр продолжается от предыдущей сцены "
                      f"(последний кадр: {brief.scenes[scene.index - 1].last_frame_desc}).")
     if few_shot:

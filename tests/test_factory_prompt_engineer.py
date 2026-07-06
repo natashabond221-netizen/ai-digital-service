@@ -58,3 +58,18 @@ def test_engineer_all_returns_dicts_per_scene():
     assert out[0]["index"] == 0 and out[0]["is_continuity"] is False
     assert out[1]["is_continuity"] is True
     assert out[0]["provider_prompt"]  # непустой
+
+
+def test_continuity_on_first_scene_no_negative_index():
+    """Защита от negative indexing: сцена с index=0 и continuity_from_prev=True.
+
+    Тест проверяет, что при index==0 хвост continuity НЕ добавляется
+    (т.к. нет предыдущей сцены), и не происходит обращения к scenes[-1].
+    """
+    b = _brief([_scene(0, ["мастер"], cont=True)])
+    p = build_scene_prompt(b, b.scenes[0], provider="grok")
+    # Хвост не должен содержаться в промпте (нет "продолжается")
+    assert "продолжается" not in p.lower()
+    # Проверяем, что промпт всё ещё содержит основное содержимое
+    assert "Сцена 0" in p
+    assert "МАСТЕР_ВНЕШНОСТЬ_МАРКЕР" in p
