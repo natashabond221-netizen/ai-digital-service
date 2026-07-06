@@ -17,12 +17,14 @@ class HeroProfile(BaseModel):
         appearance: толстое описание внешности (50-80 слов), вставляется
             verbatim в промпт каждой сцены (паттерн KupkaProd).
         voice_desc: тембр/манера речи для TTS.
+        role: роль в касте (мастер | приёмщик | клиент).
         ref_image_path: путь к reference-кадру («паспортное фото»), first-frame.
     """
 
     name: str
     appearance: str
     voice_desc: str
+    role: str = ""
     ref_image_path: str | None = None
 
 
@@ -38,6 +40,7 @@ class Scene(BaseModel):
         dialogue: реплика героя для липсинка (None — без речи).
         subtitle_ru: русская подпись; рисуется только при subtitles_enabled.
         sfx: звук/эффект (None — тишина/только реплика).
+        cast_in_scene: роли персонажей каста в кадре этой сцены.
         continuity_from_prev: флаг стыковки last-frame→first-frame (движение).
         last_frame_desc: чем кончается сцена — наследуется в промпт следующей.
     """
@@ -50,6 +53,7 @@ class Scene(BaseModel):
     dialogue: str | None = None
     subtitle_ru: str = ""
     sfx: str | None = None
+    cast_in_scene: list[str] = Field(default_factory=list)
     continuity_from_prev: bool = False
     last_frame_desc: str = ""
 
@@ -63,6 +67,7 @@ class VideoBrief(BaseModel):
         hero: сквозной герой.
         world: локация/свет/палитра — verbatim в каждую сцену.
         style_preset: стиль (cinematic | realistic | ...).
+        cast: труппа ролика (2-4 персонажа); hero — главный/первый.
         subtitles_enabled: тумблер прожига русских субтитров.
         scenes: список сцен (4-6).
     """
@@ -72,5 +77,6 @@ class VideoBrief(BaseModel):
     hero: HeroProfile
     world: str
     style_preset: str
+    cast: list[HeroProfile] = Field(default_factory=list)
     subtitles_enabled: bool = False
     scenes: list[Scene] = Field(default_factory=list)
