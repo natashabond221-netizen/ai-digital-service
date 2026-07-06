@@ -41,8 +41,6 @@ from backend.agents.pain_mapper.runner import map_pain
 from backend.api.leads import get_db
 from backend.core.settings import settings
 from backend.db.models import EmailEvent, InboundLead, InboundStatus, Lead, LeadStage
-from backend.channels.base import ChannelRecipient
-from backend.channels.email_unisender import EmailUnisenderChannel
 from backend.services.cold_roi import compute_cold_roi
 from backend.services.email_mx import has_mx_record
 from backend.services.okved_niche_bridge import resolve_niche_by_inn
@@ -776,22 +774,9 @@ def _rate_ok(ip: str, limit_per_min: int) -> bool:
 
 
 async def _notify_operator(subject: str, body: str) -> None:
-    """Вторичное уведомление оператору о холодной заявке.
-
-    Источник истины — таблица inbound_leads + Streamlit-вкладка; письмо лишь
-    дублирует сигнал (project_gmail_promotions_tab — может утонуть). Шлём через
-    EmailUnisenderChannel напрямую: уведомление НЕ привязано к лиду в воронке,
-    поэтому НЕ через safe_send_email/outreach_attempts (там FK на leads.inn и
-    lead_inn varchar(12)). Любая ошибка гасится — приём заявки не валим.
-    """
-    try:
-        channel = EmailUnisenderChannel()
-        recipient = ChannelRecipient(
-            inn="", name="Оператор", email=settings.cold_lead_notify_email
-        )
-        await channel.send(recipient, subject, body)
-    except Exception as exc:  # вторично — не валим приём заявки
-        logger.warning("cold-lead notify оператору не ушло: {}", exc)
+    """Делегирует в общий notify_operator (email + Telegram). См. notify.py."""
+    from backend.services.notify import notify_operator as _n
+    await _n(subject, body)
 
 
 async def _notify_cold_lead(row: InboundLead) -> None:
@@ -831,13 +816,20 @@ async def cold_lead_webhook(
 
     ip = request.client.host if request.client else "unknown"
     if not _rate_ok(ip, settings.cold_lead_rate_limit_per_min):
+        logger.info("cold-lead исход: rejected_rate_limit ip={}", ip)
         return ColdLeadOut(status="rejected_rate_limit")
 
     if not has_mx_record(email):
+        logger.info("cold-lead исход: rejected_mx email={}", email)
         return ColdLeadOut(status="rejected_mx")
 
     inn_raw = (data.get("inn") or "").strip()
     inn_valid = inn_raw.isdigit() and len(inn_raw) in (10, 12)
+
+    logger.info(
+        "cold-lead приём: email_domain={} has_inn={}",
+        (email.split("@")[-1] if "@" in email else "?"), bool(inn_raw),
+    )
 
     SERVICE = {"email", "inn", "name", "phone", "type", "test", "submitted_at"}
     utm = {k: v for k, v in data.items() if k.startswith("utm_")}
@@ -860,6 +852,7 @@ async def cold_lead_webhook(
         except Exception as exc:  # noqa: BLE001 — pitch догенерим позже, ROI важнее
             logger.warning("cold-lead ветка A: map_pain упал для {}: {!r}", inn_raw, exc)
         await _notify_branch_a(inn=inn_raw, email=email, niche=niche, roi=roi)
+        logger.info("cold-lead исход: accepted_branch_a inn={}", inn_raw)
         return ColdLeadOut(
             status="accepted_branch_a", computed_roi_rub=roi, lead_inn=inn_raw
         )
@@ -878,6 +871,7 @@ async def cold_lead_webhook(
         existing.utm = utm
         existing.computed_roi_rub = roi
         db.commit()
+        logger.info("cold-lead исход: duplicate email={}", email)
         return ColdLeadOut(
             status="duplicate", computed_roi_rub=roi, inbound_id=str(existing.id)
         )
@@ -895,6 +889,7 @@ async def cold_lead_webhook(
     db.commit()
     db.refresh(row)
     await _notify_cold_lead(row)  # вторичное уведомление
+    logger.info("cold-lead исход: accepted_branch_b id={}", str(row.id))
     return ColdLeadOut(
         status="accepted_branch_b", computed_roi_rub=roi, inbound_id=str(row.id)
     )

@@ -28,13 +28,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import httpx
 from loguru import logger
 from sqlalchemy import func, select, text
 
 from backend.core.settings import settings
 from backend.db.models import Lead, LeadStage
 from backend.db.session import SessionLocal
+from backend.services.notify import send_telegram_alert as _send_telegram
 
 # Пороги — оставлены константами, тюнить только при изменении профиля.
 SILENT_THRESHOLD = timedelta(hours=3)        # сколько канал может молчать без алерта
@@ -147,31 +147,6 @@ def _mark_alert_sent(now: datetime) -> None:
         _STATE_FILE.write_text(now.isoformat())
     except OSError:
         logger.warning("Heartbeat: не удалось записать {}", _STATE_FILE)
-
-
-async def _send_telegram(message: str) -> bool:
-    """Один POST к Telegram Bot API. False если не настроен/упал."""
-    if not (settings.alerts_telegram_bot_token and settings.alerts_telegram_chat_id):
-        logger.info("Heartbeat: Telegram-токены не настроены, алерт только в лог")
-        return False
-    url = (
-        f"https://api.telegram.org/bot{settings.alerts_telegram_bot_token}"
-        f"/sendMessage"
-    )
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            r = await client.post(url, json={
-                "chat_id": settings.alerts_telegram_chat_id,
-                "text": message,
-                "disable_web_page_preview": True,
-            })
-            if r.status_code != 200:
-                logger.warning("Heartbeat: Telegram HTTP {}: {}", r.status_code, r.text[:200])
-                return False
-            return True
-    except httpx.HTTPError as e:
-        logger.warning("Heartbeat: Telegram упал: {}", e)
-        return False
 
 
 async def tick() -> HeartbeatStatus:
