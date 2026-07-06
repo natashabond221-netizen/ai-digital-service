@@ -155,3 +155,110 @@ def test_scene_frames_prompt_keeps_face(monkeypatch):
     assert "лицо" in prompt.lower()  # инструкция сохранить лицо обязательна
     # референс загружен как публичный URL, а не локальный путь
     assert client.create_and_wait.call_args.kwargs["input"]["image_url"] == "https://cdn/ref.png"
+
+
+def _index(lst, i):
+    return next(x for x in lst if x["index"] == i)
+
+
+def test_videos_talking_uses_avatar(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/v0.mp4", "t0")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(side_effect=[
+        "https://cdn/f0.png", "https://cdn/voice0.mp3"]))
+    st = _gstate(brief=brief, scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
+                 scene_voices=[{"index": 0, "path": "/tmp/voice0.mp3"}])
+    out = asyncio.run(mn.generate_videos_node(st, client=client))
+    v0 = _index(out["scene_videos"], 0)
+    assert v0["path"] and v0["muted"] is False   # avatar-клип со звуком
+    # avatar-модель с ПУБЛИЧНЫМИ url image+audio
+    call = client.create_and_wait.call_args
+    assert call.kwargs["model"] == mn.cfg.KIE_AVATAR_MODEL
+    assert call.kwargs["input"]["image_url"] == "https://cdn/f0.png"
+    assert call.kwargs["input"]["audio_url"] == "https://cdn/voice0.mp3"
+
+
+def test_videos_silent_uses_text_to_video(monkeypatch):
+    brief = _brief([_scene(0, dialogue=None)])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/v0.mp4", "t0")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    st = _gstate(brief=brief, video_provider="veo",
+                 scene_prompts=[{"index": 0, "provider_prompt": "P", "is_continuity": False}])
+    out = asyncio.run(mn.generate_videos_node(st, client=client))
+    v0 = _index(out["scene_videos"], 0)
+    assert v0["muted"] is True                    # немая → muted
+    call = client.create_and_wait.call_args
+    assert call.kwargs["model"] == "veo"          # из video_provider
+
+
+def test_videos_graceful_on_failure(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.side_effect = RuntimeError("kie 500")
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/x"))
+    st = _gstate(brief=brief, scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
+                 scene_voices=[{"index": 0, "path": "/tmp/voice0.mp3"}])
+    out = asyncio.run(mn.generate_videos_node(st, client=client))
+    v0 = _index(out["scene_videos"], 0)
+    assert v0["path"] is None and v0["status"] == "failed"
+    assert any("video" in e.lower() for e in out["errors"])
+
+
+def test_videos_continuity_only_between_silent(monkeypatch):
+    # обе сцены немые → continuity работает; last-frame извлекается у сцены 0
+    brief = _brief([_scene(0, dialogue=None), _scene(1, dialogue=None)])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/v.mp4", "t")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/last.png"))
+    called = {}
+    def _fake_extract(video, dest):
+        called["hit"] = True
+        return "/tmp/last.png"
+    monkeypatch.setattr(mn, "extract_last_frame", _fake_extract)
+    st = _gstate(brief=brief, video_provider="veo", scene_prompts=[
+        {"index": 0, "provider_prompt": "P0", "is_continuity": False},
+        {"index": 1, "provider_prompt": "P1", "is_continuity": True}])
+    out = asyncio.run(mn.generate_videos_node(st, client=client))
+    assert called.get("hit")  # для continuity-сцены извлекли last-frame
+
+
+def test_videos_no_continuity_across_class_boundary(monkeypatch):
+    # говорящая (0) → немая continuity (1): last-frame НЕ берётся из avatar-лица
+    brief = _brief([_scene(0, dialogue="Привет"), _scene(1, dialogue=None)])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/v.mp4", "t")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/x"))
+    called = {}
+    monkeypatch.setattr(mn, "extract_last_frame",
+                        lambda v, d: called.setdefault("hit", True))
+    st = _gstate(brief=brief, video_provider="veo",
+                 scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
+                 scene_voices=[{"index": 0, "path": "/tmp/v0.mp3"}],
+                 scene_prompts=[
+                     {"index": 0, "provider_prompt": "P0", "is_continuity": False},
+                     {"index": 1, "provider_prompt": "P1", "is_continuity": True}])
+    asyncio.run(mn.generate_videos_node(st, client=client))
+    assert "hit" not in called  # avatar-сцена сбросила prev_silent_path
+
+
+def test_music_graceful(monkeypatch):
+    brief = _brief([_scene(0)])
+    monkeypatch.setattr(mn, "generate_music_suno",
+                        AsyncMock(side_effect=RuntimeError("suno down")))
+    out = asyncio.run(mn.generate_music_node(_gstate(brief=brief)))
+    assert out["music_path"] is None
+    assert any("music" in e.lower() for e in out["errors"])
+
+
+def test_music_success(monkeypatch):
+    brief = _brief([_scene(0)])
+    monkeypatch.setattr(mn, "generate_music_suno",
+                        AsyncMock(return_value="http://x/music.mp3"))
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    out = asyncio.run(mn.generate_music_node(_gstate(brief=brief)))
+    assert out["music_path"]

@@ -14,7 +14,10 @@ from loguru import logger
 from sqlalchemy import select
 
 from backend.agents.content.factory import media_config as cfg
-from backend.agents.content.factory.media_clients import upload_file
+from backend.agents.content.factory.ffmpeg_util import extract_last_frame
+from backend.agents.content.factory.media_clients import (
+    generate_music_suno, upload_file,
+)
 from backend.agents.content.factory.media_state import GeneratorState
 from backend.agents.content.factory.storyboard_repo import load_approved
 from backend.db.models import ContentHero
@@ -195,3 +198,107 @@ async def generate_scene_frames_node(state: GeneratorState, *, client) -> dict:
             errors.append(f"scene_frame[{sc.index}]: {e}")
             frames.append({"index": sc.index, "path": None})
     return {"scene_frames": frames, "errors": errors}
+
+
+def _by_index(items: list[dict], index: int) -> dict | None:
+    """Находит элемент списка по ключу index (или None)."""
+    for it in items:
+        if it["index"] == index:
+            return it
+    return None
+
+
+async def generate_videos_node(state: GeneratorState, *, client) -> dict:
+    """Видео сцен с развилкой по классу сцены. Graceful посценно.
+
+    Говорящая (dialogue): Kling Avatar (публичные URL scene_frame + voice),
+    звук вшит. Немая: text-to-video из video_provider, muted; continuity →
+    last-frame предыдущей НЕМОЙ сцены как стартовый кадр (ViMax).
+
+    Args:
+        state: стейт (brief, scene_frames, scene_voices, scene_prompts).
+        client: KieClient.
+
+    Returns:
+        dict со scene_videos [{index, path|None, task_id, status, muted}] и errors.
+    """
+    brief = state["brief"]
+    errors = list(state["errors"])
+    videos: list[dict] = []
+    prev_silent_path: str | None = None   # last-frame берём ТОЛЬКО у немой сцены
+    for sc in brief.scenes:
+        talking = bool(sc.dialogue)
+        try:
+            if talking:
+                frame = _by_index(state["scene_frames"], sc.index)
+                voice = _by_index(state["scene_voices"], sc.index)
+                if not (frame and frame["path"] and voice and voice["path"]):
+                    raise RuntimeError("нет scene_frame/voice для avatar-сцены")
+                # Kling Avatar требует ПУБЛИЧНЫЕ URL, не локальные пути
+                image_url = await upload_file(frame["path"])
+                audio_url = await upload_file(voice["path"])
+                url, task_id = await client.create_and_wait(
+                    model=cfg.KIE_AVATAR_MODEL,
+                    input={"image_url": image_url, "audio_url": audio_url,
+                           "prompt": sc.motion or sc.visual_desc},
+                    max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL)
+                muted = False
+                # говорящая сцена НЕ источник continuity для немых — сбрасываем
+                prev_silent_path = None
+            else:
+                prompt_row = _by_index(state["scene_prompts"], sc.index) or {}
+                payload = {"prompt": prompt_row.get("provider_prompt", sc.visual_desc),
+                           "aspect_ratio": "9:16"}
+                # continuity: last-frame берём только у ПРЕДЫДУЩЕЙ НЕМОЙ сцены
+                # (лицо из avatar-сцены как старт заезда машины = мусор)
+                if prompt_row.get("is_continuity") and prev_silent_path:
+                    frame_dest = str(cfg.MEDIA_DIR / state["niche"]
+                                     / f"lastframe_{sc.index}.png")
+                    last = extract_last_frame(prev_silent_path, frame_dest)
+                    if last:
+                        payload["image_url"] = await upload_file(last)
+                url, task_id = await client.create_and_wait(
+                    model=state["video_provider"], input=payload,
+                    max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL)
+                muted = True
+            dest = cfg.MEDIA_DIR / state["niche"] / f"scene_{sc.index}.mp4"
+            await _download(url, dest)
+            if not talking:
+                prev_silent_path = str(dest)
+            videos.append({"index": sc.index, "path": str(dest),
+                           "task_id": task_id, "status": "ok", "muted": muted})
+        except Exception as e:  # noqa: BLE001 — graceful по дизайну
+            logger.warning("video scene {} failed: {}", sc.index, e)
+            errors.append(f"video[{sc.index}]: {e}")
+            videos.append({"index": sc.index, "path": None, "task_id": None,
+                           "status": "failed", "muted": not talking})
+    return {"scene_videos": videos, "errors": errors}
+
+
+async def generate_music_node(state: GeneratorState) -> dict:
+    """Фон-музыка под настроение ролика (Suno, отдельный эндпоинт). Graceful.
+
+    Suno НЕ через KieClient (другой эндпоинт /api/v1/generate) — зовём
+    generate_music_suno из media_clients. Errors из state сохраняем (граф мёржит,
+    но при прямом вызове узла список остаётся полным).
+
+    Args:
+        state: стейт (brief.style_preset, niche).
+
+    Returns:
+        dict с music_path (или None) и errors.
+    """
+    brief = state["brief"]
+    errors = list(state["errors"])
+    try:
+        prompt = f"Background music, {brief.style_preset} style, theme {state['niche']}"
+        url = await generate_music_suno(
+            prompt, callback_url=cfg.SUNO_CALLBACK_URL, model=cfg.SUNO_MODEL,
+            max_wait=cfg.MUSIC_MAX_WAIT, poll_interval=cfg.MUSIC_POLL)
+        dest = cfg.MEDIA_DIR / state["niche"] / "music.mp3"
+        await _download(url, dest)
+        return {"music_path": str(dest), "errors": errors}
+    except Exception as e:  # noqa: BLE001 — graceful по дизайну
+        logger.warning("music failed: {}", e)
+        errors.append(f"music: {e}")
+        return {"music_path": None, "errors": errors}
