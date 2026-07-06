@@ -32,6 +32,15 @@ def client():
     app.dependency_overrides.clear()
 
 
+@pytest.fixture(autouse=True)
+def _isolate():
+    # rate-bucket сбрасывается между тестами (модульное состояние)
+    import backend.api.webhooks as wh
+    wh._RATE_BUCKET.clear()
+    yield
+    wh._RATE_BUCKET.clear()
+
+
 def test_probe_returns_200(client):
     r = client.post("/webhooks/audit-site", data={"test": "test"})
     assert r.status_code == 200
