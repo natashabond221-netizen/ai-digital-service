@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Экспресс-аудит — AI Digital Service</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=1">
+</head>
+<body>
+  <div class="form-wrap">
+    <div class="eyebrow">AI Digital Service</div>
+    <h2 style="text-align:center;margin:0 0 8px;">Экспресс-аудит</h2>
+    <p class="lead" style="margin-bottom:32px;">5 коротких вопросов под вашу нишу. После аудита пришлём расчёт и план на вашу почту.</p>
+
+    <form class="form-card" id="auditForm" action="https://api.aidigitalservice.ru/webhooks/audit-site" method="post">
+      <input type="hidden" name="type" id="hidden_type">
+
+      <!-- ASSISTANT (Авто-Помощник) -->
+      <div class="niche-fields" data-niche="assistant">
+        <div class="field">
+          <label>Сколько часов в день у вас лично уходит на рутину?</label>
+          <select name="qa1_routine_hours">
+            <option value="">— выберите —</option>
+            <option value="до 1 часа">до 1 часа</option>
+            <option value="1–3 часа">1–3 часа</option>
+            <option value="4–5 часов">4–5 часов</option>
+            <option value="5+ часов">5+ часов</option>
+          </select>
+        </div>
+        <div class="field"><label for="qa2">Какая рутинная задача бесит больше всего?</label>
+          <textarea id="qa2" name="qa2_main_routine" placeholder="Например: вручную переносить заявки из мессенджеров в таблицу…"></textarea></div>
+        <div class="field"><label for="qa3">Через сколько каналов общаетесь с клиентами?</label>
+          <input id="qa3" type="text" name="qa3_channels" placeholder="мессенджеры, почта, звонки, Telegram…"></div>
+        <div class="field"><label for="qa4">Сколько человек в команде, не считая вас?</label>
+          <input id="qa4" type="number" min="0" name="qa4_team_size" placeholder="0"></div>
+        <div class="field"><label for="qa5">Какие инструменты используете сейчас?</label>
+          <select id="qa5" name="qa5_tools">
+            <option value="">Выберите вариант…</option>
+            <option value="Excel">Excel</option>
+            <option value="CRM">CRM</option>
+            <option value="блокнот">Блокнот / на бумаге</option>
+            <option value="ничего">Ничего</option>
+          </select></div>
+      </div>
+
+      <!-- MANUFACTURING (Авто-Пилорама) -->
+      <div class="niche-fields" data-niche="manufacturing">
+        <div class="field"><label for="qm1">Сколько номенклатурных позиций в производстве?</label>
+          <input id="qm1" type="text" name="qm1_nomenclature" placeholder="например, 250"></div>
+        <div class="field"><label for="qm2">Где сейчас ведётся учёт остатков?</label>
+          <select id="qm2" name="qm2_accounting">
+            <option value="">— выберите —</option>
+            <option value="1С">1С</option><option value="Excel">Excel</option>
+            <option value="в голове">«В голове» / на бумаге</option>
+            <option value="собственная CRM">Своя CRM/ERP</option></select></div>
+        <div class="field"><label for="qm3">Сколько часов в неделю уходит на свод остатков и заказ материалов?</label>
+          <input id="qm3" type="text" name="qm3_hours_per_week" placeholder="например, 8"></div>
+        <div class="field"><label for="qm4">Бывают ли срывы сроков из-за нехватки материала в цехе?</label>
+          <select id="qm4" name="qm4_deadlines_slip">
+            <option value="">— выберите —</option>
+            <option value="да">Да, регулярно</option><option value="иногда">Иногда</option>
+            <option value="нет">Нет, всё планируем заранее</option></select></div>
+        <div class="field"><label for="qm5">Какая CRM/ERP сейчас используется?</label>
+          <input id="qm5" type="text" name="qm5_crm_erp" placeholder="название или «нет»"></div>
+      </div>
+
+      <!-- LEGAL (Авто-Юрист) -->
+      <div class="niche-fields" data-niche="legal">
+        <div class="field"><label for="ql1">Сколько договоров/актов в месяц готовите?</label>
+          <input id="ql1" type="text" name="ql1_docs_per_month" placeholder="например, 60"></div>
+        <div class="field"><label for="ql2">Сколько юристов/помощников работает с документами?</label>
+          <input id="ql2" type="text" name="ql2_lawyers" placeholder="например, 3"></div>
+        <div class="field"><label for="ql3">Сколько минут в среднем уходит на один типовой договор?</label>
+          <input id="ql3" type="text" name="ql3_minutes_per_doc" placeholder="например, 45"></div>
+        <div class="field"><label for="ql4">Какая система документооборота используется?</label>
+          <select id="ql4" name="ql4_doc_system">
+            <option value="">— выберите —</option>
+            <option value="1С-Офис">1С-Документооборот</option>
+            <option value="ЭДО">ЭДО (Контур / СБИС / Диадок)</option>
+            <option value="Битрикс">Битрикс</option>
+            <option value="нет">Нет, всё руками</option></select></div>
+        <div class="field"><label for="ql5">Главная боль в работе с документами сейчас?</label>
+          <textarea id="ql5" name="ql5_main_pain" placeholder="одной-двумя фразами"></textarea></div>
+      </div>
+
+      <!-- WHOLESALE (Авто-Сейлз) -->
+      <div class="niche-fields" data-niche="wholesale">
+        <div class="field"><label for="qw1">Сколько входящих заявок/запросов КП в месяц?</label>
+          <input id="qw1" type="text" name="qw1_leads_per_month" placeholder="например, 120"></div>
+        <div class="field"><label for="qw2">Сколько менеджеров обрабатывает заявки?</label>
+          <input id="qw2" type="text" name="qw2_managers" placeholder="например, 4"></div>
+        <div class="field"><label for="qw3">Сколько минут уходит на одну квалификацию + КП?</label>
+          <input id="qw3" type="text" name="qw3_minutes_per_kp" placeholder="например, 90"></div>
+        <div class="field"><label for="qw4">Какая доля заявок остывает (не успеваете ответить)?</label>
+          <select id="qw4" name="qw4_cold_share">
+            <option value="">— выберите —</option>
+            <option value="0-10%">0-10%</option><option value="10-30%">10-30%</option>
+            <option value="30%+">Больше 30%</option><option value="не знаем">Не считали</option></select></div>
+        <div class="field"><label for="qw5">Какая CRM используется?</label>
+          <input id="qw5" type="text" name="qw5_crm" placeholder="Амо / Битрикс / нет / другая"></div>
+      </div>
+
+      <!-- SERVICES (Авто-Сервис) -->
+      <div class="niche-fields" data-niche="services">
+        <div class="field"><label for="qs1">Сколько клиентских обращений в день?</label>
+          <input id="qs1" type="text" name="qs1_requests_per_day" placeholder="например, 20"></div>
+        <div class="field"><label for="qs2">Где ведётся запись?</label>
+          <select id="qs2" name="qs2_booking">
+            <option value="">— выберите —</option>
+            <option value="блокнот">Блокнот / тетрадь</option><option value="CRM">CRM</option>
+            <option value="Yclients">Yclients / похожий сервис</option>
+            <option value="Инста">Мессенджеры / директ</option></select></div>
+        <div class="field"><label for="qs3">Сколько времени админ тратит на звонки «когда будет готово»?</label>
+          <input id="qs3" type="text" name="qs3_admin_call_time" placeholder="часов в неделю"></div>
+        <div class="field"><label for="qs4">Работаете ли с повторными клиентами (и напоминаниями)?</label>
+          <select id="qs4" name="qs4_repeat_clients">
+            <option value="">— выберите —</option>
+            <option value="да">Да, и с напоминаниями</option>
+            <option value="да без напоминаний">Да, но без напоминаний</option>
+            <option value="нет">Нет, разовые клиенты</option></select></div>
+        <div class="field"><label for="qs5">Какая CRM/система записи сейчас?</label>
+          <input id="qs5" type="text" name="qs5_booking_system" placeholder="название или «нет»"></div>
+      </div>
+
+      <!-- SELLER (Авто-Селлер) -->
+      <div class="niche-fields" data-niche="seller">
+        <div class="field"><label for="qsl1">На каких маркетплейсах продаёте?</label>
+          <input id="qsl1" type="text" name="qsl1_marketplaces" placeholder="Wildberries / Ozon / Яндекс.Маркет / несколько"></div>
+        <div class="field"><label for="qsl2">Сколько активных карточек товаров?</label>
+          <input id="qsl2" type="text" name="qsl2_card_count" placeholder="например, 150"></div>
+        <div class="field"><label for="qsl3">Как сейчас следите за ценами конкурентов?</label>
+          <select id="qsl3" name="qsl3_price_check">
+            <option value="">— выберите —</option>
+            <option value="вручную">Вручную</option><option value="через сервис">Через сервис</option>
+            <option value="никак">Никак</option></select></div>
+        <div class="field"><label for="qsl4">Как часто теряете первые места в выдаче из-за цены?</label>
+          <select id="qsl4" name="qsl4_lost_positions">
+            <option value="">— выберите —</option>
+            <option value="ежедневно">Ежедневно</option><option value="иногда">Иногда</option>
+            <option value="не отслеживаю">Не отслеживаю</option></select></div>
+        <div class="field"><label for="qsl5">Какой оборот на маркетплейсах в месяц?</label>
+          <input id="qsl5" type="text" name="qsl5_revenue_mp" placeholder="например, 2 000 000 ₽"></div>
+      </div>
+
+      <div class="field">
+        <label for="email">Email для плана *</label>
+        <input id="email" type="email" name="email" required placeholder="you@company.ru">
+      </div>
+      <div class="field">
+        <label for="inn">ИНН (если есть)</label>
+        <input id="inn" type="text" name="inn" inputmode="numeric" placeholder="ускорит расчёт">
+        <div class="hint">Если укажете — подготовим персональный расчёт быстрее.</div>
+      </div>
+
+      <button class="btn btn-primary" type="submit" style="width:100%;">Получить разбор и ТЗ</button>
+      <div class="form-msg err" id="auditErr">Что-то пошло не так. Попробуйте ещё раз или напишите мне на почту.</div>
+      <div class="form-msg ok" id="auditOk">Спасибо за ответы! Разберём их и пришлём расчёт и план на вашу почту.</div>
+    </form>
+  </div>
+
+  <script src="assets/form-audit.js?v=1"></script>
+</body>
+</html>
