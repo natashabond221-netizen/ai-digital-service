@@ -76,3 +76,17 @@ def test_persist_plan_writes_rows_and_returns_ids():
     out = pn.persist_plan_node(
         _pstate(topics=["A", "B"]), session_factory=_factory_rows([]))
     assert len(out["plan_ids"]) == 2
+
+
+# --- сборка графа Планёра ---
+from backend.agents.content.factory import planner_graph
+
+
+def test_planner_run_end_to_end():
+    router = AsyncMock()
+    router.acomplete.return_value = "1. Напоминание о ТО\n2. Учёт остатков"
+    out = asyncio.run(planner_graph.run(
+        niche="sto", router=router, session_factory=_factory_rows([])))
+    assert out["niche"] == "sto"
+    assert out["topics"] == ["Напоминание о ТО", "Учёт остатков"]
+    assert len(out["plan_ids"]) == 2
