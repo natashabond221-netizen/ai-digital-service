@@ -31,14 +31,15 @@
 
 - `backend/db/models.py` (modify) — новая модель `Storyboard`.
 - `alembic/versions/20260706_1200_storyboards.py` (create) — миграция таблицы `storyboards`.
-- `backend/agents/content/factory/media_config.py` (create) — константы моделей/таймингов/путей B2a.
+- `backend/agents/content/factory/media_config.py` (create) — константы моделей/таймингов/путей B2a (доказанные контракты).
+- `backend/agents/content/factory/media_clients.py` (create) — upload файлов (redpandaai) + Suno (/api/v1/generate); контракты, не ложащиеся на KieClient.
 - `backend/agents/content/factory/storyboard_repo.py` (create) — persist/load раскадровки (JSONB round-trip).
 - `backend/agents/content/factory/production_nodes.py` (modify) — добавить `persist_storyboard_node` (довесок к B1).
 - `backend/agents/content/factory/media_state.py` (create) — `GeneratorState` (расширение под медиа-поля).
 - `backend/agents/content/factory/media_nodes.py` (create) — 6 узлов B2a (load_storyboard + 5 медиа).
 - `backend/agents/content/factory/ffmpeg_util.py` (create) — извлечение last-frame (continuity).
 - `backend/agents/content/factory/generator_graph.py` (create) — сборка графа B2a + `run()`.
-- Тесты: `tests/test_b2a_storyboard_repo.py`, `tests/test_b2a_media_nodes.py`, `tests/test_b2a_generator.py`.
+- Тесты: `tests/test_b2a_storyboard_repo.py`, `tests/test_b2a_media_clients.py`, `tests/test_b2a_media_nodes.py`, `tests/test_b2a_generator.py`.
 
 ---
 
@@ -483,7 +484,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 - Test: `tests/test_b2a_media_nodes.py` (только константы в этой задаче)
 
 **Interfaces:**
-- Produces (константы): `KIE_BASE_URL`, `KIE_REF_MODEL`, `KIE_SCENE_FRAME_MODEL`, `KIE_AVATAR_MODEL`, `KIE_MUSIC_MODEL`, `TTS_MODEL`, `TTS_VOICE`, тайминги `*_MAX_WAIT`/`*_POLL`, `MEDIA_DIR`.
+- Produces (константы): `KIE_BASE_URL`, `KIE_REF_MODEL`, `KIE_SCENE_FRAME_MODEL`, `KIE_AVATAR_MODEL`, `TTS_MODEL`, `TTS_VOICE`, `TTS_LANGUAGE`, `SUNO_MODEL`, `SUNO_CALLBACK_URL`, `DOWNLOAD_UA`, тайминги `*_MAX_WAIT`/`*_POLL`, `MEDIA_DIR`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -494,8 +495,19 @@ from backend.agents.content.factory import media_config as mc
 
 def test_media_config_has_models():
     for name in ("KIE_REF_MODEL", "KIE_SCENE_FRAME_MODEL", "KIE_AVATAR_MODEL",
-                 "KIE_MUSIC_MODEL", "TTS_MODEL"):
+                 "TTS_MODEL", "SUNO_MODEL"):
         assert isinstance(getattr(mc, name), str) and getattr(mc, name)
+
+
+def test_tts_contract_constants():
+    # доказанный контракт ElevenLabs: dialogue-модель + конкретный voice_id + язык
+    assert mc.TTS_MODEL == "elevenlabs/text-to-dialogue-v3"
+    assert mc.TTS_VOICE != "default" and mc.TTS_VOICE
+    assert mc.TTS_LANGUAGE == "ru"
+
+
+def test_suno_needs_callback():
+    assert mc.SUNO_CALLBACK_URL.startswith("http")
 
 
 def test_media_dir_is_path():
@@ -512,11 +524,11 @@ Expected: FAIL — `ModuleNotFoundError: ...factory.media_config`
 
 ```python
 # backend/agents/content/factory/media_config.py
-"""Константы медиа-генерации B2a (модели KIE, TTS, тайминги, пути).
+"""Константы медиа-генерации B2a (модели KIE, TTS, Suno, тайминги, пути).
 
-Провайдеры/модели — параметры, не хардкод логики. Идентификаторы KIE-моделей
-уточняются на kie.ai/market (market 403'ит из автоматики — проверить перед
-первым прогоном музыки/аватара).
+Провайдеры/модели — параметры, не хардкод логики. Идентификаторы и input-контракты
+ДОКАЗАНЫ ручной R&D-сессией 2026-07-02 (см. память project_content_video_grok_pipeline
+и media/reels_demo/) — НЕ угаданы. Менять только сверившись с реальным прогоном.
 """
 from __future__ import annotations
 
@@ -524,15 +536,24 @@ from pathlib import Path
 
 KIE_BASE_URL = "https://api.kie.ai"
 
-# KIE-модели (идентификаторы уточнить на kie.ai/market перед прогоном)
-KIE_REF_MODEL = "google/nano-banana"            # «паспортное фото» каста
-KIE_SCENE_FRAME_MODEL = "google/nano-banana-pro"  # герой в обстановке
-KIE_AVATAR_MODEL = "kling/ai-avatar-standard"   # говорящая сцена (image+audio)
-KIE_MUSIC_MODEL = "suno/v4"                      # фон-музыка (УТОЧНИТЬ на market!)
+# KIE jobs-модели (createTask), контракты доказаны в R&D 2026-07-02
+KIE_REF_MODEL = "google/nano-banana"            # «паспортное фото» каста (text→image)
+KIE_SCENE_FRAME_MODEL = "nano-banana-pro"       # герой в обстановке (image→image)
+KIE_AVATAR_MODEL = "kling/ai-avatar-standard"   # говорящая сцена (image_url+audio_url)
 
-# TTS (озвучка реплик)
-TTS_MODEL = "elevenlabs/tts-multilingual-v2"
-TTS_VOICE = "default"
+# ElevenLabs TTS: модель text-to-dialogue-v3, input = dialogue-МАССИВ + language_code
+# (НЕ tts-multilingual-v2, НЕ {"text","voice"} — доказано, иначе 422)
+TTS_MODEL = "elevenlabs/text-to-dialogue-v3"
+TTS_VOICE = "EkK5I93UQWFDigLMpZcX"              # конкретный voice_id (НЕ "default")
+TTS_LANGUAGE = "ru"
+
+# Suno: ОТДЕЛЬНЫЙ эндпоинт /api/v1/generate (НЕ jobs/createTask), нужен callBackUrl
+# (см. media_clients.generate_music_suno). model=V4, результат в sunoData[].audioUrl.
+SUNO_MODEL = "V4"
+SUNO_CALLBACK_URL = "https://api.aidigitalservice.ru/webhooks/suno-noop"  # заглушка (реальный вебхук не нужен, тянем polling'ом)
+
+# Скачивание с CDN KIE (aiquickdraw/redpandaai) требует User-Agent, иначе 403
+DOWNLOAD_UA = "Mozilla/5.0 (compatible; AiDigitalService/1.0)"
 
 # Тайминги polling (сек)
 REF_MAX_WAIT = 60
@@ -561,14 +582,225 @@ Expected: PASS (2 passed)
 
 ```bash
 git add backend/agents/content/factory/media_config.py tests/test_b2a_media_nodes.py
-git commit -m "feat(content-factory): конфиг медиа-моделей B2a (KIE/TTS/тайминги)
+git commit -m "feat(content-factory): конфиг медиа-моделей B2a (KIE/TTS/Suno, доказанные контракты)
 
 Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 ```
 
 ---
 
-## Task 5: `GeneratorState` + ffmpeg last-frame util
+## Task 5: media_clients.py — upload файлов + Suno (иные хосты/эндпоинты)
+
+**Files:**
+- Create: `backend/agents/content/factory/media_clients.py`
+- Test: `tests/test_b2a_media_clients.py`
+
+**Interfaces:**
+- Produces:
+  - `async def upload_file(path: str, *, base=UPLOAD_URL) -> str` — грузит локальный файл на `kieai.redpandaai.co/api/file-stream-upload` (multipart), возвращает публичный `downloadUrl`. Kling Avatar и Nano Pro image-to-image требуют ПУБЛИЧНЫЕ URL, локальный путь не примут.
+  - `async def generate_music_suno(prompt: str, *, callback_url, model, max_wait, poll_interval) -> str` — Suno на `/api/v1/generate` (НЕ jobs/createTask): POST с `callBackUrl`/`customMode:false`/`instrumental:true`/`model`, затем polling `/api/v1/generate/record-info`, результат в `data.response.sunoData[0].audioUrl`.
+
+> **Почему отдельный модуль (не KieClient):** upload живёт на другом хосте (`redpandaai.co`), Suno — на другом эндпоинте (`/api/v1/generate`) с другим форматом ответа (`sunoData[].audioUrl`, не `resultUrls`). Впихивать три несовместимых контракта в «тупой» KieClient — против CLAUDE.md «модульность» + «хирургические изменения» (KieClient используют другие агенты). Каждая функция здесь «тупая» по СВОЕМУ контракту.
+
+- [ ] **Step 1: Write the failing test**
+
+```python
+# tests/test_b2a_media_clients.py
+import asyncio
+import httpx
+import pytest
+from backend.agents.content.factory import media_clients as mc
+
+
+def _mock_transport(handler):
+    return httpx.MockTransport(handler)
+
+
+def test_upload_returns_download_url(tmp_path, monkeypatch):
+    f = tmp_path / "a.png"
+    f.write_bytes(b"x")
+
+    def handler(request):
+        assert "file-stream-upload" in str(request.url)
+        return httpx.Response(200, json={"data": {"downloadUrl": "https://cdn/x.png"}})
+
+    monkeypatch.setattr(mc, "_transport_for_test", _mock_transport(handler))
+    url = asyncio.run(mc.upload_file(str(f)))
+    assert url == "https://cdn/x.png"
+
+
+def test_suno_polls_until_audio(monkeypatch):
+    calls = {"n": 0}
+
+    def handler(request):
+        if request.url.path.endswith("/generate") and request.method == "POST":
+            return httpx.Response(200, json={"data": {"taskId": "T1"}})
+        calls["n"] += 1
+        if calls["n"] < 2:
+            return httpx.Response(200, json={"data": {"status": "PENDING"}})
+        return httpx.Response(200, json={"data": {"response": {
+            "sunoData": [{"audioUrl": "https://cdn/music.mp3"}]}, "status": "SUCCESS"}})
+
+    monkeypatch.setattr(mc, "_transport_for_test", _mock_transport(handler))
+    url = asyncio.run(mc.generate_music_suno(
+        "epic", callback_url="https://noop", model="V4",
+        max_wait=10, poll_interval=0))
+    assert url == "https://cdn/music.mp3"
+
+
+def test_suno_raises_on_fail(monkeypatch):
+    def handler(request):
+        if request.method == "POST":
+            return httpx.Response(200, json={"data": {"taskId": "T1"}})
+        return httpx.Response(200, json={"data": {"status": "FAILED"}})
+
+    monkeypatch.setattr(mc, "_transport_for_test", _mock_transport(handler))
+    with pytest.raises(mc.MediaClientError):
+        asyncio.run(mc.generate_music_suno(
+            "x", callback_url="https://noop", model="V4",
+            max_wait=10, poll_interval=0))
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `.venv/bin/pytest tests/test_b2a_media_clients.py -v`
+Expected: FAIL — `ModuleNotFoundError: ...factory.media_clients`
+
+- [ ] **Step 3: Создать media_clients.py**
+
+```python
+# backend/agents/content/factory/media_clients.py
+"""Клиенты медиа-API B2a, чей контракт НЕ ложится на общий KieClient.
+
+- upload_file: файловый хост kieai.redpandaai.co (публичный URL для Kling/Nano Pro).
+- generate_music_suno: Suno на /api/v1/generate (иной эндпоинт, sunoData[].audioUrl).
+Оба берут ключ из KIE_API_KEY. Контракты доказаны R&D 2026-07-02.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from pathlib import Path
+
+import httpx
+from loguru import logger
+
+UPLOAD_URL = "https://kieai.redpandaai.co/api/file-stream-upload"
+SUNO_GENERATE_URL = "https://api.kie.ai/api/v1/generate"
+SUNO_RECORD_URL = "https://api.kie.ai/api/v1/generate/record-info"
+
+# подменяется в тестах на httpx.MockTransport; None → реальная сеть
+_transport_for_test: httpx.MockTransport | None = None
+
+
+class MediaClientError(Exception):
+    """Сбой upload или Suno-генерации."""
+
+
+def _client(timeout: float = 120.0) -> httpx.AsyncClient:
+    key = os.environ.get("KIE_API_KEY", "")
+    kwargs = {"timeout": timeout, "headers": {"Authorization": f"Bearer {key}"}}
+    if _transport_for_test is not None:
+        kwargs["transport"] = _transport_for_test
+    return httpx.AsyncClient(**kwargs)
+
+
+async def upload_file(path: str, *, base: str = UPLOAD_URL) -> str:
+    """Грузит локальный файл, возвращает публичный downloadUrl.
+
+    Args:
+        path: путь к локальному файлу (png/mp3).
+        base: URL файлового хоста (по умолчанию redpandaai).
+
+    Returns:
+        Публичный URL загруженного файла.
+
+    Raises:
+        MediaClientError: файл не найден, сетевой сбой, нет downloadUrl.
+    """
+    p = Path(path)
+    if not p.exists():
+        raise MediaClientError(f"upload: файла нет {path}")
+    try:
+        async with _client() as c:
+            with p.open("rb") as fh:
+                r = await c.post(base, files={"file": (p.name, fh)})
+            r.raise_for_status()
+            url = ((r.json() or {}).get("data") or {}).get("downloadUrl")
+    except httpx.HTTPError as e:
+        raise MediaClientError(f"upload failed: {e}") from e
+    if not url:
+        raise MediaClientError(f"upload: нет downloadUrl в ответе {r.text[:200]}")
+    logger.info("uploaded {} → {}", p.name, url)
+    return url
+
+
+async def generate_music_suno(
+    prompt: str, *, callback_url: str, model: str,
+    max_wait: int, poll_interval: int,
+) -> str:
+    """Генерит фон-музыку через Suno (/api/v1/generate) + polling record-info.
+
+    Args:
+        prompt: текстовый промпт музыки.
+        callback_url: обязательная заглушка callBackUrl (без неё 422).
+        model: версия Suno (например "V4").
+        max_wait: максимум секунд ожидания.
+        poll_interval: пауза между опросами.
+
+    Returns:
+        URL готового аудио (sunoData[0].audioUrl).
+
+    Raises:
+        MediaClientError: задача упала, таймаут, сетевой сбой, кривой ответ.
+    """
+    body = {"prompt": prompt, "customMode": False, "instrumental": True,
+            "model": model, "callBackUrl": callback_url}
+    try:
+        async with _client() as c:
+            r = await c.post(SUNO_GENERATE_URL, json=body)
+            r.raise_for_status()
+            task_id = ((r.json() or {}).get("data") or {}).get("taskId")
+            if not task_id:
+                raise MediaClientError(f"suno no taskId: {r.text[:200]}")
+            start = time.monotonic()
+            while True:
+                if time.monotonic() - start > max_wait:
+                    raise MediaClientError(f"suno {task_id} timeout {max_wait}s")
+                rr = await c.get(SUNO_RECORD_URL, params={"taskId": task_id})
+                rr.raise_for_status()
+                data = (rr.json() or {}).get("data") or {}
+                status = data.get("status")
+                if status in ("SUCCESS", "FIRST_SUCCESS"):
+                    items = ((data.get("response") or {}).get("sunoData") or [])
+                    if items and items[0].get("audioUrl"):
+                        return items[0]["audioUrl"]
+                    raise MediaClientError("suno success but no audioUrl")
+                if status in ("FAILED", "CREATE_TASK_FAILED", "SENSITIVE_WORD_ERROR"):
+                    raise MediaClientError(f"suno failed: {status}")
+                await asyncio.sleep(poll_interval)
+    except httpx.HTTPError as e:
+        raise MediaClientError(f"suno http error: {e}") from e
+```
+
+- [ ] **Step 4: Run test to verify it passes**
+
+Run: `.venv/bin/pytest tests/test_b2a_media_clients.py -v`
+Expected: PASS (3 passed)
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add backend/agents/content/factory/media_clients.py tests/test_b2a_media_clients.py
+git commit -m "feat(content-factory): media_clients — upload файлов + Suno (иные хосты)
+
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
+```
+
+---
+
+## Task 6: `GeneratorState` + ffmpeg last-frame util
 
 **Files:**
 - Create: `backend/agents/content/factory/media_state.py`
@@ -697,7 +929,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 ---
 
-## Task 6: Узлы load_storyboard + generate_voices
+## Task 7: Узлы load_storyboard + generate_voices
 
 **Files:**
 - Create: `backend/agents/content/factory/media_nodes.py`
@@ -814,9 +1046,15 @@ from backend.db.session import get_session
 
 
 async def _download(url: str, dest: Path) -> None:
-    """Скачивает файл по URL в dest (per-call httpx, паттерн контентщика)."""
+    """Скачивает файл по URL в dest (per-call httpx, паттерн контентщика).
+
+    ВАЖНО: CDN KIE (aiquickdraw/redpandaai) отдаёт 403 без User-Agent — доказано
+    в R&D 2026-07-02. Заголовок обязателен.
+    """
     dest.parent.mkdir(parents=True, exist_ok=True)
-    async with httpx.AsyncClient(timeout=120.0) as c:
+    async with httpx.AsyncClient(
+        timeout=120.0, headers={"User-Agent": cfg.DOWNLOAD_UA}
+    ) as c:
         r = await c.get(url)
         r.raise_for_status()
         dest.write_bytes(r.content)
@@ -871,9 +1109,12 @@ async def generate_voices_node(state: GeneratorState, *, client) -> dict:
             voices.append({"index": sc.index, "path": None})
             continue
         try:
+            # ElevenLabs text-to-dialogue-v3: input = dialogue-МАССИВ + язык
+            # (доказано R&D; {"text","voice"} даёт 422)
             url, _ = await client.create_and_wait(
                 model=cfg.TTS_MODEL,
-                input={"text": sc.dialogue, "voice": cfg.TTS_VOICE},
+                input={"dialogue": [{"text": sc.dialogue, "voice": cfg.TTS_VOICE}],
+                       "language_code": cfg.TTS_LANGUAGE},
                 max_wait=cfg.VOICE_MAX_WAIT, poll_interval=cfg.VOICE_POLL)
             dest = cfg.MEDIA_DIR / state["niche"] / f"voice_{sc.index}.mp3"
             await _download(url, dest)
@@ -901,7 +1142,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 ---
 
-## Task 7: Узлы ensure_ref_frames + generate_scene_frames
+## Task 8: Узлы ensure_ref_frames + generate_scene_frames
 
 **Files:**
 - Modify: `backend/agents/content/factory/media_nodes.py` (добавить 2 узла)
@@ -944,10 +1185,25 @@ def test_scene_frames_only_talking_scenes(monkeypatch):
     client = AsyncMock()
     client.create_and_wait.return_value = ("http://x/frame.png", "t-f")
     monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/ref.png"))
     out = asyncio.run(mn.generate_scene_frames_node(
         _gstate(brief=brief, ref_frames={"мастер": "/tmp/ref.png"}), client=client))
     framed = [f for f in out["scene_frames"] if f["path"]]
     assert len(framed) == 1 and framed[0]["index"] == 0  # только говорящая
+
+
+def test_scene_frames_prompt_keeps_face(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/frame.png", "t-f")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/ref.png"))
+    asyncio.run(mn.generate_scene_frames_node(
+        _gstate(brief=brief, ref_frames={"мастер": "/tmp/ref.png"}), client=client))
+    prompt = client.create_and_wait.call_args.kwargs["input"]["prompt"]
+    assert "лицо" in prompt.lower()  # инструкция сохранить лицо обязательна
+    # референс загружен как публичный URL, а не локальный путь
+    assert client.create_and_wait.call_args.kwargs["input"]["image_url"] == "https://cdn/ref.png"
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -962,6 +1218,7 @@ Expected: FAIL — `AttributeError: ... has no attribute 'ensure_ref_frames_node
 import uuid
 from sqlalchemy import select
 from backend.db.models import ContentHero
+from backend.agents.content.factory.media_clients import upload_file
 ```
 
 Добавить узлы:
@@ -1037,10 +1294,17 @@ async def generate_scene_frames_node(state: GeneratorState, *, client) -> dict:
         role = sc.cast_in_scene[0] if sc.cast_in_scene else None
         ref = ref_frames.get(role) if role else None
         try:
-            input_payload = {"prompt": f"{brief.world}. {sc.visual_desc}",
-                             "aspect_ratio": "9:16", "output_format": "png"}
+            # Nano Pro image-to-image: промпт ОБЯЗАН требовать сохранение лица
+            # с референса (доказано R&D — иначе герой «плывёт» между сценами).
+            # Реквизит по visual_desc; общий props_invariant — в бэклоге.
+            prompt = (f"Тот же самый человек с референс-фото, сохрани лицо и "
+                      f"внешность без изменений. Обстановка: {brief.world}. "
+                      f"В кадре: {sc.visual_desc}. Вертикальный кадр 9:16.")
+            input_payload = {"prompt": prompt, "aspect_ratio": "9:16",
+                             "output_format": "png"}
             if ref:
-                input_payload["image_url"] = ref
+                # image-to-image требует ПУБЛИЧНЫЙ URL, локальный путь не примут
+                input_payload["image_url"] = await upload_file(ref)
             url, _ = await client.create_and_wait(
                 model=cfg.KIE_SCENE_FRAME_MODEL, input=input_payload,
                 max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
@@ -1070,17 +1334,17 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 ---
 
-## Task 8: Узлы generate_videos (развилка) + generate_music
+## Task 9: Узлы generate_videos (развилка) + generate_music
 
 **Files:**
 - Modify: `backend/agents/content/factory/media_nodes.py` (добавить 2 узла)
 - Test: `tests/test_b2a_media_nodes.py` (дополнить)
 
 **Interfaces:**
-- Consumes: `GeneratorState`, `KieClient`, `media_config`, `extract_last_frame` (Task 5).
+- Consumes: `GeneratorState`, `KieClient`, `media_config`, `extract_last_frame` (Task 6), `upload_file` (Task 5), `generate_music_suno` (Task 5).
 - Produces:
-  - `async def generate_videos_node(state, *, client) -> dict` — развилка по dialogue: говорящая→Kling Avatar (scene_frame+voice), немая→text-to-video (muted); continuity→last-frame; graceful посценно.
-  - `async def generate_music_node(state, *, client) -> dict` — фон-музыка (Suno); graceful.
+  - `async def generate_videos_node(state, *, client) -> dict` — развилка по dialogue: говорящая→Kling Avatar (upload scene_frame+voice → публичные URL), немая→text-to-video (muted); continuity→last-frame ТОЛЬКО между немыми; graceful посценно.
+  - `async def generate_music_node(state) -> dict` — фон-музыка через `generate_music_suno` (без client-параметра, Suno на своём эндпоинте); graceful.
 
 - [ ] **Step 1: Write the failing test (дополнить)**
 
@@ -1095,15 +1359,18 @@ def test_videos_talking_uses_avatar(monkeypatch):
     client = AsyncMock()
     client.create_and_wait.return_value = ("http://x/v0.mp4", "t0")
     monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(side_effect=[
+        "https://cdn/f0.png", "https://cdn/voice0.mp3"]))
     st = _gstate(brief=brief, scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
                  scene_voices=[{"index": 0, "path": "/tmp/voice0.mp3"}])
     out = asyncio.run(mn.generate_videos_node(st, client=client))
     v0 = _index(out["scene_videos"], 0)
     assert v0["path"] and v0["muted"] is False   # avatar-клип со звуком
-    # проверяем, что вызван avatar-модель с image+audio
+    # avatar-модель с ПУБЛИЧНЫМИ url image+audio
     call = client.create_and_wait.call_args
     assert call.kwargs["model"] == mn.cfg.KIE_AVATAR_MODEL
-    assert "image_url" in call.kwargs["input"] and "audio_url" in call.kwargs["input"]
+    assert call.kwargs["input"]["image_url"] == "https://cdn/f0.png"
+    assert call.kwargs["input"]["audio_url"] == "https://cdn/voice0.mp3"
 
 
 def test_videos_silent_uses_text_to_video(monkeypatch):
@@ -1124,6 +1391,7 @@ def test_videos_graceful_on_failure(monkeypatch):
     brief = _brief([_scene(0, dialogue="Привет")])
     client = AsyncMock()
     client.create_and_wait.side_effect = RuntimeError("kie 500")
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/x"))
     st = _gstate(brief=brief, scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
                  scene_voices=[{"index": 0, "path": "/tmp/voice0.mp3"}])
     out = asyncio.run(mn.generate_videos_node(st, client=client))
@@ -1132,11 +1400,13 @@ def test_videos_graceful_on_failure(monkeypatch):
     assert any("video" in e.lower() for e in out["errors"])
 
 
-def test_videos_continuity_extracts_last_frame(monkeypatch):
+def test_videos_continuity_only_between_silent(monkeypatch):
+    # обе сцены немые → continuity работает; last-frame извлекается у сцены 0
     brief = _brief([_scene(0, dialogue=None), _scene(1, dialogue=None)])
     client = AsyncMock()
     client.create_and_wait.return_value = ("http://x/v.mp4", "t")
     monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/last.png"))
     called = {}
     def _fake_extract(video, dest):
         called["hit"] = True
@@ -1149,21 +1419,41 @@ def test_videos_continuity_extracts_last_frame(monkeypatch):
     assert called.get("hit")  # для continuity-сцены извлекли last-frame
 
 
+def test_videos_no_continuity_across_class_boundary(monkeypatch):
+    # говорящая (0) → немая continuity (1): last-frame НЕ берётся из avatar-лица
+    brief = _brief([_scene(0, dialogue="Привет"), _scene(1, dialogue=None)])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/v.mp4", "t")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/x"))
+    called = {}
+    monkeypatch.setattr(mn, "extract_last_frame",
+                        lambda v, d: called.setdefault("hit", True))
+    st = _gstate(brief=brief, video_provider="veo",
+                 scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
+                 scene_voices=[{"index": 0, "path": "/tmp/v0.mp3"}],
+                 scene_prompts=[
+                     {"index": 0, "provider_prompt": "P0", "is_continuity": False},
+                     {"index": 1, "provider_prompt": "P1", "is_continuity": True}])
+    asyncio.run(mn.generate_videos_node(st, client=client))
+    assert "hit" not in called  # avatar-сцена сбросила prev_silent_path
+
+
 def test_music_graceful(monkeypatch):
     brief = _brief([_scene(0)])
-    client = AsyncMock()
-    client.create_and_wait.side_effect = RuntimeError("suno down")
-    out = asyncio.run(mn.generate_music_node(_gstate(brief=brief), client=client))
+    monkeypatch.setattr(mn, "generate_music_suno",
+                        AsyncMock(side_effect=RuntimeError("suno down")))
+    out = asyncio.run(mn.generate_music_node(_gstate(brief=brief)))
     assert out["music_path"] is None
     assert any("music" in e.lower() for e in out["errors"])
 
 
 def test_music_success(monkeypatch):
     brief = _brief([_scene(0)])
-    client = AsyncMock()
-    client.create_and_wait.return_value = ("http://x/music.mp3", "t-m")
+    monkeypatch.setattr(mn, "generate_music_suno",
+                        AsyncMock(return_value="http://x/music.mp3"))
     monkeypatch.setattr(mn, "_download", AsyncMock())
-    out = asyncio.run(mn.generate_music_node(_gstate(brief=brief), client=client))
+    out = asyncio.run(mn.generate_music_node(_gstate(brief=brief)))
     assert out["music_path"]
 ```
 
@@ -1177,6 +1467,8 @@ Expected: FAIL — узлы не найдены.
 Добавить импорт вверху:
 ```python
 from backend.agents.content.factory.ffmpeg_util import extract_last_frame
+from backend.agents.content.factory.media_clients import generate_music_suno
+# upload_file уже импортирован в Task 8
 ```
 
 Добавить узлы:
@@ -1192,9 +1484,9 @@ def _by_index(items: list[dict], index: int) -> dict | None:
 async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     """Видео сцен с развилкой по классу сцены. Graceful посценно.
 
-    Говорящая (dialogue): Kling Avatar (scene_frame + voice), звук вшит.
-    Немая: text-to-video из video_provider, muted; continuity → last-frame
-    предыдущего клипа как стартовый кадр (ViMax).
+    Говорящая (dialogue): Kling Avatar (публичные URL scene_frame + voice),
+    звук вшит. Немая: text-to-video из video_provider, muted; continuity →
+    last-frame предыдущей НЕМОЙ сцены как стартовый кадр (ViMax).
 
     Args:
         state: стейт (brief, scene_frames, scene_voices, scene_prompts).
@@ -1206,7 +1498,7 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     brief = state["brief"]
     errors = list(state["errors"])
     videos: list[dict] = []
-    prev_path: str | None = None
+    prev_silent_path: str | None = None   # last-frame берём ТОЛЬКО у немой сцены
     for sc in brief.scenes:
         talking = bool(sc.dialogue)
         try:
@@ -1215,28 +1507,37 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
                 voice = _by_index(state["scene_voices"], sc.index)
                 if not (frame and frame["path"] and voice and voice["path"]):
                     raise RuntimeError("нет scene_frame/voice для avatar-сцены")
+                # Kling Avatar требует ПУБЛИЧНЫЕ URL, не локальные пути
+                image_url = await upload_file(frame["path"])
+                audio_url = await upload_file(voice["path"])
                 url, task_id = await client.create_and_wait(
                     model=cfg.KIE_AVATAR_MODEL,
-                    input={"image_url": frame["path"], "audio_url": voice["path"]},
+                    input={"image_url": image_url, "audio_url": audio_url,
+                           "prompt": sc.motion or sc.visual_desc},
                     max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL)
                 muted = False
+                # говорящая сцена НЕ источник continuity для немых — сбрасываем
+                prev_silent_path = None
             else:
                 prompt_row = _by_index(state["scene_prompts"], sc.index) or {}
                 payload = {"prompt": prompt_row.get("provider_prompt", sc.visual_desc),
                            "aspect_ratio": "9:16"}
-                if prompt_row.get("is_continuity") and prev_path:
+                # continuity: last-frame берём только у ПРЕДЫДУЩЕЙ НЕМОЙ сцены
+                # (лицо из avatar-сцены как старт заезда машины = мусор)
+                if prompt_row.get("is_continuity") and prev_silent_path:
                     frame_dest = str(cfg.MEDIA_DIR / state["niche"]
                                      / f"lastframe_{sc.index}.png")
-                    last = extract_last_frame(prev_path, frame_dest)
+                    last = extract_last_frame(prev_silent_path, frame_dest)
                     if last:
-                        payload["image_url"] = last
+                        payload["image_url"] = await upload_file(last)
                 url, task_id = await client.create_and_wait(
                     model=state["video_provider"], input=payload,
                     max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL)
                 muted = True
             dest = cfg.MEDIA_DIR / state["niche"] / f"scene_{sc.index}.mp4"
             await _download(url, dest)
-            prev_path = str(dest)
+            if not talking:
+                prev_silent_path = str(dest)
             videos.append({"index": sc.index, "path": str(dest),
                            "task_id": task_id, "status": "ok", "muted": muted})
         except Exception as e:  # noqa: BLE001 — graceful по дизайну
@@ -1247,12 +1548,15 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     return {"scene_videos": videos, "errors": errors}
 
 
-async def generate_music_node(state: GeneratorState, *, client) -> dict:
-    """Фон-музыка под настроение ролика (Suno через KIE). Graceful.
+async def generate_music_node(state: GeneratorState) -> dict:
+    """Фон-музыка под настроение ролика (Suno, отдельный эндпоинт). Graceful.
+
+    Suno НЕ через KieClient (другой эндпоинт /api/v1/generate) — зовём
+    generate_music_suno из media_clients. Errors из state сохраняем (граф мёржит,
+    но при прямом вызове узла список остаётся полным).
 
     Args:
         state: стейт (brief.style_preset, niche).
-        client: KieClient.
 
     Returns:
         dict с music_path (или None) и errors.
@@ -1261,13 +1565,12 @@ async def generate_music_node(state: GeneratorState, *, client) -> dict:
     errors = list(state["errors"])
     try:
         prompt = f"Background music, {brief.style_preset} style, theme {state['niche']}"
-        url, _ = await client.create_and_wait(
-            model=cfg.KIE_MUSIC_MODEL,
-            input={"prompt": prompt, "instrumental": True},
+        url = await generate_music_suno(
+            prompt, callback_url=cfg.SUNO_CALLBACK_URL, model=cfg.SUNO_MODEL,
             max_wait=cfg.MUSIC_MAX_WAIT, poll_interval=cfg.MUSIC_POLL)
         dest = cfg.MEDIA_DIR / state["niche"] / "music.mp3"
         await _download(url, dest)
-        return {"music_path": str(dest)}
+        return {"music_path": str(dest), "errors": errors}
     except Exception as e:  # noqa: BLE001 — graceful по дизайну
         logger.warning("music failed: {}", e)
         errors.append(f"music: {e}")
@@ -1290,7 +1593,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 ---
 
-## Task 9: Сборка графа B2a + регистрация persist_storyboard в B1
+## Task 10: Сборка графа B2a + регистрация persist_storyboard в B1
 
 **Files:**
 - Create: `backend/agents/content/factory/generator_graph.py`
@@ -1329,6 +1632,9 @@ def test_b2a_run_end_to_end(monkeypatch):
         "subtitles_enabled": False, "brief": _brief(),
         "scene_prompts": [{"index": 0, "provider_prompt": "P", "is_continuity": False}]})
     monkeypatch.setattr(mn, "_download", AsyncMock())
+    # немая сцена → upload не зовётся; Suno мокаем (иной эндпоинт, не client)
+    monkeypatch.setattr(mn, "generate_music_suno",
+                        AsyncMock(return_value="http://x/music.mp3"))
     client = AsyncMock()
     client.create_and_wait.return_value = ("http://x/a.mp4", "t")
     out = asyncio.run(generator_graph.run(
@@ -1336,6 +1642,7 @@ def test_b2a_run_end_to_end(monkeypatch):
     assert out["storyboard_id"] == "sid-1"
     assert out["scene_videos"][0]["path"]      # видео собрано
     assert out["scene_videos"][0]["muted"] is True
+    assert out["music_path"]                    # Suno-музыка собрана
 
 
 def test_b1_graph_registers_persist_storyboard():
@@ -1396,7 +1703,7 @@ def _build_graph(*, client, session_factory):
     g.add_node("ensure_ref_frames", partial(nodes.ensure_ref_frames_node, client=client, session_factory=session_factory))
     g.add_node("generate_scene_frames", partial(nodes.generate_scene_frames_node, client=client))
     g.add_node("generate_videos", partial(nodes.generate_videos_node, client=client))
-    g.add_node("generate_music", partial(nodes.generate_music_node, client=client))
+    g.add_node("generate_music", nodes.generate_music_node)  # Suno внутри, без client
     g.set_entry_point("load_storyboard")
     g.add_edge("load_storyboard", "generate_voices")
     g.add_edge("generate_voices", "ensure_ref_frames")
@@ -1473,7 +1780,7 @@ Expected: PASS (2 passed)
 
 - [ ] **Step 6: Полный регресс фабрики (B1 фундамент + B1 + B2a)**
 
-Run: `.venv/bin/pytest tests/test_factory_schemas.py tests/test_factory_validation.py tests/test_factory_memory_models.py tests/test_factory_planner.py tests/test_factory_b1_schemas.py tests/test_factory_b1_validation.py tests/test_factory_prompt_engineer.py tests/test_factory_production.py tests/test_b2a_storyboard_repo.py tests/test_b2a_media_nodes.py tests/test_b2a_generator.py -v`
+Run: `.venv/bin/pytest tests/test_factory_schemas.py tests/test_factory_validation.py tests/test_factory_memory_models.py tests/test_factory_planner.py tests/test_factory_b1_schemas.py tests/test_factory_b1_validation.py tests/test_factory_prompt_engineer.py tests/test_factory_production.py tests/test_b2a_storyboard_repo.py tests/test_b2a_media_clients.py tests/test_b2a_media_nodes.py tests/test_b2a_generator.py -v`
 Expected: PASS (все — B1 не сломан правкой графа/стейта)
 
 - [ ] **Step 7: Commit**
