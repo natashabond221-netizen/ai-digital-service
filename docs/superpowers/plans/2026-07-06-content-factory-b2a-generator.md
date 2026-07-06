@@ -1155,6 +1155,8 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
   - `async def ensure_ref_frames_node(state, *, client, session_factory) -> dict` — «паспорт» каждого персонажа каста; graceful.
   - `async def generate_scene_frames_node(state, *, client) -> dict` — герой в обстановке для говорящих сцен; graceful.
 
+> **⚠️ Флаг реализатору (сверить на первом реальном прогоне, НЕ по памяти):** точный `input`-контракт Nano Banana / Nano Banana Pro на KIE в R&D-сессии 2026-07-02 использовал `image_input=[ref_url]` + `resolution:"1K"` (не обязательно `image_url` + `output_format:"png"`, как в псевдокоде ниже). Ключи `image_url`/`output_format` здесь — предположение под тесты (моки их не проверяют по значению). ПЕРВЫЙ реальный вызов может вернуть 422 — тогда свериться с рабочим кодом из `media/reels_demo/` и памятью `project_content_video_grok_pipeline`, поправить ключи в узле (тесты на моках останутся зелёными, т.к. проверяют факт вызова и наличие "лицо" в prompt, а не имена полей).
+
 - [ ] **Step 1: Write the failing test (дополнить)**
 
 ```python
