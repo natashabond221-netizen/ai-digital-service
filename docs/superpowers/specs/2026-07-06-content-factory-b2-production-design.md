@@ -83,7 +83,9 @@ storyboards
 ├ niche: str(64)
 ├ topic: text
 ├ plan_id: UUID | null          # ссылка на content_plan (откуда тема)
-├ provider: str(64)             # целевой провайдер сцен (grok | kling | seedance)
+├ video_provider: str(64)       # провайдер НЕМЫХ text-to-video сцен (veo | seedance).
+│                               # Говорящие сцены всегда идут через Kling Avatar —
+│                               # это поле их НЕ касается (иначе ловушка на реализации).
 ├ subtitles_enabled: bool
 ├ brief: JSONB                  # VideoBrief целиком (model_dump)
 ├ scene_prompts: JSONB          # список dict из engineer_all
@@ -97,8 +99,8 @@ storyboards
 сцен). `VideoBrief.model_validate(row.brief)` на входе B2a восстанавливает
 типизированный объект. Паттерн `content_drafts.kie_task_ids` (JSONB).
 
-**`provider`/`subtitles_enabled` продублированы в колонки** (хотя есть и внутри
-`brief`), чтобы B2a читал/фильтровал их без разворачивания JSONB.
+**`video_provider`/`subtitles_enabled` продублированы в колонки** (хотя есть и
+внутри `brief`), чтобы B2a читал/фильтровал их без разворачивания JSONB.
 
 **Кто что делает:**
 - `persist_storyboard` (B1): `INSERT status='draft'`, `brief=brief.model_dump()`,
@@ -153,7 +155,7 @@ draft_id: str | None
 
 **1. `load_storyboard_node`** (sync, БД) — читает approved-раскадровку (по
 `storyboard_id` или первую approved ниши), `model_validate → brief`,
-восстанавливает `scene_prompts`, `provider`, `subtitles_enabled`; переводит
+восстанавливает `scene_prompts`, `video_provider`, `subtitles_enabled`; переводит
 `approved→in_production`. **Фатал** если approved нет (нечего производить).
 
 **2. `generate_voices_node`** (async, TTS) — **первым из медиа**, т.к. голос —
@@ -195,7 +197,7 @@ draft_id: str | None
 **Модели/провайдеры — в конфиг, не хардкод** (CLAUDE.md): `KIE_REF_MODEL`
 (паспорт), `KIE_SCENE_FRAME_MODEL` (Nano Pro), `KIE_AVATAR_MODEL` (Kling),
 `KIE_MUSIC_MODEL` (Suno), TTS-провайдер/голос; text-to-video-модель немых сцен —
-из `storyboard.provider`.
+из `storyboard.video_provider`.
 
 > **Проверяемое предположение (Suno):** `kie.ai/market` отдаёт 403 из
 > автоматики — точный идентификатор Suno не подтверждён на этапе дизайна.
@@ -236,8 +238,10 @@ generate_scene_frames → generate_videos → generate_music`. Все после
 - **Фон-музыка (Suno):** `sidechaincompress` (ducking — музыка приглушается под
   речь), **отдельным проходом** (урок скрипта: надёжнее).
 - **SFX:** сцены с `scene.sfx` → notify-звук с `adelay` на **вычисленный** offset
-  начала сцены. Источник SFX = **ffmpeg-синтез** (тоны `sine 1568+2093Hz`) или
-  библиотека, **НЕ `elevenlabs/sound-effect-v2`** (стабильный 500).
+  начала сцены. Источник SFX = **ffmpeg-синтез** (дефолтный notify-тон
+  `sine 1568+2093Hz`) или библиотека, **НЕ `elevenlabs/sound-effect-v2`**
+  (стабильный 500). Тон — дефолт notify, не универсальный (см. бэклог: SFX-профиль
+  в конфиг ниши).
 - **Кодирование финала:** `main profile + bt709` (color_primaries/trc/colorspace).
   Без явного bt709 QuickTime получает `color_space=unknown` и рисует чёрное — весь
   ролик выглядит битым.
@@ -322,7 +326,12 @@ example_result=путь). Наполняет few-shot для будущих пр
   реального фидбэка.
 - Автосбор метрик с площадок (Instagram/TikTok) — как в системной спеке.
 - Параллельная генерация сцен (asyncio.gather) — точечная оптимизация, если N
-  сцен станет узким местом.
+  сцен станет узким местом. **Самый дешёвый выигрыш: `generate_music` не зависит
+  от видео/кадров — его можно гнать параллельно `generate_voices`** (сейчас идёт
+  последним и ждёт всю видео-цепочку зря).
+- **SFX-профиль в конфиг ниши** — сейчас один дефолтный notify-тон
+  (`1568+2093Hz`); для другой ниши SFX иной (звонок телефона, кассовый аппарат).
+  Вынести профиль в конфиг ниши, когда ниш с разными SFX станет больше одной.
 - **Оценка `duration_sec` говорящих сцен по длине реплики (~15 симв/сек) в
   Режиссёре B1** — *затрагивает готовый B1* (bump версии промпта). Пока assembler
   доверяет `ffprobe` и рассинхрон план/факт не болит — откладываем.
