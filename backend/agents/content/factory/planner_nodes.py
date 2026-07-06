@@ -52,7 +52,9 @@ def load_feedback_node(state: PlannerState, *, session_factory=get_session) -> d
         summary = ", ".join(rows)
     except Exception as e:  # noqa: BLE001 — graceful по дизайну
         logger.warning("planner load_feedback failed: {}", e)
-        summary = ""
+        errors = list(state["errors"])
+        errors.append(f"load_feedback: {e}")
+        return {"feedback_summary": "", "errors": errors}
     return {"feedback_summary": summary}
 
 

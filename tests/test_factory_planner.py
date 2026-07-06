@@ -69,6 +69,7 @@ def test_load_feedback_graceful_on_db_error():
         raise RuntimeError("db down")
     out = pn.load_feedback_node(_pstate(), session_factory=_boom)
     assert out["feedback_summary"] == ""  # graceful
+    assert out.get("errors") and any("load_feedback" in e for e in out["errors"])
 
 
 def test_persist_plan_writes_rows_and_returns_ids():
