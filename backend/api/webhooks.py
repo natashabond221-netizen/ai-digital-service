@@ -902,10 +902,53 @@ async def cold_lead_webhook(
 
 class AuditSiteOut(BaseModel):
     """Ответ аудита с витрины (без HMAC)."""
-    status: str  # probe_ok | accepted_inn | accepted_inbound | duplicate | rejected_mx | rejected_rate_limit
+    status: str  # probe_ok | accepted_inn | accepted_inbound | duplicate | rejected_mx | rejected_rate_limit | error
     computed_roi_rub: int | None = None
     inbound_id: str | None = None
     lead_inn: str | None = None
+
+
+def _save_audit_inbound(
+    db: Session, *, email: str, phone: str | None, name: str | None,
+    niche_form: str | None, raw_answers: dict[str, Any],
+) -> AuditSiteOut | None:
+    """Сохраняет ответы аудита в inbound_leads (дедуп по email).
+
+    Общая логика для ветки «нет ИНН» и ветки «ИНН есть, но лида в leads
+    нет» (Critical C1 финал-ревью) — не терять ответы посетителя ни в
+    одном из случаев.
+
+    Возвращает готовый `AuditSiteOut`, либо `None` при сбое БД (I1:
+    коммит не должен падать молча — вызывающий код обязан вернуть
+    `status="error"`).
+    """
+    roi = compute_cold_roi(niche_form, raw_answers)
+    try:
+        existing = db.scalars(
+            select(InboundLead).where(
+                InboundLead.email == email,
+                InboundLead.status.in_([InboundStatus.NEW, InboundStatus.QUALIFIED]),
+            )
+        ).first()
+        if existing:
+            existing.roi_answers = raw_answers
+            existing.computed_roi_rub = roi
+            db.commit()
+            return AuditSiteOut(status="duplicate", computed_roi_rub=roi,
+                                inbound_id=str(existing.id))
+
+        row = InboundLead(email=email, phone=phone, name=name,
+                          niche_type=niche_form, roi_answers=raw_answers,
+                          computed_roi_rub=roi, utm={})
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return AuditSiteOut(status="accepted_inbound", computed_roi_rub=roi,
+                            inbound_id=str(row.id))
+    except Exception as exc:  # noqa: BLE001 — не терять лид молча (I1)
+        logger.error("audit-site: сохранение inbound упало email={}: {!r}", email, exc)
+        db.rollback()
+        return None
 
 
 @router.post("/audit-site", response_model=AuditSiteOut)
@@ -944,8 +987,26 @@ async def audit_site_webhook(
 
     if inn_valid:
         niche, _okved = await resolve_niche_by_inn(inn_raw, name=data.get("name"))
-        await process_audit_async(db=db, inn=inn_raw, raw_answers=raw_answers,
-                                  niche_type=niche or niche_form)
+        result = await process_audit_async(db=db, inn=inn_raw, raw_answers=raw_answers,
+                                           niche_type=niche or niche_form)
+        if result.get("status") == "lead_not_found":
+            # C1 (финал-ревью): ИНН есть, но лида в leads нет — process_audit_async
+            # ответы не сохраняет. Не врём «лид в leads», а кладём в inbound —
+            # тот же путь, что и для заявок без ИНН (кейс Салавата).
+            out = _save_audit_inbound(
+                db, email=email, phone=data.get("phone"), name=data.get("name"),
+                niche_form=niche or niche_form, raw_answers=raw_answers,
+            )
+            if out is None:
+                return AuditSiteOut(status="error")
+            await _notify_operator(
+                "Аудит с сайта (ИНН ещё не в базе)",
+                f"ИНН: {inn_raw}\nEmail: {email}\nНиша: {niche or niche_form}\n"
+                f"Аудит с сайта (ИНН {inn_raw} ещё не в базе — в inbound).",
+            )
+            logger.info("audit-site исход: accepted_inbound (inn не в leads) email={}", email)
+            return out
+
         await _notify_operator(
             "Аудит с сайта (ИНН известен)",
             f"ИНН: {inn_raw}\nEmail: {email}\nНиша: {niche or niche_form}\n"
@@ -955,27 +1016,18 @@ async def audit_site_webhook(
         return AuditSiteOut(status="accepted_inn", lead_inn=inn_raw)
 
     # Без ИНН → inbound_leads, оператор квалифицирует вручную
-    roi = compute_cold_roi(niche_form, raw_answers)
-    existing = db.scalars(
-        select(InboundLead).where(
-            InboundLead.email == email,
-            InboundLead.status.in_([InboundStatus.NEW, InboundStatus.QUALIFIED]),
-        )
-    ).first()
-    if existing:
-        existing.roi_answers = raw_answers
-        existing.computed_roi_rub = roi
-        db.commit()
+    out = _save_audit_inbound(
+        db, email=email, phone=data.get("phone"), name=data.get("name"),
+        niche_form=niche_form, raw_answers=raw_answers,
+    )
+    if out is None:
+        return AuditSiteOut(status="error")
+    if out.status == "duplicate":
         await _notify_operator("Аудит с сайта (нужен ИНН)",
                                f"Email: {email}\nНиша: {niche_form}\n(обновлён existing inbound)")
         logger.info("audit-site исход: duplicate email={}", email)
-        return AuditSiteOut(status="duplicate", computed_roi_rub=roi, inbound_id=str(existing.id))
-
-    row = InboundLead(email=email, phone=data.get("phone"), name=data.get("name"),
-                      niche_type=niche_form, roi_answers=raw_answers,
-                      computed_roi_rub=roi, utm={})
-    db.add(row); db.commit(); db.refresh(row)
-    await _notify_operator("Аудит с сайта (нужен ИНН)",
-                           f"Email: {email}\nНиша: {niche_form}\nROI: {roi}")
-    logger.info("audit-site исход: accepted_inbound id={}", str(row.id))
-    return AuditSiteOut(status="accepted_inbound", computed_roi_rub=roi, inbound_id=str(row.id))
+    else:
+        await _notify_operator("Аудит с сайта (нужен ИНН)",
+                               f"Email: {email}\nНиша: {niche_form}\nROI: {out.computed_roi_rub}")
+        logger.info("audit-site исход: accepted_inbound id={}", out.inbound_id)
+    return out
