@@ -1,0 +1,33 @@
+"""Состояние графа B2a (генератор медиа-ассетов)."""
+from __future__ import annotations
+
+from typing import TypedDict
+
+from backend.agents.content.factory.schemas import VideoBrief
+
+
+class GeneratorState(TypedDict):
+    """State для B2a (медиа-генератор).
+
+    Содержит входные параметры (ниша, тема), конфиг (провайдер видео, сабтитры)
+    и наработанные ассеты (сцены, кадры, видео, музыка, финальный результат).
+    """
+
+    # вход (из storyboards)
+    storyboard_id: str | None
+    niche: str
+    topic: str
+    video_provider: str  # провайдер немых сцен (veo | seedance)
+    subtitles_enabled: bool
+    brief: VideoBrief | None
+
+    # наработанные ассеты
+    scene_prompts: list[dict]
+    scene_voices: list[dict]  # [{index, path|None}] — сцены с dialogue
+    ref_frames: dict  # role → путь к «паспортному» кадру
+    scene_frames: list[dict]  # [{index, path|None}] — герой в обстановке
+    scene_videos: list[dict]  # [{index, path|None, task_id, status, muted}]
+    music_path: str | None
+    final_video_path: str | None
+    draft_id: str | None
+    errors: list[str]
