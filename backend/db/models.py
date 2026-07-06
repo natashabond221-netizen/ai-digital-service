@@ -12,7 +12,7 @@ score не материализуется (вычисляется на лету 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, date
 from enum import Enum
 from typing import Any
 
@@ -20,6 +20,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Enum as SAEnum,
     Float,
@@ -667,3 +668,77 @@ class ContentDraft(Base):
         String(16), nullable=False, server_default="review")
     errors: Mapped[list | None] = mapped_column(JSONB)
     kie_task_ids: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class ContentHero(Base):
+    """Сквозной герой ниши — переиспользуется во всех роликах ниши."""
+
+    __tablename__ = "content_heroes"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        default=uuid.uuid4, server_default=func.gen_random_uuid())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    niche: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    appearance: Mapped[str] = mapped_column(Text, nullable=False)
+    voice_desc: Mapped[str] = mapped_column(Text, nullable=False)
+    ref_image_path: Mapped[str | None] = mapped_column(Text)
+
+
+class PromptLibrary(Base):
+    """Проверенные промпты по провайдеру/типу сцены с рейтингом (петля обучения)."""
+
+    __tablename__ = "prompt_library"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        default=uuid.uuid4, server_default=func.gen_random_uuid())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    scene_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    prompt_template: Mapped[str] = mapped_column(Text, nullable=False)
+    rating: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    example_result: Mapped[str | None] = mapped_column(Text)
+
+
+class ContentPlan(Base):
+    """План недели: темы (рутины ниши) со статусом производства."""
+
+    __tablename__ = "content_plan"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        default=uuid.uuid4, server_default=func.gen_random_uuid())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    niche: Mapped[str] = mapped_column(String(64), nullable=False)
+    topic: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="planned")
+    scheduled_date: Mapped[date | None] = mapped_column(Date)
+
+
+class ContentFeedback(Base):
+    """Обратная связь по снятому ролику — топливо петли обучения."""
+
+    __tablename__ = "content_feedback"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        default=uuid.uuid4, server_default=func.gen_random_uuid())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    draft_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    niche: Mapped[str] = mapped_column(String(64), nullable=False)
+    topic: Mapped[str] = mapped_column(Text, nullable=False)
+    views: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    likes: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    comments: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    saves: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    watch_time: Mapped[float] = mapped_column(Float, nullable=False, server_default="0")
+    verdict: Mapped[str | None] = mapped_column(String(16))
+    linked_hero_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    linked_prompt_ids: Mapped[list | None] = mapped_column(JSONB)
