@@ -1,6 +1,13 @@
 """Тесты констант конфига медиа B2a."""
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
 from backend.agents.content.factory import media_config as mc
+from backend.agents.content.factory import media_nodes as mn
 from backend.agents.content.factory.media_state import GeneratorState
+from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
 from backend.agents.content.factory import ffmpeg_util
 
 
@@ -39,3 +46,65 @@ def test_extract_last_frame_graceful_on_missing_file(tmp_path):
     out = ffmpeg_util.extract_last_frame(str(tmp_path / "nope.mp4"),
                                          str(tmp_path / "frame.png"))
     assert out is None
+
+
+def _brief(scenes):
+    hero = HeroProfile(name="И", appearance="a"*25, voice_desc="низкий", role="мастер")
+    return VideoBrief(niche="sto", topic="ТО", hero=hero, world="W",
+                      style_preset="cinematic", cast=[hero], scenes=scenes)
+
+
+def _scene(index, dialogue=None):
+    return Scene(index=index, visual_desc="v", motion="m", shot_type="общий",
+                 duration_sec=2.0, dialogue=dialogue, cast_in_scene=["мастер"])
+
+
+def _gstate(**over):
+    base = dict(storyboard_id=None, niche="sto", topic="", video_provider="veo",
+                subtitles_enabled=False, brief=None, scene_prompts=[],
+                scene_voices=[], ref_frames={}, scene_frames=[], scene_videos=[],
+                music_path=None, final_video_path=None, draft_id=None, errors=[])
+    base.update(over)
+    return base
+
+
+def _repo_returns(monkeypatch, value):
+    monkeypatch.setattr(mn, "load_approved", lambda **kw: value)
+
+
+def test_load_storyboard_fills_state(monkeypatch):
+    brief = _brief([_scene(0)])
+    _repo_returns(monkeypatch, {
+        "id": "sid-1", "niche": "sto", "topic": "ТО", "video_provider": "veo",
+        "subtitles_enabled": True, "brief": brief,
+        "scene_prompts": [{"index": 0, "provider_prompt": "p"}]})
+    out = mn.load_storyboard_node(_gstate(), session_factory=MagicMock())
+    assert out["storyboard_id"] == "sid-1"
+    assert out["topic"] == "ТО" and out["video_provider"] == "veo"
+    assert isinstance(out["brief"], VideoBrief)
+
+
+def test_load_storyboard_fatal_when_none(monkeypatch):
+    _repo_returns(monkeypatch, None)
+    with pytest.raises(ValueError):
+        mn.load_storyboard_node(_gstate(), session_factory=MagicMock())
+
+
+def test_generate_voices_only_dialogue_scenes(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет"), _scene(1, dialogue=None)])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/voice.mp3", "task-v")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    out = asyncio.run(mn.generate_voices_node(_gstate(brief=brief), client=client))
+    voiced = [v for v in out["scene_voices"] if v["path"]]
+    assert len(voiced) == 1 and voiced[0]["index"] == 0  # только сцена с dialogue
+    assert client.create_and_wait.call_count == 1
+
+
+def test_generate_voices_graceful_on_failure(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.side_effect = RuntimeError("tts down")
+    out = asyncio.run(mn.generate_voices_node(_gstate(brief=brief), client=client))
+    assert out["scene_voices"][0]["path"] is None
+    assert any("voice" in e.lower() for e in out["errors"])
