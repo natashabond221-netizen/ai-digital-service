@@ -170,6 +170,11 @@ class Settings(BaseSettings):
     # Heartbeat: Telegram-бот для алертов о здоровье канала.
     alerts_telegram_bot_token: str | None = None
     alerts_telegram_chat_id: str | None = None
+    # База Telegram Bot API (без хвостового /). По умолчанию прямой URL.
+    # На VPS (РФ-IP) api.telegram.org режется ТСПУ (connect timeout) — там в
+    # .env прописывается URL Cloudflare-Worker-прокси (deploy/cloudflare/
+    # telegram-proxy-worker.js). Откат = убрать переменную из .env.
+    telegram_base_url: str = "https://api.telegram.org"
 
     # --- Sprint 4: email-канал и приём ответов ---
     # UniSender Go — провайдер исходящей массовой рассылки.

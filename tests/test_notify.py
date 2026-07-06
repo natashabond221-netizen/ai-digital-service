@@ -9,6 +9,30 @@ def test_send_telegram_alert_no_tokens_returns_false():
         assert asyncio.run(notify.send_telegram_alert("hi")) is False
 
 
+def test_send_telegram_alert_uses_base_url_from_settings():
+    """URL строится из settings.telegram_base_url (прокси-подмена для VPS)."""
+    captured = {}
+
+    class _Resp:
+        status_code = 200
+        text = "ok"
+
+    class _Client:
+        def __init__(self, *a, **k): ...
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, url, **kw):
+            captured["url"] = url
+            return _Resp()
+
+    with patch.object(notify.settings, "alerts_telegram_bot_token", "TKN"), \
+         patch.object(notify.settings, "alerts_telegram_chat_id", "42"), \
+         patch.object(notify.settings, "telegram_base_url", "https://tg-proxy.example.workers.dev"), \
+         patch("backend.services.notify.httpx.AsyncClient", _Client):
+        assert asyncio.run(notify.send_telegram_alert("hi")) is True
+    assert captured["url"] == "https://tg-proxy.example.workers.dev/botTKN/sendMessage"
+
+
 def test_notify_operator_calls_both_channels():
     with patch.object(notify, "send_telegram_alert", new=AsyncMock(return_value=True)) as tg, \
          patch("backend.services.notify.EmailUnisenderChannel") as EmailCls:

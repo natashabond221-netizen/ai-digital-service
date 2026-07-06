@@ -16,7 +16,10 @@ async def send_telegram_alert(message: str) -> bool:
     if not (settings.alerts_telegram_bot_token and settings.alerts_telegram_chat_id):
         logger.info("Telegram-токены не настроены — алерт только в лог: {}", message[:80])
         return False
-    url = f"https://api.telegram.org/bot{settings.alerts_telegram_bot_token}/sendMessage"
+    # base — settings.telegram_base_url: прямой api.telegram.org или
+    # Cloudflare-Worker-прокси (на VPS Telegram режется ТСПУ). См. settings.py.
+    base = settings.telegram_base_url.rstrip("/")
+    url = f"{base}/bot{settings.alerts_telegram_bot_token}/sendMessage"
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             r = await client.post(url, json={
