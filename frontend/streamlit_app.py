@@ -19,7 +19,12 @@ from typing import Any
 import httpx
 import pandas as pd
 import streamlit as st
-from backend.agents.content.config import NICHES, RUBRICS
+
+# Справочники для селекторов вкладки «Контент». Тонкий UI (feedback_thin_ui):
+# не импортируем backend в UI-контейнер (там нет пакета backend) — держим
+# копию списков здесь. При правке backend.agents.content.config синхронизировать.
+RUBRICS = ["agent_in_action", "before_after", "how_it_works", "meta_case", "niche_pain"]
+NICHES = ["sto", "wholesale", "furniture", "legal", "seller", "accountant"]
 
 API_BASE = os.environ.get("AIDS_API_BASE", "http://127.0.0.1:8001")
 TIMEOUT_S = 15.0
