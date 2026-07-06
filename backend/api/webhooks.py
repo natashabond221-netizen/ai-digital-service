@@ -893,3 +893,89 @@ async def cold_lead_webhook(
     return ColdLeadOut(
         status="accepted_branch_b", computed_roi_rub=roi, inbound_id=str(row.id)
     )
+
+
+# ════════════════════════════════════════════════════════════════════════
+# Audit-site webhook (сайт-витрина, страница аудита). БЕЗ HMAC, ИНН опционален.
+# ════════════════════════════════════════════════════════════════════════
+
+
+class AuditSiteOut(BaseModel):
+    """Ответ аудита с витрины (без HMAC)."""
+    status: str  # probe_ok | accepted_inn | accepted_inbound | duplicate | rejected_mx | rejected_rate_limit
+    computed_roi_rub: int | None = None
+    inbound_id: str | None = None
+    lead_inn: str | None = None
+
+
+@router.post("/audit-site", response_model=AuditSiteOut)
+async def audit_site_webhook(
+    request: Request, db: Session = Depends(get_db)
+) -> AuditSiteOut:
+    """Аудит с сайта-витрины (холодный трафик, БЕЗ HMAC). ИНН опционален.
+
+    Есть ИНН → leads через Briefer (BRIEFED/UNDER_QUALIFIED). Нет → inbound_leads.
+    Защита: rate-limit по IP + MX-проверка email (как cold-lead)."""
+    raw, data = await _parse_payload(request)
+    if data.get("test") == "test" and len(data) <= 2:
+        return AuditSiteOut(status="probe_ok")
+
+    email = (data.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(status_code=400, detail="email_required")
+
+    ip = request.client.host if request.client else "unknown"
+    inn_raw = (data.get("inn") or "").strip()
+    logger.info("audit-site приём: email_domain={} has_inn={}",
+                email.split("@")[-1] if "@" in email else "?", bool(inn_raw))
+
+    if not _rate_ok(ip, settings.cold_lead_rate_limit_per_min):
+        logger.info("audit-site исход: rejected_rate_limit ip={}", ip)
+        return AuditSiteOut(status="rejected_rate_limit")
+    if not has_mx_record(email):
+        logger.info("audit-site исход: rejected_mx email={}", email)
+        return AuditSiteOut(status="rejected_mx")
+
+    niche_form = (data.get("type") or "").strip().lower() or None
+    SERVICE = {"email", "inn", "name", "phone", "type", "test", "submitted_at"}
+    raw_answers = {k: v for k, v in data.items()
+                   if k not in SERVICE and not k.startswith("utm_")}
+    inn_valid = inn_raw.isdigit() and len(inn_raw) in (10, 12)
+
+    if inn_valid:
+        niche, _okved = await resolve_niche_by_inn(inn_raw, name=data.get("name"))
+        await process_audit_async(db=db, inn=inn_raw, raw_answers=raw_answers,
+                                  niche_type=niche or niche_form)
+        await _notify_operator(
+            "Аудит с сайта (ИНН известен)",
+            f"ИНН: {inn_raw}\nEmail: {email}\nНиша: {niche or niche_form}\n"
+            "Лид в leads после аудита (BRIEFED/UNDER_QUALIFIED). ТЗ — по кнопке.",
+        )
+        logger.info("audit-site исход: accepted_inn inn={}", inn_raw)
+        return AuditSiteOut(status="accepted_inn", lead_inn=inn_raw)
+
+    # Без ИНН → inbound_leads, оператор квалифицирует вручную
+    roi = compute_cold_roi(niche_form, raw_answers)
+    existing = db.scalars(
+        select(InboundLead).where(
+            InboundLead.email == email,
+            InboundLead.status.in_([InboundStatus.NEW, InboundStatus.QUALIFIED]),
+        )
+    ).first()
+    if existing:
+        existing.roi_answers = raw_answers
+        existing.computed_roi_rub = roi
+        db.commit()
+        await _notify_operator("Аудит с сайта (нужен ИНН)",
+                               f"Email: {email}\nНиша: {niche_form}\n(обновлён existing inbound)")
+        logger.info("audit-site исход: duplicate email={}", email)
+        return AuditSiteOut(status="duplicate", computed_roi_rub=roi, inbound_id=str(existing.id))
+
+    row = InboundLead(email=email, phone=data.get("phone"), name=data.get("name"),
+                      niche_type=niche_form, roi_answers=raw_answers,
+                      computed_roi_rub=roi, utm={})
+    db.add(row); db.commit(); db.refresh(row)
+    await _notify_operator("Аудит с сайта (нужен ИНН)",
+                           f"Email: {email}\nНиша: {niche_form}\nROI: {roi}")
+    logger.info("audit-site исход: accepted_inbound id={}", str(row.id))
+    return AuditSiteOut(status="accepted_inbound", computed_roi_rub=roi, inbound_id=str(row.id))
