@@ -30,11 +30,13 @@ def _build_graph(*, router, session_factory):
     g.add_node("ensure_cast", partial(nodes.ensure_cast_node, router=router, session_factory=session_factory))
     g.add_node("direct_storyboard", partial(nodes.direct_storyboard_node, router=router))
     g.add_node("engineer_prompts", partial(nodes.engineer_prompts_node, session_factory=session_factory))
+    g.add_node("persist_storyboard", partial(nodes.persist_storyboard_node, session_factory=session_factory))
     g.set_entry_point("load_topic")
     g.add_edge("load_topic", "ensure_cast")
     g.add_edge("ensure_cast", "direct_storyboard")
     g.add_edge("direct_storyboard", "engineer_prompts")
-    g.add_edge("engineer_prompts", END)
+    g.add_edge("engineer_prompts", "persist_storyboard")
+    g.add_edge("persist_storyboard", END)
     return g.compile()
 
 
@@ -63,5 +65,6 @@ async def run(
         "forced_topic": forced_topic, "plan_id": None,
         "subtitles_enabled": subtitles_enabled, "cast": [], "brief": None,
         "scene_prompts": [], "validation_attempts": 0, "errors": [],
+        "storyboard_id": None,
     }
     return await compiled.ainvoke(initial)

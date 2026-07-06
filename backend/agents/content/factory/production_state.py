@@ -25,6 +25,7 @@ class ProductionState(TypedDict):
         scene_prompts: List of per-scene prompt dictionaries for executor.
         validation_attempts: Count of validation retry cycles.
         errors: List of validation error messages from last attempt.
+        storyboard_id: Persisted storyboard id; None before persist_storyboard.
     """
 
     niche: str
@@ -38,3 +39,4 @@ class ProductionState(TypedDict):
     scene_prompts: list[dict]
     validation_attempts: int
     errors: list[str]
+    storyboard_id: str | None
