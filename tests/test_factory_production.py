@@ -178,3 +178,24 @@ def test_b1_run_end_to_end():
     assert out["brief"] is not None
     assert len(out["scene_prompts"]) >= 1
     assert out["scene_prompts"][0]["provider_prompt"]
+
+
+# --- persist_storyboard (довесок к B1) ---
+def test_persist_storyboard_writes_and_returns_id():
+    from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
+    hero = HeroProfile(name="И", appearance="a"*25, voice_desc="v", role="мастер")
+    brief = VideoBrief(niche="sto", topic="ТО", hero=hero, world="W",
+                       style_preset="cinematic", cast=[hero],
+                       scenes=[Scene(index=0, visual_desc="v", motion="m",
+                               shot_type="общий", duration_sec=2.0,
+                               cast_in_scene=["мастер"])])
+    st = _pstate(brief=brief, provider="veo",
+                 scene_prompts=[{"index": 0, "provider_prompt": "p"}])
+    out = pn.persist_storyboard_node(st, session_factory=_factory(rows=[]))
+    assert "storyboard_id" in out and out["storyboard_id"]
+
+
+def test_persist_storyboard_graceful_without_brief():
+    out = pn.persist_storyboard_node(_pstate(brief=None), session_factory=_factory(rows=[]))
+    assert out.get("storyboard_id") is None
+    assert any("brief" in e.lower() for e in out["errors"])

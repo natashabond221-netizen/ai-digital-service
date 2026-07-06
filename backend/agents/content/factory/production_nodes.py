@@ -22,6 +22,7 @@ from backend.agents.content.factory.hero_prompts import (
 from backend.agents.content.factory.prompt_engineer import engineer_all
 from backend.agents.content.factory.production_state import ProductionState
 from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
+from backend.agents.content.factory.storyboard_repo import save_storyboard
 from backend.agents.content.factory.validation import validate_brief
 from backend.db.models import ContentHero, ContentPlan, PromptLibrary
 from backend.db.session import get_session
@@ -252,3 +253,33 @@ def engineer_prompts_node(
     prompts = engineer_all(brief, state["provider"], few_shot)
     logger.info("engineer_prompts: {} scenes, few_shot={}", len(prompts), bool(few_shot))
     return {"scene_prompts": prompts}
+
+
+def persist_storyboard_node(
+    state: ProductionState, *, session_factory=get_session,
+) -> dict:
+    """Пишет валидированную раскадровку в storyboards (status=draft).
+
+    Довесок к B1: закрывает разрыв «где живёт бриф между запусками B1 и B2».
+    Graceful: без brief нечего сохранять — пишем в errors, не падаем.
+
+    Args:
+        state: состояние B1 (brief должен быть заполнен).
+        session_factory: фабрика сессии.
+
+    Returns:
+        dict с storyboard_id (или None + errors, если brief пуст).
+    """
+    brief = state["brief"]
+    if brief is None:
+        errors = list(state["errors"])
+        errors.append("persist_storyboard: brief пуст, нечего сохранять")
+        logger.warning("persist_storyboard: brief is None")
+        return {"storyboard_id": None, "errors": errors}
+    sid = save_storyboard(
+        session_factory=session_factory, niche=state["niche"],
+        topic=state["topic"], plan_id=state["plan_id"],
+        video_provider=state["provider"],
+        subtitles_enabled=state["subtitles_enabled"],
+        brief=brief, scene_prompts=state["scene_prompts"])
+    return {"storyboard_id": sid}
