@@ -743,3 +743,26 @@ class ContentFeedback(Base):
     verdict: Mapped[str | None] = mapped_column(String(16))
     linked_hero_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     linked_prompt_ids: Mapped[list | None] = mapped_column(JSONB)
+
+
+class Storyboard(Base):
+    """Мост B1 → человек → B2: утверждаемая раскадровка перед дорогой генерацией."""
+
+    __tablename__ = "storyboards"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        default=uuid.uuid4, server_default=func.gen_random_uuid())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    niche: Mapped[str] = mapped_column(String(64), nullable=False)
+    topic: Mapped[str] = mapped_column(Text, nullable=False)
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    video_provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    subtitles_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false")
+    brief: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    scene_prompts: Mapped[list] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="draft")
+    draft_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
