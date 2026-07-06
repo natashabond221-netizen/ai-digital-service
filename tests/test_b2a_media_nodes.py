@@ -108,3 +108,50 @@ def test_generate_voices_graceful_on_failure(monkeypatch):
     out = asyncio.run(mn.generate_voices_node(_gstate(brief=brief), client=client))
     assert out["scene_voices"][0]["path"] is None
     assert any("voice" in e.lower() for e in out["errors"])
+
+
+def test_ensure_ref_frames_generates_per_role(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/ref.png", "t-ref")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    out = asyncio.run(mn.ensure_ref_frames_node(
+        _gstate(brief=brief), client=client, session_factory=MagicMock()))
+    assert "мастер" in out["ref_frames"]
+    assert client.create_and_wait.call_count == 1  # один персонаж
+
+
+def test_ensure_ref_frames_graceful(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.side_effect = RuntimeError("nano down")
+    out = asyncio.run(mn.ensure_ref_frames_node(
+        _gstate(brief=brief), client=client, session_factory=MagicMock()))
+    assert out["ref_frames"] == {}  # ничего не собрали, но не упали
+    assert any("ref" in e.lower() for e in out["errors"])
+
+
+def test_scene_frames_only_talking_scenes(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет"), _scene(1, dialogue=None)])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/frame.png", "t-f")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/ref.png"))
+    out = asyncio.run(mn.generate_scene_frames_node(
+        _gstate(brief=brief, ref_frames={"мастер": "/tmp/ref.png"}), client=client))
+    framed = [f for f in out["scene_frames"] if f["path"]]
+    assert len(framed) == 1 and framed[0]["index"] == 0  # только говорящая
+
+
+def test_scene_frames_prompt_keeps_face(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/frame.png", "t-f")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/ref.png"))
+    asyncio.run(mn.generate_scene_frames_node(
+        _gstate(brief=brief, ref_frames={"мастер": "/tmp/ref.png"}), client=client))
+    prompt = client.create_and_wait.call_args.kwargs["input"]["prompt"]
+    assert "лицо" in prompt.lower()  # инструкция сохранить лицо обязательна
+    # референс загружен как публичный URL, а не локальный путь
+    assert client.create_and_wait.call_args.kwargs["input"]["image_url"] == "https://cdn/ref.png"
