@@ -65,6 +65,11 @@
           // Показ цифры — для ОБЕИХ веток (A и B), как в тёплом roi.html.
           amountEl.textContent = formatRub(res.computed_roi_rub);
           noteEl.textContent = 'или ' + formatRub(res.computed_roi_rub * 12).replace('/мес', '/год');
+          var toAudit = document.getElementById('roiToAudit');
+          if (toAudit) {
+            var niche = (typeSel && typeSel.value) ? encodeURIComponent(typeSel.value) : '';
+            toAudit.href = 'audit.html' + (niche ? ('?type=' + niche) : '');
+          }
           modal.setAttribute('data-open', 'true');
         } else {
           // Заявка принята, но ROI не посчитан (мало данных) — мягкое подтверждение.
