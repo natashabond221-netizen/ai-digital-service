@@ -7,7 +7,6 @@ Avatar, поэтому generate_voices раньше видео. См. спеку
 """
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 
 import httpx
