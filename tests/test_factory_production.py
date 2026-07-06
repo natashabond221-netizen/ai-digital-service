@@ -142,3 +142,39 @@ def test_engineer_prompts_builds_from_brief():
     out = pn.engineer_prompts_node(_pstate(brief=brief), session_factory=_factory(rows=[]))
     assert len(out["scene_prompts"]) == 1
     assert out["scene_prompts"][0]["provider_prompt"]
+
+
+# --- сборка графа B1 ---
+def test_b1_run_end_to_end():
+    from backend.agents.content.factory import production_graph
+
+    router = AsyncMock()
+    # ensure_cast (каст из БД, LLM не нужен) → director (валидный бриф)
+    router.acomplete.return_value = _brief_json(bad=False)
+
+    # заготовим две фабрики: одна для ensure_cast (герои), вторая для engineer_prompts (few-shot шаблоны)
+    existing = [
+        HeroProfile(name="И", appearance="a"*25, voice_desc="v", role="мастер"),
+        HeroProfile(name="П", appearance="b"*25, voice_desc="v", role="клиент")]
+
+    # фабрика которая сначала (для ensure_cast) вернёт герои, потом (для engineer_prompts) вернёт few-shot
+    call_count = [0]
+    def _smart_factory():
+        call_count[0] += 1
+        s = MagicMock()
+        if call_count[0] == 1:  # ensure_cast: нужны герои
+            s.execute.return_value.scalars.return_value.all.return_value = existing
+        else:  # engineer_prompts: нужны few-shot шаблоны (строки)
+            s.execute.return_value.scalars.return_value.all.return_value = []
+        cm = MagicMock()
+        cm.__enter__.return_value = s
+        cm.__exit__.return_value = None
+        return cm
+
+    out = asyncio.run(production_graph.run(
+        niche="sto", provider="grok", forced_topic="агент-напоминалка",
+        router=router, session_factory=_smart_factory))
+    assert out["topic"] == "агент-напоминалка"
+    assert out["brief"] is not None
+    assert len(out["scene_prompts"]) >= 1
+    assert out["scene_prompts"][0]["provider_prompt"]
