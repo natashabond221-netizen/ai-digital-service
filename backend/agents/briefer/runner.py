@@ -888,6 +888,7 @@ def process_audit(
     raw_answers: dict[str, Any],
     submitted_at: str | None = None,
     niche_type: str | None = None,
+    utm_source: str | None = None,
 ) -> dict[str, Any]:
     """Обработать одну submission аудита.
 
@@ -948,6 +949,7 @@ def process_audit(
         "key_pains": briefing["key_pains"],
         "briefing_summary": briefing["briefing_summary"],
         "version": briefing["version"],
+        "utm_source": utm_source,
     }
     new_log = existing + [submission]
 
@@ -1006,6 +1008,7 @@ async def process_audit_async(
     raw_answers: dict[str, Any],
     submitted_at: str | None = None,
     niche_type: str | None = None,
+    utm_source: str | None = None,
 ) -> dict[str, Any]:
     """Async-обёртка для вызова из webhook'а.
 
@@ -1050,6 +1053,7 @@ async def process_audit_async(
         "key_pains": briefing["key_pains"],
         "briefing_summary": briefing["briefing_summary"],
         "version": briefing["version"],
+        "utm_source": utm_source,
     }
     new_log = existing + [submission]
 
