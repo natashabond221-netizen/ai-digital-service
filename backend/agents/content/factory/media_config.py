@@ -15,6 +15,9 @@ KIE_REF_MODEL = "google/nano-banana"            # «паспортное фот�
 KIE_SCENE_FRAME_MODEL = "nano-banana-pro"       # герой в обстановке (image→image)
 KIE_AVATAR_MODEL = "kling/ai-avatar-standard"   # говорящая сцена (image_url+audio_url)
 
+# Провайдер немых text-to-video сцен (Veo3 Fast — доказан в R&D для заездов/сюжетных)
+DEFAULT_VIDEO_PROVIDER = "veo"
+
 # ElevenLabs TTS: модель text-to-dialogue-v3, input = dialogue-МАССИВ + language_code
 # (НЕ tts-multilingual-v2, НЕ {"text","voice"} — доказано, иначе 422)
 TTS_MODEL = "elevenlabs/text-to-dialogue-v3"

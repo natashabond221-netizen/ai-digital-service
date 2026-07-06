@@ -19,6 +19,7 @@ from backend.agents.content.factory.director_prompts import (
 from backend.agents.content.factory.hero_prompts import (
     CAST_SYSTEM_PROMPT, build_cast_prompt,
 )
+from backend.agents.content.factory import media_config as media_cfg
 from backend.agents.content.factory.prompt_engineer import engineer_all
 from backend.agents.content.factory.production_state import ProductionState
 from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
@@ -263,6 +264,11 @@ def persist_storyboard_node(
     Довесок к B1: закрывает разрыв «где живёт бриф между запусками B1 и B2».
     Graceful: без brief нечего сохранять — пишем в errors, не падаем.
 
+    ``video_provider`` в storyboards — провайдер НЕМЫХ text-to-video сцен
+    (veo | seedance) для B2a. Это НЕ ``state["provider"]`` — тот описывает
+    провайдера промпт-инжиниринга B1 (grok|kling|nano-banana, см.
+    engineer_prompts_node) и не имеет отношения к генерации видео.
+
     Args:
         state: состояние B1 (brief должен быть заполнен).
         session_factory: фабрика сессии.
@@ -279,7 +285,7 @@ def persist_storyboard_node(
     sid = save_storyboard(
         session_factory=session_factory, niche=state["niche"],
         topic=state["topic"], plan_id=state["plan_id"],
-        video_provider=state["provider"],
+        video_provider=media_cfg.DEFAULT_VIDEO_PROVIDER,
         subtitles_enabled=state["subtitles_enabled"],
         brief=brief, scene_prompts=state["scene_prompts"])
     return {"storyboard_id": sid}

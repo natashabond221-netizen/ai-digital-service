@@ -195,6 +195,39 @@ def test_persist_storyboard_writes_and_returns_id():
     assert "storyboard_id" in out and out["storyboard_id"]
 
 
+def test_persist_storyboard_video_provider_not_promo_provider(monkeypatch):
+    """video_provider в storyboards — DEFAULT_VIDEO_PROVIDER (немые сцены B2a),
+    а НЕ state["provider"] (промпт-инжиниринг B1). Регресс на Critical со шва
+    B1→B2: раньше сюда писался promo-provider (grok) и B2a падал на немых
+    сценах, вызывая KIE model=grok вместо veo."""
+    from backend.agents.content.factory import media_config
+    from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
+
+    hero = HeroProfile(name="И", appearance="a"*25, voice_desc="v", role="мастер")
+    brief = VideoBrief(niche="sto", topic="ТО", hero=hero, world="W",
+                       style_preset="cinematic", cast=[hero],
+                       scenes=[Scene(index=0, visual_desc="v", motion="m",
+                               shot_type="общий", duration_sec=2.0,
+                               cast_in_scene=["мастер"])])
+    # provider намеренно НЕ равен video-провайдеру — если бы узел ещё брал
+    # video_provider из state["provider"], тест поймал бы "grok" вместо "veo".
+    st = _pstate(brief=brief, provider="grok",
+                 scene_prompts=[{"index": 0, "provider_prompt": "p"}])
+
+    captured = {}
+
+    def _fake_save_storyboard(**kwargs):
+        captured.update(kwargs)
+        return "fake-id"
+
+    monkeypatch.setattr(pn, "save_storyboard", _fake_save_storyboard)
+    out = pn.persist_storyboard_node(st, session_factory=_factory(rows=[]))
+
+    assert out["storyboard_id"] == "fake-id"
+    assert captured["video_provider"] == media_config.DEFAULT_VIDEO_PROVIDER == "veo"
+    assert captured["video_provider"] != st["provider"]
+
+
 def test_persist_storyboard_graceful_without_brief():
     out = pn.persist_storyboard_node(_pstate(brief=None), session_factory=_factory(rows=[]))
     assert out.get("storyboard_id") is None
