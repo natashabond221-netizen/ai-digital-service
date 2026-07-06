@@ -31,3 +31,114 @@ def test_retry_feedback_includes_errors():
     fb = build_retry_feedback(["сцена 0: роль 'приёмщик' отсутствует в касте"])
     assert "приёмщик" in fb
     assert "исправ" in fb.lower()  # инструкция исправить
+
+
+# --- узлы B1 ---
+import asyncio, json
+import pytest
+from unittest.mock import AsyncMock, MagicMock
+from backend.agents.content.factory import production_nodes as pn
+from backend.agents.content.factory.schemas import HeroProfile
+
+
+def _factory(rows=None, count=None):
+    def _f():
+        s = MagicMock()
+        if rows is not None:
+            s.execute.return_value.scalars.return_value.all.return_value = rows
+        if count is not None:
+            s.execute.return_value.scalar.return_value = count
+        cm = MagicMock()
+        cm.__enter__.return_value = s
+        cm.__exit__.return_value = None
+        return cm
+    return _f
+
+
+def _pstate(**over):
+    base = dict(niche="sto", topic="", provider="grok", forced_topic="агент-напоминалка",
+                plan_id=None, subtitles_enabled=False, cast=[], brief=None,
+                scene_prompts=[], validation_attempts=0, errors=[])
+    base.update(over)
+    return base
+
+
+def _cast_json():
+    return json.dumps([
+        {"name": "Иван", "role": "мастер", "appearance": "мужчина 40 лет, синяя роба, борода", "voice_desc": "низкий"},
+        {"name": "Пётр", "role": "клиент", "appearance": "парень 25 лет, футболка, улыбка", "voice_desc": "звонкий"},
+    ])
+
+
+def _brief_json(bad=False):
+    idx = 5 if bad else 1   # bad → разрыв index (невалидно)
+    return json.dumps({
+        "world": "автосервис, тёплый свет", "style_preset": "cinematic",
+        "scenes": [
+            {"index": 0, "visual_desc": "мастер у машины", "motion": "проезд",
+             "shot_type": "общий", "duration_sec": 2.5, "cast_in_scene": ["мастер"],
+             "continuity_from_prev": False, "last_frame_desc": "мастер берёт планшет"},
+            {"index": idx, "visual_desc": "клиент кивает", "motion": "крупный",
+             "shot_type": "крупный", "duration_sec": 2.0, "cast_in_scene": ["клиент"],
+             "continuity_from_prev": False, "last_frame_desc": ""},
+        ],
+    })
+
+
+def test_load_topic_uses_forced():
+    out = pn.load_topic_node(_pstate(forced_topic="моя тема"), session_factory=_factory())
+    assert out["topic"] == "моя тема"
+
+
+def test_load_topic_fatal_without_topic():
+    with pytest.raises(Exception):
+        pn.load_topic_node(_pstate(forced_topic=None), session_factory=_factory(rows=[]))
+
+
+def test_ensure_cast_reuses_existing():
+    existing = [HeroProfile(name="И", appearance="a"*25, voice_desc="v", role="мастер")]
+    router = AsyncMock()
+    out = asyncio.run(pn.ensure_cast_node(
+        _pstate(), router=router, session_factory=_factory(rows=existing)))
+    assert [h.role for h in out["cast"]] == ["мастер"]
+    router.acomplete.assert_not_called()   # каст есть → LLM не зовётся
+
+
+def test_ensure_cast_generates_when_empty():
+    router = AsyncMock(); router.acomplete.return_value = _cast_json()
+    out = asyncio.run(pn.ensure_cast_node(
+        _pstate(), router=router, session_factory=_factory(rows=[])))
+    assert [h.role for h in out["cast"]] == ["мастер", "клиент"]
+
+
+def test_director_retries_then_succeeds():
+    router = AsyncMock()
+    router.acomplete.side_effect = [_brief_json(bad=True), _brief_json(bad=False)]
+    st = _pstate(cast=[
+        HeroProfile(name="И", appearance="a"*25, voice_desc="v", role="мастер"),
+        HeroProfile(name="П", appearance="b"*25, voice_desc="v", role="клиент")])
+    out = asyncio.run(pn.direct_storyboard_node(st, router=router))
+    assert out["brief"] is not None
+    assert out["validation_attempts"] == 2      # со 2-й попытки прошло
+    assert router.acomplete.call_count == 2
+
+
+def test_director_fatal_after_3():
+    router = AsyncMock(); router.acomplete.return_value = _brief_json(bad=True)
+    st = _pstate(cast=[HeroProfile(name="И", appearance="a"*25, voice_desc="v", role="мастер")])
+    with pytest.raises(Exception):
+        asyncio.run(pn.direct_storyboard_node(st, router=router))
+    assert router.acomplete.call_count == pn.MAX_DIRECTOR_RETRIES
+
+
+def test_engineer_prompts_builds_from_brief():
+    from backend.agents.content.factory.schemas import Scene, VideoBrief
+    cast = [HeroProfile(name="И", appearance="МАРКЕР"*3, voice_desc="v", role="мастер")]
+    brief = VideoBrief(niche="sto", topic="ТО", hero=cast[0], world="W",
+                       style_preset="cinematic", cast=cast,
+                       scenes=[Scene(index=0, visual_desc="v", motion="m",
+                               shot_type="общий", duration_sec=2.0, cast_in_scene=["мастер"])])
+    # prompt_library пустая → few-shot не подмешивается, но узел не падает
+    out = pn.engineer_prompts_node(_pstate(brief=brief), session_factory=_factory(rows=[]))
+    assert len(out["scene_prompts"]) == 1
+    assert out["scene_prompts"][0]["provider_prompt"]
