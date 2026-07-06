@@ -69,3 +69,25 @@ def test_audit_submission_utm_source_defaults_none(db_factory):
         )
         lead = db.get(Lead, "7708000001")
         assert lead.enrichment["audit_submissions"][-1].get("utm_source") is None
+
+
+def test_process_audit_sync_records_utm_source(db_factory):
+    """process_audit (sync-путь) тоже должен сохранять utm_source.
+
+    lead.email не задан в _seed_lead → _send_briefer_email вернёт
+    status=skipped/reason=no_email без реальной сетевой отправки, поэтому
+    мокать канал не требуется.
+    """
+    with db_factory() as db:
+        _seed_lead(db, inn="7708000002")
+        result = runner.process_audit(
+            db=db,
+            inn="7708000002",
+            raw_answers={"ql1_docs_per_month": "50", "ql2_hours": "8"},
+            submitted_at="2026-07-06T10:00:00+00:00",
+            niche_type="legal",
+            utm_source="tiktok",
+        )
+        assert result["status"] == "accepted"
+        lead = db.get(Lead, "7708000002")
+        assert lead.enrichment["audit_submissions"][-1]["utm_source"] == "tiktok"
