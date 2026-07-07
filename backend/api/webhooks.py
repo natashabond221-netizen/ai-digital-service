@@ -248,6 +248,17 @@ async def roi_tilda_webhook(
         "Tilda webhook: лид {} → stage={} (wants_meeting={}, roi={})",
         inn, final_stage, submission["wants_meeting"], submission["computed_roi_rub"],
     )
+
+    source = normalize_source({k: v for k, v in data.items() if k.startswith("utm_")})
+    try:
+        await _notify_operator(
+            "ROI-расчёт (рассылка/форма)",
+            f"Источник: {source}\nИНН: {inn}\nROI: {submission['computed_roi_rub']}\n"
+            f"Хочет встречу: {submission['wants_meeting']}",
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("roi-tilda notify упал: {!r}", exc)
+
     return RoiSubmissionOut(status="accepted", inn=inn, new_stage=final_stage)
 
 
@@ -726,13 +737,26 @@ async def audit_tilda_webhook(
         # без деталей наружу.
         raise HTTPException(status_code=403, detail="signature_invalid")
 
+    utm = {k: v for k, v in data.items() if k.startswith("utm_")}
+    source = normalize_source(utm)
+
     result = await process_audit_async(
         db=db,
         inn=inn,
         raw_answers=raw_answers,
         submitted_at=submitted_at,
         niche_type=niche_type,
+        utm_source=source,
     )
+
+    try:
+        await _notify_operator(
+            "Аудит (рассылка/форма)",
+            f"Источник: {source}\nИНН: {inn}\nНиша: {niche_type}\n"
+            f"Статус: {result.get('status')} · стадия: {result.get('new_stage')}",
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("audit-tilda notify упал: {!r}", exc)
 
     briefing = result.get("briefing") or {}
     return AuditSubmissionOut(
