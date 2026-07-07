@@ -1,0 +1,264 @@
+"""Тесты констант конфига медиа B2a."""
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from backend.agents.content.factory import media_config as mc
+from backend.agents.content.factory import media_nodes as mn
+from backend.agents.content.factory.media_state import GeneratorState
+from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
+from backend.agents.content.factory import ffmpeg_util
+
+
+def test_media_config_has_models():
+    for name in ("KIE_REF_MODEL", "KIE_SCENE_FRAME_MODEL", "KIE_AVATAR_MODEL",
+                 "TTS_MODEL", "SUNO_MODEL"):
+        assert isinstance(getattr(mc, name), str) and getattr(mc, name)
+
+
+def test_tts_contract_constants():
+    # доказанный контракт ElevenLabs: dialogue-модель + конкретный voice_id + язык
+    assert mc.TTS_MODEL == "elevenlabs/text-to-dialogue-v3"
+    assert mc.TTS_VOICE != "default" and mc.TTS_VOICE
+    assert mc.TTS_LANGUAGE == "ru"
+
+
+def test_suno_needs_callback():
+    assert mc.SUNO_CALLBACK_URL.startswith("http")
+
+
+def test_media_dir_is_path():
+    from pathlib import Path
+    assert isinstance(mc.MEDIA_DIR, Path)
+
+
+def test_generator_state_keys():
+    """TypedDict: проверяем аннотации."""
+    keys = set(GeneratorState.__annotations__.keys())
+    assert {"storyboard_id", "brief", "scene_voices", "ref_frames",
+            "scene_frames", "scene_videos", "music_path",
+            "final_video_path", "draft_id", "errors"} <= keys
+
+
+def test_extract_last_frame_graceful_on_missing_file(tmp_path):
+    """Graceful: отсутствие входа → None без запуска ffmpeg."""
+    out = ffmpeg_util.extract_last_frame(str(tmp_path / "nope.mp4"),
+                                         str(tmp_path / "frame.png"))
+    assert out is None
+
+
+def _brief(scenes):
+    hero = HeroProfile(name="И", appearance="a"*25, voice_desc="низкий", role="мастер")
+    return VideoBrief(niche="sto", topic="ТО", hero=hero, world="W",
+                      style_preset="cinematic", cast=[hero], scenes=scenes)
+
+
+def _scene(index, dialogue=None):
+    return Scene(index=index, visual_desc="v", motion="m", shot_type="общий",
+                 duration_sec=2.0, dialogue=dialogue, cast_in_scene=["мастер"])
+
+
+def _gstate(**over):
+    base = dict(storyboard_id=None, niche="sto", topic="", video_provider="veo",
+                subtitles_enabled=False, brief=None, scene_prompts=[],
+                scene_voices=[], ref_frames={}, scene_frames=[], scene_videos=[],
+                music_path=None, final_video_path=None, draft_id=None, errors=[])
+    base.update(over)
+    return base
+
+
+def _repo_returns(monkeypatch, value):
+    monkeypatch.setattr(mn, "load_approved", lambda **kw: value)
+
+
+def test_load_storyboard_fills_state(monkeypatch):
+    brief = _brief([_scene(0)])
+    _repo_returns(monkeypatch, {
+        "id": "sid-1", "niche": "sto", "topic": "ТО", "video_provider": "veo",
+        "subtitles_enabled": True, "brief": brief,
+        "scene_prompts": [{"index": 0, "provider_prompt": "p"}]})
+    out = mn.load_storyboard_node(_gstate(), session_factory=MagicMock())
+    assert out["storyboard_id"] == "sid-1"
+    assert out["topic"] == "ТО" and out["video_provider"] == "veo"
+    assert isinstance(out["brief"], VideoBrief)
+
+
+def test_load_storyboard_fatal_when_none(monkeypatch):
+    _repo_returns(monkeypatch, None)
+    with pytest.raises(ValueError):
+        mn.load_storyboard_node(_gstate(), session_factory=MagicMock())
+
+
+def test_generate_voices_only_dialogue_scenes(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет"), _scene(1, dialogue=None)])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/voice.mp3", "task-v")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    out = asyncio.run(mn.generate_voices_node(_gstate(brief=brief), client=client))
+    voiced = [v for v in out["scene_voices"] if v["path"]]
+    assert len(voiced) == 1 and voiced[0]["index"] == 0  # только сцена с dialogue
+    assert client.create_and_wait.call_count == 1
+
+
+def test_generate_voices_graceful_on_failure(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.side_effect = RuntimeError("tts down")
+    out = asyncio.run(mn.generate_voices_node(_gstate(brief=brief), client=client))
+    assert out["scene_voices"][0]["path"] is None
+    assert any("voice" in e.lower() for e in out["errors"])
+
+
+def test_ensure_ref_frames_generates_per_role(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/ref.png", "t-ref")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    out = asyncio.run(mn.ensure_ref_frames_node(
+        _gstate(brief=brief), client=client, session_factory=MagicMock()))
+    assert "мастер" in out["ref_frames"]
+    assert client.create_and_wait.call_count == 1  # один персонаж
+
+
+def test_ensure_ref_frames_graceful(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.side_effect = RuntimeError("nano down")
+    out = asyncio.run(mn.ensure_ref_frames_node(
+        _gstate(brief=brief), client=client, session_factory=MagicMock()))
+    assert out["ref_frames"] == {}  # ничего не собрали, но не упали
+    assert any("ref" in e.lower() for e in out["errors"])
+
+
+def test_scene_frames_only_talking_scenes(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет"), _scene(1, dialogue=None)])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/frame.png", "t-f")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/ref.png"))
+    out = asyncio.run(mn.generate_scene_frames_node(
+        _gstate(brief=brief, ref_frames={"мастер": "/tmp/ref.png"}), client=client))
+    framed = [f for f in out["scene_frames"] if f["path"]]
+    assert len(framed) == 1 and framed[0]["index"] == 0  # только говорящая
+
+
+def test_scene_frames_prompt_keeps_face(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/frame.png", "t-f")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/ref.png"))
+    asyncio.run(mn.generate_scene_frames_node(
+        _gstate(brief=brief, ref_frames={"мастер": "/tmp/ref.png"}), client=client))
+    prompt = client.create_and_wait.call_args.kwargs["input"]["prompt"]
+    assert "лицо" in prompt.lower()  # инструкция сохранить лицо обязательна
+    # референс загружен как публичный URL, а не локальный путь
+    assert client.create_and_wait.call_args.kwargs["input"]["image_url"] == "https://cdn/ref.png"
+
+
+def _index(lst, i):
+    return next(x for x in lst if x["index"] == i)
+
+
+def test_videos_talking_uses_avatar(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/v0.mp4", "t0")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(side_effect=[
+        "https://cdn/f0.png", "https://cdn/voice0.mp3"]))
+    st = _gstate(brief=brief, scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
+                 scene_voices=[{"index": 0, "path": "/tmp/voice0.mp3"}])
+    out = asyncio.run(mn.generate_videos_node(st, client=client))
+    v0 = _index(out["scene_videos"], 0)
+    assert v0["path"] and v0["muted"] is False   # avatar-клип со звуком
+    # avatar-модель с ПУБЛИЧНЫМИ url image+audio
+    call = client.create_and_wait.call_args
+    assert call.kwargs["model"] == mn.cfg.KIE_AVATAR_MODEL
+    assert call.kwargs["input"]["image_url"] == "https://cdn/f0.png"
+    assert call.kwargs["input"]["audio_url"] == "https://cdn/voice0.mp3"
+
+
+def test_videos_silent_uses_text_to_video(monkeypatch):
+    brief = _brief([_scene(0, dialogue=None)])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/v0.mp4", "t0")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    st = _gstate(brief=brief, video_provider="veo",
+                 scene_prompts=[{"index": 0, "provider_prompt": "P", "is_continuity": False}])
+    out = asyncio.run(mn.generate_videos_node(st, client=client))
+    v0 = _index(out["scene_videos"], 0)
+    assert v0["muted"] is True                    # немая → muted
+    call = client.create_and_wait.call_args
+    assert call.kwargs["model"] == "veo"          # из video_provider
+
+
+def test_videos_graceful_on_failure(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.side_effect = RuntimeError("kie 500")
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/x"))
+    st = _gstate(brief=brief, scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
+                 scene_voices=[{"index": 0, "path": "/tmp/voice0.mp3"}])
+    out = asyncio.run(mn.generate_videos_node(st, client=client))
+    v0 = _index(out["scene_videos"], 0)
+    assert v0["path"] is None and v0["status"] == "failed"
+    assert any("video" in e.lower() for e in out["errors"])
+
+
+def test_videos_continuity_only_between_silent(monkeypatch):
+    # обе сцены немые → continuity работает; last-frame извлекается у сцены 0
+    brief = _brief([_scene(0, dialogue=None), _scene(1, dialogue=None)])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/v.mp4", "t")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/last.png"))
+    called = {}
+    def _fake_extract(video, dest):
+        called["hit"] = True
+        return "/tmp/last.png"
+    monkeypatch.setattr(mn, "extract_last_frame", _fake_extract)
+    st = _gstate(brief=brief, video_provider="veo", scene_prompts=[
+        {"index": 0, "provider_prompt": "P0", "is_continuity": False},
+        {"index": 1, "provider_prompt": "P1", "is_continuity": True}])
+    out = asyncio.run(mn.generate_videos_node(st, client=client))
+    assert called.get("hit")  # для continuity-сцены извлекли last-frame
+
+
+def test_videos_no_continuity_across_class_boundary(monkeypatch):
+    # говорящая (0) → немая continuity (1): last-frame НЕ берётся из avatar-лица
+    brief = _brief([_scene(0, dialogue="Привет"), _scene(1, dialogue=None)])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/v.mp4", "t")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/x"))
+    called = {}
+    monkeypatch.setattr(mn, "extract_last_frame",
+                        lambda v, d: called.setdefault("hit", True))
+    st = _gstate(brief=brief, video_provider="veo",
+                 scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
+                 scene_voices=[{"index": 0, "path": "/tmp/v0.mp3"}],
+                 scene_prompts=[
+                     {"index": 0, "provider_prompt": "P0", "is_continuity": False},
+                     {"index": 1, "provider_prompt": "P1", "is_continuity": True}])
+    asyncio.run(mn.generate_videos_node(st, client=client))
+    assert "hit" not in called  # avatar-сцена сбросила prev_silent_path
+
+
+def test_music_graceful(monkeypatch):
+    brief = _brief([_scene(0)])
+    monkeypatch.setattr(mn, "generate_music_suno",
+                        AsyncMock(side_effect=RuntimeError("suno down")))
+    out = asyncio.run(mn.generate_music_node(_gstate(brief=brief)))
+    assert out["music_path"] is None
+    assert any("music" in e.lower() for e in out["errors"])
+
+
+def test_music_success(monkeypatch):
+    brief = _brief([_scene(0)])
+    monkeypatch.setattr(mn, "generate_music_suno",
+                        AsyncMock(return_value="http://x/music.mp3"))
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    out = asyncio.run(mn.generate_music_node(_gstate(brief=brief)))
+    assert out["music_path"]

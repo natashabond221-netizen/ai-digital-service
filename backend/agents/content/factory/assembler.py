@@ -1,0 +1,271 @@
+"""Построение ffmpeg-команд монтажа Reels (обобщение assemble_reel.sh под N сцен).
+
+Чистые функции: строят список аргументов ffmpeg, НЕ запускают его (тестируемость).
+Приёмы доказаны R&D 2026-07-02 (media/reels_demo/assemble_reel.sh):
+- нормализация 720x1280 + tpad стоп-кадр + apad тишина в конце сцены (реплики не
+  наползают при acrossfade);
+- немые сцены глушатся на уровне клипа (anullsrc), не на финале (иначе чужая
+  музыка Veo лезет поверх Suno);
+- склейка xfade (видео) + acrossfade (аудио, НЕ adelay+amix — иначе звук
+  обрывается после первой сцены);
+- финал bt709 + main profile (иначе QuickTime рисует чёрное).
+"""
+from __future__ import annotations
+
+XF = 0.5    # длительность xfade/acrossfade перехода, сек
+PAD = 0.6   # стоп-кадр+тишина в конце каждой сцены, сек
+NORM_TARGET = (
+    "scale=720:1280:force_original_aspect_ratio=decrease,"
+    "pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p"
+)
+
+
+def build_norm_cmd(src: str, dest: str, *, muted: bool) -> list[str]:
+    """Строит ffmpeg-команду нормализации одной сцены.
+
+    Args:
+        src: путь к исходному mp4 сцены.
+        dest: путь для нормализованного клипа.
+        muted: True → звук клипа заменяется тишиной (немая Veo/Seedance-сцена).
+
+    Returns:
+        Список аргументов ffmpeg (без запуска).
+    """
+    vf = f"{NORM_TARGET},tpad=stop_mode=clone:stop_duration={PAD}"
+    if muted:
+        # немой клип: видео + сгенерированная тишина, звук исходника выкинут
+        return [
+            "ffmpeg", "-y", "-i", src, "-f", "lavfi",
+            "-i", "anullsrc=r=48000:cl=stereo",
+            "-vf", vf, "-map", "0:v", "-map", "1:a", "-shortest",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", dest,
+        ]
+    return [
+        "ffmpeg", "-y", "-i", src,
+        "-vf", vf, "-af", f"apad=pad_dur={PAD}",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+        "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", dest,
+    ]
+
+
+def compute_offsets(durations: list[float]) -> list[float]:
+    """Вычисляет xfade-offset'ы из фактических длительностей клипов.
+
+    Args:
+        durations: длительности нормализованных клипов (ffprobe), по сценам.
+
+    Returns:
+        Список offset'ов длиной N-1: O_k = Σ(d[0..k]) − (k+1)·XF.
+    """
+    offsets: list[float] = []
+    running = 0.0
+    for k in range(len(durations) - 1):
+        running += durations[k]
+        offsets.append(round(running - (k + 1) * XF, 3))
+    return offsets
+
+
+def build_concat_cmd(
+    norm_paths: list[str], durations: list[float], dest: str,
+) -> list[str]:
+    """Строит ffmpeg-команду склейки N нормализованных клипов.
+
+    Видео — цепочка xfade; аудио — цепочка acrossfade (НЕ adelay+amix). Края —
+    fade-in/out. Кодирование bt709 + main profile (против чёрного в QuickTime).
+
+    Args:
+        norm_paths: пути нормализованных клипов по порядку сцен.
+        durations: их длительности (для offset'ов и общего хронометража).
+        dest: путь финального mp4.
+
+    Returns:
+        Список аргументов ffmpeg.
+    """
+    offs = compute_offsets(durations)
+    total = round(sum(durations) - len(offs) * XF, 3)
+    inputs: list[str] = []
+    for p in norm_paths:
+        inputs += ["-i", p]
+
+    if not offs:
+        # single-survivor: нет соседей для xfade/acrossfade, клип уже нормализован —
+        # применяем только fade-in/out к видео, аудио пробрасываем без изменений.
+        vfinal = f"[0:v]fade=t=in:st=0:d=0.5,fade=t=out:st={round(total-0.5,3)}:d=0.5[vout]"
+        return [
+            "ffmpeg", "-y", *inputs,
+            "-filter_complex", vfinal,
+            "-map", "[vout]", "-map", "0:a",
+            "-c:v", "libx264", "-profile:v", "main", "-level", "3.1",
+            "-pix_fmt", "yuv420p",
+            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest,
+        ]
+
+    # видео xfade-цепочка
+    vparts: list[str] = []
+    prev = "[0:v]"
+    for i, off in enumerate(offs):
+        label = f"[v{i+1}]"
+        vparts.append(f"{prev}[{i+1}:v]xfade=transition=fade:duration={XF}:offset={off}{label}")
+        prev = label
+    # fade-in/out на финальном видео-лейбле
+    vfinal = f"{prev}fade=t=in:st=0:d=0.5,fade=t=out:st={round(total-0.5,3)}:d=0.5[vout]"
+    vparts.append(vfinal)
+
+    # аудио acrossfade-цепочка
+    aparts: list[str] = []
+    prev_a = "[0:a]"
+    for i in range(len(offs)):
+        label = f"[a{i+1}]" if i < len(offs) - 1 else "[aout]"
+        aparts.append(f"{prev_a}[{i+1}:a]acrossfade=d={XF}{label}")
+        prev_a = label
+
+    filter_complex = "; ".join(vparts + aparts)
+    return [
+        "ffmpeg", "-y", *inputs,
+        "-filter_complex", filter_complex,
+        "-map", "[vout]", "-map", "[aout]",
+        "-c:v", "libx264", "-profile:v", "main", "-level", "3.1",
+        "-pix_fmt", "yuv420p",
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest,
+    ]
+
+
+def build_music_mix_cmd(
+    video: str, music: str, sfx_events: list[tuple[str, float]],
+    total: float, dest: str,
+) -> list[str]:
+    """Наложение фон-музыки (ducking) и SFX отдельным проходом.
+
+    Args:
+        video: склеенное видео+голос (из build_concat_cmd).
+        music: путь к фон-музыке (Suno).
+        sfx_events: список (путь_sfx, offset_сек) для notify-звуков.
+        total: общий хронометраж (для atrim музыки).
+        dest: финальный mp4.
+
+    Returns:
+        Список аргументов ffmpeg.
+    """
+    inputs = ["-i", video, "-i", music]
+    for sfx_path, _ in sfx_events:
+        inputs += ["-i", sfx_path]
+
+    parts = [
+        "[0:a]asplit=2[a_sc][a_mix]",
+        f"[1:a]aloop=loop=-1:size=2e+09,atrim=0:{total},volume=0.25[mus]",
+        "[mus][a_sc]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[dm]",
+    ]
+    mix_labels = ["[a_mix]", "[dm]"]
+    for i, (_, off) in enumerate(sfx_events):
+        ms = int(off * 1000)
+        idx = 2 + i          # входы sfx идут после video(0) и music(1)
+        parts.append(f"[{idx}:a]adelay={ms}|{ms},volume=0.8[n{i}]")
+        mix_labels.append(f"[n{i}]")
+    # duration=longest (НЕ first): first обрезал бы фонограмму по длине ГОЛОСА
+    # ([0:a]), а голос короче ролика на хвостовые немые сцены — музыка бы обрывалась.
+    # Музыка уже подрезана atrim до total, поэтому longest = точно длина ролика.
+    parts.append("".join(mix_labels) + f"amix=inputs={len(mix_labels)}:duration=longest:normalize=0[aout]")
+
+    return [
+        "ffmpeg", "-y", *inputs,
+        "-filter_complex", "; ".join(parts),
+        "-map", "0:v", "-map", "[aout]",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        "-movflags", "+faststart", "-shortest", dest,
+    ]
+
+
+def _escape_ass(text: str) -> str:
+    r"""Экранирует ASS-спецсимволы в текст реплики.
+
+    ASS использует фигурные скобки {, } для override-тегов. Каждую скобку
+    нужно экранировать обратным слэшем. Кроме того, переводы строк \n должны
+    заменяться на ASS hard line break \N, чтобы Dialogue-строка осталась одной
+    логической линией в файле.
+
+    Args:
+        text: исходный текст реплики (может содержать фигурные скобки, переводы строк).
+
+    Returns:
+        Текст с экранированными скобками и заменёнными переводами строк.
+    """
+    # Экранирование фигурных скобок обратным слэшем
+    text = text.replace("{", r"\{").replace("}", r"\}")
+    # Замена \n и \r\n на ASS hard line break \N
+    text = text.replace("\r\n", r"\N").replace("\n", r"\N")
+    return text
+
+
+def build_ass(scenes: list[dict]) -> str:
+    """Генерит ASS-субтитры из таймингов сцен.
+
+    Args:
+        scenes: список [{start: float, end: float, text: str}].
+
+    Returns:
+        Содержимое .ass файла (строка).
+    """
+    def _ts(sec: float) -> str:
+        h = int(sec // 3600)
+        m = int((sec % 3600) // 60)
+        s = sec % 60
+        return f"{h}:{m:02d}:{s:05.2f}"
+
+    header = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 720\nPlayResY: 1280\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, "
+        "BorderStyle, Outline, Shadow, Alignment, MarginV\n"
+        "Style: Default,Arial,48,&H00FFFFFF,&H00000000,1,3,1,2,120\n\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Text\n"
+    )
+    lines = [
+        f"Dialogue: 0,{_ts(sc['start'])},{_ts(sc['end'])},Default,{_escape_ass(sc['text'])}"
+        for sc in scenes if sc.get("text")
+    ]
+    return header + "\n".join(lines) + "\n"
+
+
+def build_subtitles_cmd(video: str, ass_path: str, dest: str) -> list[str]:
+    """Прожигает ASS-субтитры в видео.
+
+    Args:
+        video: входное видео.
+        ass_path: путь к .ass файлу.
+        dest: выходной mp4.
+
+    Returns:
+        Список аргументов ffmpeg.
+    """
+    return [
+        "ffmpeg", "-y", "-i", video,
+        "-vf", f"subtitles={ass_path}",
+        "-c:v", "libx264", "-profile:v", "main", "-pix_fmt", "yuv420p",
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+        "-c:a", "copy", "-movflags", "+faststart", dest,
+    ]
+
+
+def build_sfx_synth_cmd(dest: str) -> list[str]:
+    """Синтезирует notify-тон (два sine 1568+2093Hz) в mp3 через ffmpeg.
+
+    Источник SFX = синтез (доказано R&D: ElevenLabs sound-effect-v2 сломан).
+    Дефолтный notify-«пиу»; SFX-профиль ниши — в бэклоге.
+
+    Args:
+        dest: путь для mp3 с тоном.
+
+    Returns:
+        Список аргументов ffmpeg.
+    """
+    return [
+        "ffmpeg", "-y",
+        "-f", "lavfi", "-i", "sine=frequency=1568:duration=0.15",
+        "-f", "lavfi", "-i", "sine=frequency=2093:duration=0.15",
+        "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1[out]",
+        "-map", "[out]", "-c:a", "libmp3lame", dest,
+    ]
