@@ -36,17 +36,20 @@ def save_storyboard(
     Returns:
         Строковый UUID сохранённой раскадровки.
     """
+    sid = uuid.uuid4()
     row = Storyboard(
         niche=niche, topic=topic,
         plan_id=uuid.UUID(plan_id) if plan_id else None,
         video_provider=video_provider, subtitles_enabled=subtitles_enabled,
         brief=brief.model_dump(), scene_prompts=scene_prompts, status="draft")
-    row.id = uuid.uuid4()
+    row.id = sid
     with session_factory() as s:
         s.add(row)
         s.commit()
-    logger.info("storyboard saved: {} niche={} status=draft", row.id, niche)
-    return str(row.id)
+    # логируем локальный sid, НЕ row.id: после commit объект detached
+    # (expire-on-commit) и обращение к row.id вне сессии даёт DetachedInstanceError.
+    logger.info("storyboard saved: {} niche={} status=draft", sid, niche)
+    return str(sid)
 
 
 def load_approved(

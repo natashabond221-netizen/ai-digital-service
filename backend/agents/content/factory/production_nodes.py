@@ -199,6 +199,9 @@ async def direct_storyboard_node(state: ProductionState, *, router) -> dict:
         raw = await router.acomplete(
             prompt=user_prompt, system_prompt=DIRECTOR_SYSTEM_PROMPT,
             task_type="content", raise_on_exhausted=True,
+            # дефолт 1000 обрывал полный JSON (hero+cast+6 сцен) на середине —
+            # Unterminated string. 4000 доводит раскадровку до конца (E2E 2026-07-07).
+            max_tokens=4000,
         )
         try:
             brief = _build_brief(state, raw)
