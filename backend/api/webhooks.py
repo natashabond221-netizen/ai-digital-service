@@ -738,7 +738,8 @@ async def audit_tilda_webhook(
         raise HTTPException(status_code=403, detail="signature_invalid")
 
     utm = {k: v for k, v in data.items() if k.startswith("utm_")}
-    source = normalize_source(utm)
+    fallback = {"utm_source": data.get("utm_orig")} if data.get("utm_orig") else None
+    source = normalize_source(utm, fallback_utm=fallback)
 
     result = await process_audit_async(
         db=db,
@@ -1011,7 +1012,8 @@ async def audit_site_webhook(
     inn_valid = inn_raw.isdigit() and len(inn_raw) in (10, 12)
 
     utm = {k: v for k, v in data.items() if k.startswith("utm_")}
-    source = normalize_source(utm)
+    fallback = {"utm_source": data.get("utm_orig")} if data.get("utm_orig") else None
+    source = normalize_source(utm, fallback_utm=fallback)
 
     if inn_valid:
         niche, _okved = await resolve_niche_by_inn(inn_raw, name=data.get("name"))

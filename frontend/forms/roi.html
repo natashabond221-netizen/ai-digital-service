@@ -262,6 +262,10 @@
     qs.set('type', prm.type);
     if (prm.exp) qs.set('exp', prm.exp);
     if (prm.sig) qs.set('sig', prm.sig);
+    // Пробрасываем исходный источник (письмо/соцсеть), чтобы normalize_source
+    // на бэкенде мог унаследовать его вместо потери в "roi_redirect" (Task 5).
+    var orig = new URLSearchParams(location.search).get('utm_source');
+    if (orig && orig !== 'roi_redirect') qs.set('utm_orig', orig);
     return '/f/audit?' + qs.toString();
   }
 
