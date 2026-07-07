@@ -33,6 +33,19 @@ def test_concat_cmd_uses_xfade_and_acrossfade_not_amix():
     assert "profile:v" in joined and "main" in joined
 
 
+def test_concat_single_scene_valid():
+    # single-survivor (graceful-деградация N-1 сцен провалилось): команда валидна
+    cmd = asm.build_concat_cmd(["only.mp4"], [3.6], "final.mp4")
+    joined = " ".join(cmd)
+    # НЕ должно быть map на несуществующий [aout] без его создания
+    if "[aout]" in joined:
+        assert "acrossfade" in joined or "anull" in joined or "[0:a]" in joined  # aout реально порождён
+    # видео тоже валидно (либо [vout] создан, либо прямой map 0:v)
+    assert "-map" in joined
+    # bt709 сохранён
+    assert "bt709" in joined
+
+
 def test_music_mix_ducking_and_sfx():
     cmd = asm.build_music_mix_cmd(
         "vv.mp4", "music.mp3", [("notify.mp3", 2.5)], total=10.0, dest="final.mp4")

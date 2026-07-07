@@ -88,6 +88,20 @@ def build_concat_cmd(
     for p in norm_paths:
         inputs += ["-i", p]
 
+    if not offs:
+        # single-survivor: нет соседей для xfade/acrossfade, клип уже нормализован —
+        # применяем только fade-in/out к видео, аудио пробрасываем без изменений.
+        vfinal = f"[0:v]fade=t=in:st=0:d=0.5,fade=t=out:st={round(total-0.5,3)}:d=0.5[vout]"
+        return [
+            "ffmpeg", "-y", *inputs,
+            "-filter_complex", vfinal,
+            "-map", "[vout]", "-map", "0:a",
+            "-c:v", "libx264", "-profile:v", "main", "-level", "3.1",
+            "-pix_fmt", "yuv420p",
+            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest,
+        ]
+
     # видео xfade-цепочка
     vparts: list[str] = []
     prev = "[0:v]"
@@ -140,10 +154,11 @@ def build_music_mix_cmd(
         inputs += ["-i", sfx_path]
 
     parts = [
+        "[0:a]asplit=2[a_sc][a_mix]",
         f"[1:a]aloop=loop=-1:size=2e+09,atrim=0:{total},volume=0.25[mus]",
-        "[mus][0:a]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[dm]",
+        "[mus][a_sc]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[dm]",
     ]
-    mix_labels = ["[0:a]", "[dm]"]
+    mix_labels = ["[a_mix]", "[dm]"]
     for i, (_, off) in enumerate(sfx_events):
         ms = int(off * 1000)
         idx = 2 + i          # входы sfx идут после video(0) и music(1)
