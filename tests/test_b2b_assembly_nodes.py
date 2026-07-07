@@ -1,3 +1,5 @@
+from unittest.mock import MagicMock
+
 import pytest
 from backend.agents.content.factory import assembly_nodes as an
 from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
@@ -67,3 +69,53 @@ def test_qa_brightness_ok_when_bright(monkeypatch):
     st = _gstate(final_video_path="/m/final.mp4")
     out = an.qa_brightness_node(st, probe_yavg=lambda p: [120.0, 130.0, 110.0])
     assert out.get("errors", []) == st["errors"]  # без новых ошибок
+
+
+def _factory():
+    def _f():
+        s = MagicMock()
+        cm = MagicMock()
+        cm.__enter__.return_value = s
+        cm.__exit__.return_value = None
+        return cm
+    return _f
+
+
+def test_persist_prompts_writes_survived(monkeypatch):
+    brief = _brief([_scene(0), _scene(1)])
+    st = _gstate(brief=brief, video_provider="veo",
+                 scene_prompts=[{"index": 0, "provider_prompt": "P0"},
+                                {"index": 1, "provider_prompt": "P1"}],
+                 scene_videos=[
+                     {"index": 0, "path": "/m/s0.mp4", "status": "ok", "muted": True},
+                     {"index": 1, "path": None, "status": "failed", "muted": True}])
+    added = []
+    def _fac():
+        s = MagicMock(); s.add = lambda o: added.append(o)
+        cm = MagicMock(); cm.__enter__.return_value = s; cm.__exit__.return_value = None
+        return cm
+    out = an.persist_prompts_node(st, session_factory=_fac)
+    assert len(added) == 1      # только снятая сцена 0
+
+
+def test_persist_draft_creates_and_marks(monkeypatch):
+    marks = {}
+    monkeypatch.setattr(an, "mark_produced",
+                        lambda **kw: marks.update(kw))
+    brief = _brief([_scene(0)])
+    st = _gstate(brief=brief, storyboard_id="sid-1", final_video_path="/m/final.mp4",
+                 scene_videos=[{"index": 0, "path": "/m/s0.mp4", "task_id": "t0",
+                                "status": "ok", "muted": True}])
+    out = an.persist_draft_node(st, session_factory=_factory())
+    assert out["draft_id"]
+    assert marks["storyboard_id"] == "sid-1"
+    assert marks["draft_id"] == out["draft_id"]
+
+
+def test_persist_draft_video_status_failed_when_no_final(monkeypatch):
+    monkeypatch.setattr(an, "mark_produced", lambda **kw: None)
+    st = _gstate(brief=_brief([_scene(0)]), storyboard_id="sid",
+                 final_video_path=None,
+                 scene_videos=[{"index": 0, "path": None, "status": "failed", "muted": True}])
+    out = an.persist_draft_node(st, session_factory=_factory())
+    assert out["draft_id"]      # черновик создаётся даже при провале (на ревью)

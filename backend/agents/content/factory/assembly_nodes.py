@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import json
 import subprocess
+import uuid
 
 from loguru import logger
 
 from backend.agents.content.factory import assembler as asm
 from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory.media_state import GeneratorState
+from backend.agents.content.factory.storyboard_repo import mark_produced
+from backend.db.models import ContentDraft, PromptLibrary
+from backend.db.session import get_session
 
 
 def _run(cmd: list[str]) -> None:
@@ -169,3 +173,69 @@ def qa_brightness_node(state: GeneratorState, *, probe_yavg=_probe_yavg) -> dict
         errors.append(f"qa: низкая яркость по всей длине (YAVG max={max(yavg):.2f}) — вероятный брак")
         logger.warning("qa_brightness: dark video {}", path)
     return {"errors": errors}
+
+
+def persist_prompts_node(
+    state: GeneratorState, *, session_factory=get_session,
+) -> dict:
+    """Пишет provider-промпты снятых сцен в prompt_library (rating=0). Graceful.
+
+    Args:
+        state: стейт (scene_prompts, scene_videos, video_provider).
+        session_factory: фабрика сессии.
+
+    Returns:
+        dict с errors (не критично при сбое).
+    """
+    errors = list(state["errors"])
+    survived_idx = {v["index"] for v in state["scene_videos"] if v.get("path")}
+    try:
+        with session_factory() as s:
+            for pr in state["scene_prompts"]:
+                if pr["index"] not in survived_idx:
+                    continue
+                row = PromptLibrary(
+                    provider=state["video_provider"], scene_type="scene",
+                    prompt_template=pr.get("provider_prompt", ""), rating=0,
+                    example_result=state["final_video_path"])  # связь промпт→результат
+                row.id = uuid.uuid4()
+                s.add(row)
+            s.commit()
+    except Exception as e:  # noqa: BLE001 — наполнение библиотеки не критично
+        logger.warning("persist_prompts failed: {}", e)
+        errors.append(f"persist_prompts: {e}")
+    return {"errors": errors}
+
+
+def persist_draft_node(
+    state: GeneratorState, *, session_factory=get_session,
+) -> dict:
+    """Создаёт content_drafts (status=review) и замыкает storyboard на produced.
+
+    Args:
+        state: стейт (final_video_path, brief, storyboard_id, scene_videos, errors).
+        session_factory: фабрика сессии.
+
+    Returns:
+        dict с draft_id.
+    """
+    brief = state["brief"]
+    task_ids = {str(v["index"]): v.get("task_id")
+                for v in state["scene_videos"] if v.get("task_id")}
+    draft = ContentDraft(
+        rubric=f"factory-{state['niche']}", niche=state["niche"],
+        post_text=brief.topic if brief else state["topic"],
+        image_path=None, video_path=state["final_video_path"],
+        video_status="ok" if state["final_video_path"] else "failed",
+        status="review", errors=state["errors"] or None,
+        kie_task_ids=task_ids or None)
+    draft.id = uuid.uuid4()
+    with session_factory() as s:
+        s.add(draft)
+        s.commit()
+    draft_id = str(draft.id)
+    if state["storyboard_id"]:
+        mark_produced(session_factory=session_factory,
+                      storyboard_id=state["storyboard_id"], draft_id=draft_id)
+    logger.info("persist_draft: {} storyboard={}", draft_id, state["storyboard_id"])
+    return {"draft_id": draft_id}
