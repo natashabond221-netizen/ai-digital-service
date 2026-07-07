@@ -1,0 +1,69 @@
+import pytest
+from backend.agents.content.factory import assembly_nodes as an
+from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
+
+
+def _brief(scenes):
+    hero = HeroProfile(name="И", appearance="a"*25, voice_desc="v", role="мастер")
+    return VideoBrief(niche="sto", topic="ТО", hero=hero, world="W",
+                      style_preset="cinematic", cast=[hero], scenes=scenes)
+
+
+def _scene(index, dialogue=None, sfx=None, subtitle=""):
+    return Scene(index=index, visual_desc="v", motion="m", shot_type="общий",
+                 duration_sec=3.0, dialogue=dialogue, sfx=sfx,
+                 subtitle_ru=subtitle, cast_in_scene=["мастер"])
+
+
+def _gstate(**over):
+    base = dict(storyboard_id="sid", niche="sto", topic="ТО", video_provider="veo",
+                subtitles_enabled=False, brief=None, scene_prompts=[],
+                scene_voices=[], ref_frames={}, scene_frames=[], scene_videos=[],
+                music_path=None, final_video_path=None, draft_id=None, errors=[])
+    base.update(over)
+    return base
+
+
+def test_assemble_builds_final(monkeypatch):
+    cmds = []
+    brief = _brief([_scene(0, dialogue=None), _scene(1, dialogue=None)])
+    st = _gstate(brief=brief, scene_videos=[
+        {"index": 0, "path": "/m/s0.mp4", "task_id": "t0", "status": "ok", "muted": True},
+        {"index": 1, "path": "/m/s1.mp4", "task_id": "t1", "status": "ok", "muted": True}],
+        music_path="/m/music.mp3")
+    out = an.assemble_node(st, run=lambda c: cmds.append(c),
+                           probe=lambda p: 3.0)
+    assert out["final_video_path"]              # финал собран
+    assert len(cmds) >= 3                        # ≥ 2 norm + concat (+music)
+
+
+def test_assemble_fatal_without_any_video():
+    st = _gstate(brief=_brief([_scene(0)]), scene_videos=[
+        {"index": 0, "path": None, "status": "failed", "muted": True}])
+    with pytest.raises(Exception):
+        an.assemble_node(st, run=lambda c: None, probe=lambda p: 3.0)
+
+
+def test_assemble_skips_failed_scene(monkeypatch):
+    cmds = []
+    brief = _brief([_scene(0), _scene(1)])
+    st = _gstate(brief=brief, scene_videos=[
+        {"index": 0, "path": "/m/s0.mp4", "status": "ok", "muted": True},
+        {"index": 1, "path": None, "status": "failed", "muted": True}])
+    out = an.assemble_node(st, run=lambda c: cmds.append(c), probe=lambda p: 3.0)
+    assert out["final_video_path"]
+    assert any("scene" in e.lower() or "1" in e for e in out["errors"])  # деградация записана
+
+
+def test_qa_brightness_flags_black(monkeypatch):
+    st = _gstate(final_video_path="/m/final.mp4")
+    # YAVG ~0 по всей длине → брак
+    out = an.qa_brightness_node(st, probe_yavg=lambda p: [0.1, 0.2, 0.1])
+    assert any("ярк" in e.lower() or "black" in e.lower() or "brightness" in e.lower()
+               for e in out["errors"])
+
+
+def test_qa_brightness_ok_when_bright(monkeypatch):
+    st = _gstate(final_video_path="/m/final.mp4")
+    out = an.qa_brightness_node(st, probe_yavg=lambda p: [120.0, 130.0, 110.0])
+    assert out.get("errors", []) == st["errors"]  # без новых ошибок
