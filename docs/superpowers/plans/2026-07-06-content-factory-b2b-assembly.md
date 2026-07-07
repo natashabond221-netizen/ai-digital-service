@@ -978,9 +978,13 @@ def _build_full_graph(*, client, session_factory):
     g.add_node("generate_scene_frames", partial(nodes.generate_scene_frames_node, client=client))
     g.add_node("generate_videos", partial(nodes.generate_videos_node, client=client))
     g.add_node("generate_music", nodes.generate_music_node)
-    # B2b
-    g.add_node("assemble", bnodes.assemble_node)
-    g.add_node("qa_brightness", bnodes.qa_brightness_node)
+    # B2b — assemble/qa через partial с ЯВНЫМИ run/probe/probe_yavg (ссылка на
+    # модульные функции). Голый bnodes.assemble_node связал бы дефолт run=_run в
+    # __kwdefaults__ при импорте, и monkeypatch(an._run) в тестах не подхватился
+    # бы; partial(..., run=bnodes._run) резолвит имя при построении графа (внутри
+    # run_full, уже ПОСЛЕ monkeypatch теста) — мок подхватывается.
+    g.add_node("assemble", partial(bnodes.assemble_node, run=bnodes._run, probe=bnodes._probe_duration))
+    g.add_node("qa_brightness", partial(bnodes.qa_brightness_node, probe_yavg=bnodes._probe_yavg))
     g.add_node("persist_prompts", partial(bnodes.persist_prompts_node, session_factory=session_factory))
     g.add_node("persist_draft", partial(bnodes.persist_draft_node, session_factory=session_factory))
     g.set_entry_point("load_storyboard")
