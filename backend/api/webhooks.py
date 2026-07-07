@@ -44,6 +44,7 @@ from backend.db.models import EmailEvent, InboundLead, InboundStatus, Lead, Lead
 from backend.services.cold_roi import compute_cold_roi
 from backend.services.email_mx import has_mx_record
 from backend.services.okved_niche_bridge import resolve_niche_by_inn
+from backend.services.traffic_source import normalize_source
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -910,7 +911,7 @@ class AuditSiteOut(BaseModel):
 
 def _save_audit_inbound(
     db: Session, *, email: str, phone: str | None, name: str | None,
-    niche_form: str | None, raw_answers: dict[str, Any],
+    niche_form: str | None, raw_answers: dict[str, Any], source: str = "site",
 ) -> AuditSiteOut | None:
     """Сохраняет ответы аудита в inbound_leads (дедуп по email).
 
@@ -939,7 +940,7 @@ def _save_audit_inbound(
 
         row = InboundLead(email=email, phone=phone, name=name,
                           niche_type=niche_form, roi_answers=raw_answers,
-                          computed_roi_rub=roi, utm={})
+                          computed_roi_rub=roi, utm={"utm_source": source})
         db.add(row)
         db.commit()
         db.refresh(row)
@@ -985,23 +986,27 @@ async def audit_site_webhook(
                    if k not in SERVICE and not k.startswith("utm_")}
     inn_valid = inn_raw.isdigit() and len(inn_raw) in (10, 12)
 
+    utm = {k: v for k, v in data.items() if k.startswith("utm_")}
+    source = normalize_source(utm)
+
     if inn_valid:
         niche, _okved = await resolve_niche_by_inn(inn_raw, name=data.get("name"))
         result = await process_audit_async(db=db, inn=inn_raw, raw_answers=raw_answers,
-                                           niche_type=niche or niche_form)
+                                           niche_type=niche or niche_form,
+                                           utm_source=source)
         if result.get("status") == "lead_not_found":
             # C1 (финал-ревью): ИНН есть, но лида в leads нет — process_audit_async
             # ответы не сохраняет. Не врём «лид в leads», а кладём в inbound —
             # тот же путь, что и для заявок без ИНН (кейс Салавата).
             out = _save_audit_inbound(
                 db, email=email, phone=data.get("phone"), name=data.get("name"),
-                niche_form=niche or niche_form, raw_answers=raw_answers,
+                niche_form=niche or niche_form, raw_answers=raw_answers, source=source,
             )
             if out is None:
                 return AuditSiteOut(status="error")
             await _notify_operator(
                 "Аудит с сайта (ИНН ещё не в базе)",
-                f"ИНН: {inn_raw}\nEmail: {email}\nНиша: {niche or niche_form}\n"
+                f"Источник: {source}\nИНН: {inn_raw}\nEmail: {email}\nНиша: {niche or niche_form}\n"
                 f"Аудит с сайта (ИНН {inn_raw} ещё не в базе — в inbound).",
             )
             logger.info("audit-site исход: accepted_inbound (inn не в leads) email={}", email)
@@ -1009,7 +1014,7 @@ async def audit_site_webhook(
 
         await _notify_operator(
             "Аудит с сайта (ИНН известен)",
-            f"ИНН: {inn_raw}\nEmail: {email}\nНиша: {niche or niche_form}\n"
+            f"Источник: {source}\nИНН: {inn_raw}\nEmail: {email}\nНиша: {niche or niche_form}\n"
             "Лид в leads после аудита (BRIEFED/UNDER_QUALIFIED). ТЗ — по кнопке.",
         )
         logger.info("audit-site исход: accepted_inn inn={}", inn_raw)
@@ -1018,16 +1023,16 @@ async def audit_site_webhook(
     # Без ИНН → inbound_leads, оператор квалифицирует вручную
     out = _save_audit_inbound(
         db, email=email, phone=data.get("phone"), name=data.get("name"),
-        niche_form=niche_form, raw_answers=raw_answers,
+        niche_form=niche_form, raw_answers=raw_answers, source=source,
     )
     if out is None:
         return AuditSiteOut(status="error")
     if out.status == "duplicate":
         await _notify_operator("Аудит с сайта (нужен ИНН)",
-                               f"Email: {email}\nНиша: {niche_form}\n(обновлён existing inbound)")
+                               f"Источник: {source}\nEmail: {email}\nНиша: {niche_form}\n(обновлён existing inbound)")
         logger.info("audit-site исход: duplicate email={}", email)
     else:
         await _notify_operator("Аудит с сайта (нужен ИНН)",
-                               f"Email: {email}\nНиша: {niche_form}\nROI: {out.computed_roi_rub}")
+                               f"Источник: {source}\nEmail: {email}\nНиша: {niche_form}\nROI: {out.computed_roi_rub}")
         logger.info("audit-site исход: accepted_inbound id={}", out.inbound_id)
     return out
