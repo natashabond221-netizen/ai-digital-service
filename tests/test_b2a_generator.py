@@ -21,7 +21,9 @@ def test_b2a_run_end_to_end(monkeypatch):
         "subtitles_enabled": False, "brief": _brief(),
         "scene_prompts": [{"index": 0, "provider_prompt": "P", "is_continuity": False}]})
     monkeypatch.setattr(mn, "_download", AsyncMock())
-    # немая сцена → upload не зовётся; Suno мокаем (иной эндпоинт, не client)
+    # немая сцена → veo (отд. эндпоинт) + Suno мокаем (оба не через client)
+    monkeypatch.setattr(mn, "generate_video_veo",
+                        AsyncMock(return_value="http://x/a.mp4"))
     monkeypatch.setattr(mn, "generate_music_suno",
                         AsyncMock(return_value="http://x/music.mp3"))
     client = AsyncMock()

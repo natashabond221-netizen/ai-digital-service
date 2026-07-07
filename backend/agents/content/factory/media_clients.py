@@ -17,6 +17,12 @@ from loguru import logger
 UPLOAD_URL = "https://kieai.redpandaai.co/api/file-stream-upload"
 SUNO_GENERATE_URL = "https://api.kie.ai/api/v1/generate"
 SUNO_RECORD_URL = "https://api.kie.ai/api/v1/generate/record-info"
+# Veo — ОТДЕЛЬНЫЙ эндпоинт (НЕ jobs/createTask): id veo3_fast, aspectRatio camelCase,
+# статус successFlag (0=идёт,1=готово,2/3=провал), URL в response.resultUrls
+# (probe 2026-07-07 — общий jobs/createTask отбивал 'veo' 422).
+VEO_GENERATE_URL = "https://api.kie.ai/api/v1/veo/generate"
+VEO_RECORD_URL = "https://api.kie.ai/api/v1/veo/record-info"
+VEO_MODEL = "veo3_fast"
 
 # подменяется в тестах на httpx.MockTransport; None → реальная сеть
 _transport_for_test: httpx.MockTransport | None = None
@@ -53,7 +59,11 @@ async def upload_file(path: str, *, base: str = UPLOAD_URL) -> str:
     try:
         async with _client() as c:
             with p.open("rb") as fh:
-                r = await c.post(base, files={"file": (p.name, fh)})
+                # file-stream-upload требует form-поле uploadPath (папка на хосте),
+                # иначе 400 "Missing required parameter: uploadPath" — доказано
+                # probe 2026-07-07. Кладём в общую папку factory.
+                r = await c.post(base, files={"file": (p.name, fh)},
+                                 data={"uploadPath": "factory"})
             r.raise_for_status()
             url = ((r.json() or {}).get("data") or {}).get("downloadUrl")
     except httpx.HTTPError as e:
@@ -110,3 +120,56 @@ async def generate_music_suno(
                 await asyncio.sleep(poll_interval)
     except httpx.HTTPError as e:
         raise MediaClientError(f"suno http error: {e}") from e
+
+
+async def generate_video_veo(
+    prompt: str, *, aspect_ratio: str, max_wait: int, poll_interval: int,
+    image_url: str | None = None,
+) -> str:
+    """Генерит немую сцену через Veo3 Fast (/api/v1/veo/generate) + polling.
+
+    Veo не ложится на общий KieClient (jobs/createTask отбивает id 422). Отдельный
+    эндпоинт: model=veo3_fast, aspectRatio camelCase, статус successFlag, URL в
+    response.resultUrls (доказано probe 2026-07-02→перепроверено 2026-07-07).
+
+    Args:
+        prompt: текстовый промпт сцены.
+        aspect_ratio: соотношение сторон (например "9:16").
+        max_wait: максимум секунд ожидания.
+        poll_interval: пауза между опросами.
+        image_url: опц. стартовый кадр (continuity) — публичный URL.
+
+    Returns:
+        URL готового mp4 (response.resultUrls[0]).
+
+    Raises:
+        MediaClientError: задача упала, таймаут, сетевой сбой, кривой ответ.
+    """
+    body: dict = {"model": VEO_MODEL, "prompt": prompt, "aspectRatio": aspect_ratio}
+    if image_url:
+        body["imageUrls"] = [image_url]
+    try:
+        async with _client() as c:
+            r = await c.post(VEO_GENERATE_URL, json=body)
+            r.raise_for_status()
+            task_id = ((r.json() or {}).get("data") or {}).get("taskId")
+            if not task_id:
+                raise MediaClientError(f"veo no taskId: {r.text[:200]}")
+            start = time.monotonic()
+            while True:
+                if time.monotonic() - start > max_wait:
+                    raise MediaClientError(f"veo {task_id} timeout {max_wait}s")
+                rr = await c.get(VEO_RECORD_URL, params={"taskId": task_id})
+                rr.raise_for_status()
+                data = (rr.json() or {}).get("data") or {}
+                flag = data.get("successFlag")
+                if flag == 1:
+                    urls = ((data.get("response") or {}).get("resultUrls") or [])
+                    if urls:
+                        return urls[0]
+                    raise MediaClientError("veo success but no resultUrls")
+                if flag in (2, 3):
+                    raise MediaClientError(f"veo failed: {data.get('errorMessage')}")
+                await asyncio.sleep(poll_interval)
+    except httpx.HTTPError as e:
+        raise MediaClientError(f"veo http error: {e}") from e

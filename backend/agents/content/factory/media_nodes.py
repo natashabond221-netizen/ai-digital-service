@@ -16,7 +16,7 @@ from sqlalchemy import select
 from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory.ffmpeg_util import extract_last_frame
 from backend.agents.content.factory.media_clients import (
-    generate_music_suno, upload_file,
+    generate_music_suno, generate_video_veo, upload_file,
 )
 from backend.agents.content.factory.media_state import GeneratorState
 from backend.agents.content.factory.storyboard_repo import load_approved
@@ -247,19 +247,22 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
                 prev_silent_path = None
             else:
                 prompt_row = _by_index(state["scene_prompts"], sc.index) or {}
-                payload = {"prompt": prompt_row.get("provider_prompt", sc.visual_desc),
-                           "aspect_ratio": "9:16"}
+                prompt = prompt_row.get("provider_prompt", sc.visual_desc)
                 # continuity: last-frame берём только у ПРЕДЫДУЩЕЙ НЕМОЙ сцены
                 # (лицо из avatar-сцены как старт заезда машины = мусор)
+                start_image: str | None = None
                 if prompt_row.get("is_continuity") and prev_silent_path:
                     frame_dest = str(cfg.MEDIA_DIR / state["niche"]
                                      / f"lastframe_{sc.index}.png")
                     last = extract_last_frame(prev_silent_path, frame_dest)
                     if last:
-                        payload["image_url"] = await upload_file(last)
-                url, task_id = await client.create_and_wait(
-                    model=state["video_provider"], input=payload,
+                        start_image = await upload_file(last)
+                # Veo — отдельный эндпоинт (jobs/createTask отбивает id 422, probe
+                # 2026-07-07). Свой task_id veo не отдаёт в том же виде — трейсим None.
+                url = await generate_video_veo(
+                    prompt, aspect_ratio="9:16", image_url=start_image,
                     max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL)
+                task_id = None
                 muted = True
             dest = cfg.MEDIA_DIR / state["niche"] / f"scene_{sc.index}.mp4"
             await _download(url, dest)
