@@ -44,6 +44,7 @@ def list_inbound(db: Session = Depends(get_db)) -> dict:
                 "niche_type": r.niche_type,
                 "roi_answers": r.roi_answers,
                 "computed_roi_rub": r.computed_roi_rub,
+                "utm": r.utm,
                 "created_at": r.created_at.isoformat(),
             }
             for r in rows

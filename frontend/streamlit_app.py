@@ -72,6 +72,24 @@ def _api_alive() -> bool:
         return False
 
 
+# Маппинг канон-метки источника (backend/services/traffic_source.py) в
+# человекочитаемый бейдж. Тонкий UI: только рендер, логику меток не дублируем.
+_SOURCE_BADGES = {
+    "site": "🌐 Витрина",
+    "email": "✉️ Рассылка",
+    "tiktok": "🎵 TikTok",
+    "instagram": "📷 Instagram",
+    "vk": "🅥 VK",
+}
+
+
+def source_badge(canon: str | None) -> str:
+    """Бейдж источника для Inbox. Неизвестный канал показываем сырым."""
+    if not canon:
+        return _SOURCE_BADGES["site"]
+    return _SOURCE_BADGES.get(canon, f"🔗 {canon}")
+
+
 # ────────────────────────────────────────────────────────────── views
 
 def render_health_warning() -> None:
@@ -924,6 +942,9 @@ def render_lead_details(inn: str, name: str, show_title: bool = True) -> None:
         except httpx.HTTPError as e:
             st.error(f"Не удалось получить enrichment: {e}")
             return
+        audit_subs = enr.get("audit_submissions") or []
+        if audit_subs:
+            st.caption(f"Источник (последний аудит): {source_badge(audit_subs[-1].get('utm_source'))}")
         _render_timeline(enr)
 
     with st.expander("🛰 Digital-следы (Researcher)", expanded=False):
@@ -1311,8 +1332,9 @@ def render_inbound() -> None:
     for it in items:
         roi = it.get("computed_roi_rub")
         roi_label = f"{roi} ₽/мес" if roi is not None else "—"
+        badge = source_badge((it.get("utm") or {}).get("utm_source"))
         with st.expander(
-            f"{it['email']} · {it.get('niche_type') or '—'} · ROI {roi_label}"
+            f"{it['email']} · {it.get('niche_type') or '—'} · ROI {roi_label} · {badge}"
         ):
             st.json(it["roi_answers"])
             inn = st.text_input("ИНН для квалификации", key=f"inn_{it['id']}")
