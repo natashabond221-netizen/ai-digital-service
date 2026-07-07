@@ -37,3 +37,30 @@ def test_trailing_punctuation_not_swallowed() -> None:
     assert 'href="https://api.aidigitalservice.ru/r/abc"' in html
     # точка осталась снаружи ссылки
     assert "</a>." in html
+
+
+def test_escapes_html_special_chars() -> None:
+    """User-controlled текст (utm_source/email/niche) не должен внедрять HTML."""
+    html = _plain_to_html("<script>alert(1)</script>")
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_escapes_ampersand_in_plain_text() -> None:
+    """Голый `&` в не-URL тексте должен экранироваться в `&amp;`."""
+    html = _plain_to_html("Rock & Roll")
+    assert "&amp;" in html
+    assert "Rock & Roll" not in html
+
+
+def test_linkify_still_works_after_escape() -> None:
+    """Экранирование не должно ломать кликабельность ссылок."""
+    html = _plain_to_html("см https://api.aidigitalservice.ru/r/abc")
+    assert '<a href="https://api.aidigitalservice.ru/r/abc"' in html
+
+
+def test_url_with_query_params_survives() -> None:
+    """URL с `&` в query не должен быть разорван экранированием."""
+    url = "https://x.ru/a?b=1&c=2"
+    html = _plain_to_html(f"вот: {url}")
+    assert f'href="{url}"' in html

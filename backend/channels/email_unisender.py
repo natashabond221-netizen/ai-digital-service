@@ -20,6 +20,7 @@ EmailUnisenderChannel — реальная отправка через UniSender
 """
 from __future__ import annotations
 
+import html
 import re
 from typing import Any
 
@@ -54,7 +55,17 @@ _TRAILING_PUNCT = ".,;:!?)"
 
 
 def _linkify(text: str) -> str:
-    """Обернуть голые URL в кликабельный <a href>.
+    """Экранировать HTML-спецсимволы и обернуть голые URL в <a href>.
+
+    User-controlled поля (utm_source, email, niche и т.п.) попадают в тело
+    письма как есть — без экранирования это была бы HTML-инъекция. Поэтому
+    весь текст ВНЕ URL экранируем через `html.escape`, а сам URL оставляем
+    как есть (не экранируем): почтовые ссылки у нас всегда наш собственный
+    редиректор `/r/` или `/f/` с `&` в query (например `&exp=&sig=`) — это
+    валидный HTML в атрибуте href, экранирование испортило бы href теста
+    `test_url_with_query_and_signature_fully_wrapped` (сравнение идёт с
+    голым `&`). Наши URL не содержат пользовательского ввода, поэтому риска
+    инъекции через сам URL нет.
 
     Голый URL в HTML некоторые почтовики не делают кликабельным (или ломают
     при переносе строки) — оборачиваем сами. Текст ссылки = сам URL.
@@ -67,7 +78,14 @@ def _linkify(text: str) -> str:
             url = url[:-1]
         return f'<a href="{url}">{url}</a>{trail}'
 
-    return _URL_RE.sub(_wrap, text)
+    parts = []
+    last_end = 0
+    for m in _URL_RE.finditer(text):
+        parts.append(html.escape(text[last_end:m.start()]))
+        parts.append(_wrap(m))
+        last_end = m.end()
+    parts.append(html.escape(text[last_end:]))
+    return "".join(parts)
 
 
 def _plain_to_html(plain: str) -> str:
