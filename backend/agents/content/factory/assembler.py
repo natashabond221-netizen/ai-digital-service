@@ -117,3 +117,119 @@ def build_concat_cmd(
         "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest,
     ]
+
+
+def build_music_mix_cmd(
+    video: str, music: str, sfx_events: list[tuple[str, float]],
+    total: float, dest: str,
+) -> list[str]:
+    """Наложение фон-музыки (ducking) и SFX отдельным проходом.
+
+    Args:
+        video: склеенное видео+голос (из build_concat_cmd).
+        music: путь к фон-музыке (Suno).
+        sfx_events: список (путь_sfx, offset_сек) для notify-звуков.
+        total: общий хронометраж (для atrim музыки).
+        dest: финальный mp4.
+
+    Returns:
+        Список аргументов ffmpeg.
+    """
+    inputs = ["-i", video, "-i", music]
+    for sfx_path, _ in sfx_events:
+        inputs += ["-i", sfx_path]
+
+    parts = [
+        f"[1:a]aloop=loop=-1:size=2e+09,atrim=0:{total},volume=0.25[mus]",
+        "[mus][0:a]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[dm]",
+    ]
+    mix_labels = ["[0:a]", "[dm]"]
+    for i, (_, off) in enumerate(sfx_events):
+        ms = int(off * 1000)
+        idx = 2 + i          # входы sfx идут после video(0) и music(1)
+        parts.append(f"[{idx}:a]adelay={ms}|{ms},volume=0.8[n{i}]")
+        mix_labels.append(f"[n{i}]")
+    # duration=longest (НЕ first): first обрезал бы фонограмму по длине ГОЛОСА
+    # ([0:a]), а голос короче ролика на хвостовые немые сцены — музыка бы обрывалась.
+    # Музыка уже подрезана atrim до total, поэтому longest = точно длина ролика.
+    parts.append("".join(mix_labels) + f"amix=inputs={len(mix_labels)}:duration=longest:normalize=0[aout]")
+
+    return [
+        "ffmpeg", "-y", *inputs,
+        "-filter_complex", "; ".join(parts),
+        "-map", "0:v", "-map", "[aout]",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        "-movflags", "+faststart", "-shortest", dest,
+    ]
+
+
+def build_ass(scenes: list[dict]) -> str:
+    """Генерит ASS-субтитры из таймингов сцен.
+
+    Args:
+        scenes: список [{start: float, end: float, text: str}].
+
+    Returns:
+        Содержимое .ass файла (строка).
+    """
+    def _ts(sec: float) -> str:
+        h = int(sec // 3600)
+        m = int((sec % 3600) // 60)
+        s = sec % 60
+        return f"{h}:{m:02d}:{s:05.2f}"
+
+    header = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 720\nPlayResY: 1280\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, "
+        "BorderStyle, Outline, Shadow, Alignment, MarginV\n"
+        "Style: Default,Arial,48,&H00FFFFFF,&H00000000,1,3,1,2,120\n\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Text\n"
+    )
+    lines = [
+        f"Dialogue: 0,{_ts(sc['start'])},{_ts(sc['end'])},Default,{sc['text']}"
+        for sc in scenes if sc.get("text")
+    ]
+    return header + "\n".join(lines) + "\n"
+
+
+def build_subtitles_cmd(video: str, ass_path: str, dest: str) -> list[str]:
+    """Прожигает ASS-субтитры в видео.
+
+    Args:
+        video: входное видео.
+        ass_path: путь к .ass файлу.
+        dest: выходной mp4.
+
+    Returns:
+        Список аргументов ffmpeg.
+    """
+    return [
+        "ffmpeg", "-y", "-i", video,
+        "-vf", f"subtitles={ass_path}",
+        "-c:v", "libx264", "-profile:v", "main", "-pix_fmt", "yuv420p",
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+        "-c:a", "copy", "-movflags", "+faststart", dest,
+    ]
+
+
+def build_sfx_synth_cmd(dest: str) -> list[str]:
+    """Синтезирует notify-тон (два sine 1568+2093Hz) в mp3 через ffmpeg.
+
+    Источник SFX = синтез (доказано R&D: ElevenLabs sound-effect-v2 сломан).
+    Дефолтный notify-«пиу»; SFX-профиль ниши — в бэклоге.
+
+    Args:
+        dest: путь для mp3 с тоном.
+
+    Returns:
+        Список аргументов ffmpeg.
+    """
+    return [
+        "ffmpeg", "-y",
+        "-f", "lavfi", "-i", "sine=frequency=1568:duration=0.15",
+        "-f", "lavfi", "-i", "sine=frequency=2093:duration=0.15",
+        "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1[out]",
+        "-map", "[out]", "-c:a", "libmp3lame", dest,
+    ]

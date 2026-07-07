@@ -31,3 +31,43 @@ def test_concat_cmd_uses_xfade_and_acrossfade_not_amix():
     assert "adelay" not in joined and "amix" not in joined   # голоса ТОЛЬКО acrossfade
     assert "bt709" in joined                                  # против чёрного QuickTime
     assert "profile:v" in joined and "main" in joined
+
+
+def test_music_mix_ducking_and_sfx():
+    cmd = asm.build_music_mix_cmd(
+        "vv.mp4", "music.mp3", [("notify.mp3", 2.5)], total=10.0, dest="final.mp4")
+    joined = " ".join(cmd)
+    assert "sidechaincompress" in joined       # ducking музыки под речь
+    assert "aloop" in joined                    # музыка зациклена
+    assert "adelay=2500" in joined              # sfx на offset 2.5с → 2500мс
+    assert "amix" in joined
+    # duration=longest, НЕ first: иначе музыка обрежется по короткому голосу
+    assert "duration=longest" in joined and "duration=first" not in joined
+
+
+def test_music_mix_no_sfx_ok():
+    cmd = asm.build_music_mix_cmd("vv.mp4", "music.mp3", [], total=8.0, dest="f.mp4")
+    joined = " ".join(cmd)
+    assert "sidechaincompress" in joined
+    assert "adelay" not in joined               # sfx нет → без adelay
+
+
+def test_build_ass_has_dialogue_lines():
+    ass = asm.build_ass([{"start": 0.0, "end": 2.5, "text": "Привет"},
+                         {"start": 2.5, "end": 5.0, "text": "Готово"}])
+    assert "Привет" in ass and "Готово" in ass
+    assert "Dialogue:" in ass and "[Events]" in ass
+
+
+def test_subtitles_cmd_burns_ass():
+    cmd = asm.build_subtitles_cmd("in.mp4", "subs.ass", "out.mp4")
+    joined = " ".join(cmd)
+    assert "subtitles=" in joined and "subs.ass" in joined
+
+
+def test_sfx_synth_uses_sine_tones():
+    cmd = asm.build_sfx_synth_cmd("notify.mp3")
+    joined = " ".join(cmd)
+    assert "sine=frequency=1568" in joined      # синтез, не файл
+    assert "sine=frequency=2093" in joined
+    assert "notify.mp3" in joined
