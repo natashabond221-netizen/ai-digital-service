@@ -163,6 +163,27 @@ def build_music_mix_cmd(
     ]
 
 
+def _escape_ass(text: str) -> str:
+    r"""Экранирует ASS-спецсимволы в текст реплики.
+
+    ASS использует фигурные скобки {, } для override-тегов. Каждую скобку
+    нужно экранировать обратным слэшем. Кроме того, переводы строк \n должны
+    заменяться на ASS hard line break \N, чтобы Dialogue-строка осталась одной
+    логической линией в файле.
+
+    Args:
+        text: исходный текст реплики (может содержать фигурные скобки, переводы строк).
+
+    Returns:
+        Текст с экранированными скобками и заменёнными переводами строк.
+    """
+    # Экранирование фигурных скобок обратным слэшем
+    text = text.replace("{", r"\{").replace("}", r"\}")
+    # Замена \n и \r\n на ASS hard line break \N
+    text = text.replace("\r\n", r"\N").replace("\n", r"\N")
+    return text
+
+
 def build_ass(scenes: list[dict]) -> str:
     """Генерит ASS-субтитры из таймингов сцен.
 
@@ -188,7 +209,7 @@ def build_ass(scenes: list[dict]) -> str:
         "Format: Layer, Start, End, Style, Text\n"
     )
     lines = [
-        f"Dialogue: 0,{_ts(sc['start'])},{_ts(sc['end'])},Default,{sc['text']}"
+        f"Dialogue: 0,{_ts(sc['start'])},{_ts(sc['end'])},Default,{_escape_ass(sc['text'])}"
         for sc in scenes if sc.get("text")
     ]
     return header + "\n".join(lines) + "\n"

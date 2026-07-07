@@ -71,3 +71,12 @@ def test_sfx_synth_uses_sine_tones():
     assert "sine=frequency=1568" in joined      # синтез, не файл
     assert "sine=frequency=2093" in joined
     assert "notify.mp3" in joined
+
+
+def test_build_ass_escapes_special_chars():
+    ass = asm.build_ass([{"start": 0.0, "end": 2.0, "text": "текст {с тегом}\nи переносом"}])
+    # фигурные скобки экранированы (не остаются голыми override-тегами)
+    assert "{с тегом}" not in ass
+    # перевод строки внутри реплики заменён на ASS-перенос \N (не голый \n, ломающий Dialogue)
+    dialogue_lines = [l for l in ass.splitlines() if l.startswith("Dialogue:")]
+    assert len(dialogue_lines) == 1  # реплика осталась ОДНОЙ строкой Dialogue
