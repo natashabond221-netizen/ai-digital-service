@@ -246,7 +246,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 **Interfaces:**
 - Consumes: `XF`, `compute_offsets` (Task 1).
 - Produces:
-  - `build_music_mix_cmd(video: str, music: str, sfx_events: list[tuple[str, float]], total: float, dest: str) -> list[str]` — отдельный проход поверх склеенного видео: фон-музыка через `sidechaincompress` (ducking под речь), каждый SFX через `adelay` на offset события; `amix` музыки+речи+sfx. Музыка зациклена `aloop` + `atrim` до total, громкость 0.25.
+  - `build_music_mix_cmd(video: str, music: str, sfx_events: list[tuple[str, float]], total: float, dest: str) -> list[str]` — отдельный проход поверх склеенного видео: фон-музыка через `sidechaincompress` (ducking под речь), каждый SFX через `adelay` на offset события; `amix` музыки+речи+sfx с `duration=longest` (НЕ first — иначе фонограмма обрежется по короткому голосу, музыка пропадёт на хвостовых немых сценах). Музыка зациклена `aloop` + `atrim` до total, громкость 0.25.
   - `build_subtitles_cmd(video: str, ass_path: str, dest: str) -> list[str]` — прожиг ASS-субтитров (`subtitles=ass_path`).
   - `build_ass(scenes: list[dict]) -> str` — генерит ASS-контент из [{start, end, text}] по таймингам сцен.
   - `build_sfx_synth_cmd(dest: str) -> list[str]` — СИНТЕЗ notify-тона через ffmpeg (два `sine` 1568+2093Hz, ~0.3с) в mp3. Источник SFX = синтез, НЕ готовый файл и НЕ elevenlabs (сломан). `Scene.sfx` — это флаг/описание («звук уведомления»), не путь; наличие непустого `sfx` → синтезируем notify.
@@ -263,6 +263,8 @@ def test_music_mix_ducking_and_sfx():
     assert "aloop" in joined                    # музыка зациклена
     assert "adelay=2500" in joined              # sfx на offset 2.5с → 2500мс
     assert "amix" in joined
+    # duration=longest, НЕ first: иначе музыка обрежется по короткому голосу
+    assert "duration=longest" in joined and "duration=first" not in joined
 
 
 def test_music_mix_no_sfx_ok():
@@ -333,7 +335,10 @@ def build_music_mix_cmd(
         idx = 2 + i          # входы sfx идут после video(0) и music(1)
         parts.append(f"[{idx}:a]adelay={ms}|{ms},volume=0.8[n{i}]")
         mix_labels.append(f"[n{i}]")
-    parts.append("".join(mix_labels) + f"amix=inputs={len(mix_labels)}:duration=first:normalize=0[aout]")
+    # duration=longest (НЕ first): first обрезал бы фонограмму по длине ГОЛОСА
+    # ([0:a]), а голос короче ролика на хвостовые немые сцены — музыка бы обрывалась.
+    # Музыка уже подрезана atrim до total, поэтому longest = точно длина ролика.
+    parts.append("".join(mix_labels) + f"amix=inputs={len(mix_labels)}:duration=longest:normalize=0[aout]")
 
     return [
         "ffmpeg", "-y", *inputs,
@@ -564,9 +569,12 @@ def _probe_duration(path: str) -> float:
 
 def _probe_yavg(path: str) -> list[float]:
     """Возвращает YAVG кадров через signalstats (список средних яркостей)."""
+    # путь в movie= — часть строки-фильтра: экранируем спецсимволы lavfi (':', '\'),
+    # иначе ниша/путь с пробелом или двоеточием сломает парсинг фильтра
+    safe = path.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-f", "lavfi",
-         f"movie={path},signalstats", "-show_entries", "frame_tags=lavfi.signalstats.YAVG",
+         f"movie='{safe}',signalstats", "-show_entries", "frame_tags=lavfi.signalstats.YAVG",
          "-of", "json"], check=True, capture_output=True, text=True, timeout=120)
     data = json.loads(out.stdout or "{}")
     vals: list[float] = []
@@ -622,7 +630,10 @@ def assemble_node(
     # 3) музыка (ducking) + SFX — отдельным проходом, если есть музыка.
     # SFX синтезируется (notify-тон), sc.sfx — флаг/описание, НЕ путь к файлу.
     offs = asm.compute_offsets(durations)
-    scene_starts = [0.0] + offs   # начало каждой сцены во времени финала
+    # УПРОЩЕНИЕ (осознанное, НЕ баг): начало сцены ≈ её xfade-offset. Из-за нахлёста
+    # переходов реальное начало на ~XF раньше, но для короткого notify-«пиу» и
+    # подписей смещение ±0.5с незаметно. Точный тайминг — в бэклоге, не чинить на E2E.
+    scene_starts = [0.0] + offs   # приблизительное начало каждой сцены во времени финала
     sfx_events: list[tuple[str, float]] = []
     for pos, v in enumerate(survived):
         sc = _scene_by_index(state, v["index"])
@@ -821,7 +832,7 @@ def persist_prompts_node(
                 row = PromptLibrary(
                     provider=state["video_provider"], scene_type="scene",
                     prompt_template=pr.get("provider_prompt", ""), rating=0,
-                    example_result=None)
+                    example_result=state["final_video_path"])  # связь промпт→результат
                 row.id = uuid.uuid4()
                 s.add(row)
             s.commit()
