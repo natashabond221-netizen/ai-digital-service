@@ -9,10 +9,12 @@ import json
 
 from loguru import logger
 
+from backend.agents.content.factory.mode_registry import get_mode
 from backend.agents.content.factory.screenwriter_prompts import (
     SCREENWRITER_SYSTEM_PROMPT, build_screenwriter_prompt, build_script_retry_feedback,
 )
 from backend.agents.content.factory.screenwriter_state import ScreenwriterState
+from backend.agents.content.factory.script_repo import save_scripts
 from backend.agents.content.factory.script_schemas import Script
 from backend.agents.content.factory.script_validation import validate_script
 
@@ -50,6 +52,20 @@ def _parse_three(raw: str) -> list[Script]:
     """
     data = json.loads(_strip_json(raw))
     return [Script(**item) for item in data]
+
+
+def load_brief_node(state: ScreenwriterState) -> dict:
+    """Досыпает дефолты режима: если aspect_ratio пуст — берёт дефолт режима.
+
+    Args:
+        state: стейт (mode, topic, aspect_ratio, icp_pain).
+
+    Returns:
+        dict с нормализованным aspect_ratio.
+    """
+    m = get_mode(state["mode"])
+    aspect = state["aspect_ratio"] or m.default_aspect
+    return {"aspect_ratio": aspect}
 
 
 async def write_scripts_node(state: ScreenwriterState, *, router) -> dict:
@@ -95,3 +111,19 @@ async def write_scripts_node(state: ScreenwriterState, *, router) -> dict:
     raise ValueError(
         f"Сценарист не выдал 3 валидных Script за {MAX_SCRIPT_RETRIES} попыток: {last_errors}"
     )
+
+
+def persist_scripts_node(state: ScreenwriterState, *, session_factory) -> dict:
+    """Пишет 3 варианта в content_scripts, возвращает variant_group.
+
+    Args:
+        state: стейт (mode, topic, scripts).
+        session_factory: фабрика сессии.
+
+    Returns:
+        dict с variant_group.
+    """
+    vg, _ids = save_scripts(
+        session_factory=session_factory, mode=state["mode"],
+        topic=state["topic"], scripts=state["scripts"])
+    return {"variant_group": vg}

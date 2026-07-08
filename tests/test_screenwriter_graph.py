@@ -53,3 +53,26 @@ def test_write_scripts_fatal_after_retries():
     r = _FakeRouter([bad, bad, bad])
     with pytest.raises(ValueError):
         asyncio.run(write_scripts_node(_state(), router=r))
+
+
+def test_load_brief_fills_default_aspect_when_empty():
+    from backend.agents.content.factory.screenwriter_nodes import load_brief_node
+    st = {"mode": "cartoon", "topic": "t", "aspect_ratio": "", "icp_pain": None,
+          "scripts": [], "errors": [], "variant_group": ""}
+    out = load_brief_node(st)
+    assert out["aspect_ratio"] == "16:9"  # дефолт cartoon
+
+
+def test_graph_run_end_to_end_with_fakes():
+    from contextlib import contextmanager
+    from unittest.mock import MagicMock
+    from backend.agents.content.factory import screenwriter_graph as g
+
+    @contextmanager
+    def sf():
+        yield MagicMock()
+
+    out = asyncio.run(g.run(mode="sales_reels", topic="t",
+                            router=_FakeRouter([_valid_three()]), session_factory=sf))
+    assert out["variant_group"]
+    assert len(out["scripts"]) == 3
