@@ -216,6 +216,33 @@ def build_music_mix_cmd(
     ]
 
 
+def build_music_overlay_cmd(
+    video: str, music: str, total: float, dest: str,
+) -> list[str]:
+    """Кладёт цельный трек Suno поверх видео на полной громкости (music_clip).
+
+    В отличие от build_music_mix_cmd (ducking под голос для sales_reels), здесь
+    трек — ОСНОВНАЯ дорожка: голоса нет (все сцены muted), приглушать не под что.
+    Звук видео отбрасывается, берётся только трек, подрезанный до хронометража.
+
+    Args:
+        video: склеенное видео (немые/muted сцены).
+        music: путь к цельному треку Suno.
+        total: общий хронометраж ролика (atrim трека).
+        dest: финальный mp4.
+
+    Returns:
+        Список аргументов ffmpeg.
+    """
+    return [
+        "ffmpeg", "-y", "-i", video, "-i", music,
+        "-filter_complex", f"[1:a]atrim=0:{total},asetpts=PTS-STARTPTS[aout]",
+        "-map", "0:v", "-map", "[aout]",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        "-movflags", "+faststart", "-shortest", dest,
+    ]
+
+
 def _escape_ass(text: str) -> str:
     r"""Экранирует ASS-спецсимволы в текст реплики.
 

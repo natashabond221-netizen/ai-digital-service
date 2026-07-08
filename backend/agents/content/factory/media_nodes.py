@@ -237,6 +237,21 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     brief = state["brief"]
     errors = list(state["errors"])
     is_music_clip = state.get("mode") == "music_clip"
+    # music_clip: трек ведёт — он должен быть готов ДО видео (для сегментов липсинка).
+    # Граф ставит generate_music после видео, поэтому здесь генерим лениво, если пуст.
+    if is_music_clip and not state.get("music_path"):
+        try:
+            mb = brief.style_preset or "cinematic"
+            url = await generate_music_suno(
+                f"Music track, {mb} style, theme {state['niche']}",
+                callback_url=cfg.SUNO_CALLBACK_URL, model=cfg.SUNO_MODEL,
+                max_wait=cfg.MUSIC_MAX_WAIT, poll_interval=cfg.MUSIC_POLL)
+            dest = cfg.MEDIA_DIR / state["niche"] / "music.mp3"
+            await _download(url, dest)
+            state = {**state, "music_path": str(dest)}
+        except Exception as e:  # noqa: BLE001 — graceful; поющие сцены упадут по месту
+            logger.warning("music_clip track pre-gen failed: {}", e)
+            errors.append(f"music_pregen: {e}")
     videos: list[dict] = []
     prev_silent_path: str | None = None   # last-frame берём ТОЛЬКО у немой сцены
     sung_offset = 0.0   # смещение поющей сцены в цельном треке (music_clip)
@@ -326,6 +341,9 @@ async def generate_music_node(state: GeneratorState) -> dict:
     """
     brief = state["brief"]
     errors = list(state["errors"])
+    # music_clip уже сгенерил цельный трек в generate_videos (он ведёт клип) — не дублируем
+    if state.get("music_path"):
+        return {"music_path": state["music_path"], "errors": errors}
     try:
         prompt = f"Background music, {brief.style_preset} style, theme {state['niche']}"
         url = await generate_music_suno(

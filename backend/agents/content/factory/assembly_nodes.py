@@ -111,7 +111,11 @@ def assemble_node(
             sfx_events.append((sfx_path, scene_starts[pos] if pos < len(scene_starts) else 0.0))
     if state["music_path"]:
         mixed = str(workdir / "mixed.mp4")
-        run(asm.build_music_mix_cmd(current, state["music_path"], sfx_events, total, mixed))
+        if state.get("mode") == "music_clip":
+            # клип: трек — основная дорожка на полной громкости, без ducking
+            run(asm.build_music_overlay_cmd(current, state["music_path"], total, mixed))
+        else:
+            run(asm.build_music_mix_cmd(current, state["music_path"], sfx_events, total, mixed))
         current = mixed
     elif sfx_events:
         errors.append("assemble: есть SFX, но нет музыки — SFX-проход пропущен")

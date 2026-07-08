@@ -90,3 +90,15 @@ def test_music_clip_singing_scene_uses_avatar_with_segment(monkeypatch, tmp_path
     # для поющей сцены вырезан сегмент трека
     assert len(calls["segments"]) == 1
     assert out["scene_videos"][0]["path"]
+    # music_clip: ВСЕ сцены muted (звук финала = цельный трек)
+    assert all(v["muted"] for v in out["scene_videos"])
+
+
+def test_music_overlay_cmd_full_volume_no_ducking():
+    """music_clip: трек кладётся целиком на полной громкости, без ducking."""
+    from backend.agents.content.factory.assembler import build_music_overlay_cmd
+    cmd = build_music_overlay_cmd("video.mp4", "track.mp3", 20.0, "out.mp4")
+    joined = " ".join(cmd)
+    assert "sidechaincompress" not in joined  # нет ducking
+    assert "track.mp3" in joined
+    assert cmd[-1] == "out.mp4"
