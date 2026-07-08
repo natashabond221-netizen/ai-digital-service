@@ -59,5 +59,6 @@ async def run(
     initial: ScreenwriterState = {
         "mode": mode, "topic": topic, "aspect_ratio": aspect_ratio,
         "icp_pain": icp_pain, "scripts": [], "errors": [], "variant_group": "",
+        "script_ids": [],
     }
     return await compiled.ainvoke(initial)

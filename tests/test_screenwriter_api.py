@@ -12,7 +12,8 @@ def _script():
 
 def test_post_scripts_returns_three(monkeypatch):
     async def _fake_run(**kw):
-        return {"variant_group": "vg-1", "scripts": [_script(), _script(), _script()]}
+        return {"variant_group": "vg-1", "script_ids": ["id0", "id1", "id2"],
+                "scripts": [_script(), _script(), _script()]}
 
     monkeypatch.setattr("backend.api.screenwriter.screenwriter_run", _fake_run)
     c = TestClient(app)
@@ -22,6 +23,7 @@ def test_post_scripts_returns_three(monkeypatch):
     body = r.json()
     assert body["variant_group"] == "vg-1"
     assert len(body["scripts"]) == 3
+    assert body["scripts"][0]["script_id"] == "id0"  # id для выбора в UI
 
 
 def test_post_scripts_rejects_unknown_mode():

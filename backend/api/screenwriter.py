@@ -79,10 +79,25 @@ async def create_scripts(body: ScriptsIn) -> dict:
     out = await screenwriter_run(
         mode=body.mode, topic=body.topic,
         aspect_ratio=body.aspect_ratio, icp_pain=body.icp_pain)
-    return {
-        "variant_group": out["variant_group"],
-        "scripts": [s.model_dump() for s in out["scripts"]],
-    }
+    return _scripts_payload(out)
+
+
+def _scripts_payload(out: dict) -> dict:
+    """Собирает ответ: variant_group + scripts с их id (для выбора в UI).
+
+    Args:
+        out: финальный стейт графа (variant_group, script_ids, scripts).
+
+    Returns:
+        dict с variant_group и списком {script_id, ...Script}.
+    """
+    ids = out.get("script_ids", [])
+    scripts = []
+    for i, s in enumerate(out["scripts"]):
+        d = s.model_dump()
+        d["script_id"] = ids[i] if i < len(ids) else None
+        scripts.append(d)
+    return {"variant_group": out["variant_group"], "scripts": scripts}
 
 
 @router.post("/scripts/{variant_group}/choose")
@@ -150,10 +165,7 @@ async def regenerate(variant_group: str, body: ScriptsIn) -> dict:
     out = await screenwriter_run(
         mode=body.mode, topic=body.topic,
         aspect_ratio=body.aspect_ratio, icp_pain=body.icp_pain)
-    return {
-        "variant_group": out["variant_group"],
-        "scripts": [s.model_dump() for s in out["scripts"]],
-    }
+    return _scripts_payload(out)
 
 
 @router.post("/scripts/{script_id}/produce")

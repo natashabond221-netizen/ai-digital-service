@@ -121,9 +121,9 @@ def persist_scripts_node(state: ScreenwriterState, *, session_factory) -> dict:
         session_factory: фабрика сессии.
 
     Returns:
-        dict с variant_group.
+        dict с variant_group и script_ids.
     """
-    vg, _ids = save_scripts(
+    vg, ids = save_scripts(
         session_factory=session_factory, mode=state["mode"],
         topic=state["topic"], scripts=state["scripts"])
-    return {"variant_group": vg}
+    return {"variant_group": vg, "script_ids": ids}

@@ -17,6 +17,7 @@ class ScreenwriterState(TypedDict):
         scripts: 3 сгенерированных сценария.
         errors: накопленные ошибки/деградации.
         variant_group: UUID группы вариантов (проставляется на персисте).
+        script_ids: UUID сохранённых вариантов (в порядке scripts).
     """
 
     mode: str
@@ -26,3 +27,4 @@ class ScreenwriterState(TypedDict):
     scripts: list[Script]
     errors: list[str]
     variant_group: str
+    script_ids: list[str]
