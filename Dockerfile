@@ -12,6 +12,9 @@ FROM python:3.11-slim-bookworm
 #   libgdk-pixbuf/
 #   shared-mime-info
 # curl                — для HEALTHCHECK.
+# ffmpeg              — монтаж контент-фабрики B2b (нормализация/склейка/микс/
+#   сегменты липсинка) + прожиг субтитров (-vf subtitles=, требует libass;
+#   пакет ffmpeg из bookworm собран с --enable-libass).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
@@ -24,6 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgdk-pixbuf2.0-0 \
     shared-mime-info \
     curl \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
