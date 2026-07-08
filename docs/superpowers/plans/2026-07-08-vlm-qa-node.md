@@ -17,6 +17,7 @@
 - Расширение `llm_router` строго аддитивно: `images=None` → нулевая регрессия существующих текстовых вызовов.
 - QA — только для НЕМЫХ (`muted=True`) сцен. Говорящие (avatar) не оцениваются.
 - Тесты на моках (KIE/router/ffmpeg инъектируются), реальную сеть не дёргаем.
+- **Async-тесты — паттерн проекта БЕЗ `pytest-asyncio`** (он не установлен): async-функции зовём через `asyncio.run(...)`, моки — `unittest.mock.AsyncMock`. НЕ использовать `@pytest.mark.asyncio` / `async def test_*` / `await` в тестах. Каждый тест-файл начинается с `import asyncio`. Пример: вместо `async def test_x(): out = await node(state)` пиши `def test_x(): out = asyncio.run(node(state))`. Образец — `tests/test_content_nodes.py`.
 - Дефолты конфига: `QA_ENABLED=True`, `QA_SCORE_THRESHOLD=6`, `QA_RETRY_BUDGET=4`, `QA_MAX_ATTEMPTS_PER_SCENE=2`, `QA_FRAMES_PER_SCENE=3`, `QA_VISION_TASK="vision"`.
 
 ## File Structure
@@ -45,7 +46,7 @@
 
 ```python
 # tests/test_router_vision.py
-import pytest
+import asyncio
 from backend.core import llm_router
 
 
@@ -54,8 +55,7 @@ def test_vision_chain_exists():
     assert len(llm_router.MODEL_CHAINS["vision"]) >= 1
 
 
-@pytest.mark.asyncio
-async def test_acomplete_images_builds_multimodal(monkeypatch):
+def test_acomplete_images_builds_multimodal(monkeypatch):
     captured = {}
 
     async def fake_call_one(model, messages, *a, **kw):
@@ -64,7 +64,7 @@ async def test_acomplete_images_builds_multimodal(monkeypatch):
 
     monkeypatch.setattr(llm_router, "_call_one", fake_call_one)
     r = llm_router.LLMRouter()
-    out = await r.acomplete("оцени", task_type="vision", images=["QUJD"])
+    out = asyncio.run(r.acomplete("оцени", task_type="vision", images=["QUJD"]))
     user = captured["messages"][-1]
     assert user["role"] == "user"
     # мультимодальный контент-массив
@@ -76,8 +76,7 @@ async def test_acomplete_images_builds_multimodal(monkeypatch):
     assert out == '{"ok": true}'
 
 
-@pytest.mark.asyncio
-async def test_acomplete_no_images_unchanged(monkeypatch):
+def test_acomplete_no_images_unchanged(monkeypatch):
     captured = {}
 
     async def fake_call_one(model, messages, *a, **kw):
@@ -86,7 +85,7 @@ async def test_acomplete_no_images_unchanged(monkeypatch):
 
     monkeypatch.setattr(llm_router, "_call_one", fake_call_one)
     r = llm_router.LLMRouter()
-    out = await r.acomplete("привет", task_type="fast")
+    out = asyncio.run(r.acomplete("привет", task_type="fast"))
     # старое поведение: content — строка
     assert captured["messages"][-1]["content"] == "привет"
     assert out == "text-ok"
@@ -177,7 +176,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 ```python
 # tests/test_qa_judge.py
-import pytest
+import asyncio
 from backend.agents.content.factory import qa_judge
 
 
@@ -189,27 +188,24 @@ class FakeRouter:
         return self._reply
 
 
-@pytest.mark.asyncio
-async def test_judge_parses_reject():
+def test_judge_parses_reject():
     r = FakeRouter('{"score": 3, "verdict": "reject", "reasons": ["морфинг лица"]}')
-    out = await qa_judge.judge_scene(["QUJD"], router=r, scene_desc="заезд машины", threshold=6)
+    out = asyncio.run(qa_judge.judge_scene(["QUJD"], router=r, scene_desc="заезд машины", threshold=6))
     assert out["verdict"] == "reject"
     assert out["score"] == 3
     assert "морфинг лица" in out["reasons"]
 
 
-@pytest.mark.asyncio
-async def test_judge_below_threshold_is_reject():
+def test_judge_below_threshold_is_reject():
     r = FakeRouter('{"score": 5, "verdict": "ok", "reasons": []}')
-    out = await qa_judge.judge_scene(["QUJD"], router=r, scene_desc="x", threshold=6)
+    out = asyncio.run(qa_judge.judge_scene(["QUJD"], router=r, scene_desc="x", threshold=6))
     # score < threshold перекрывает verdict модели → reject
     assert out["verdict"] == "reject"
 
 
-@pytest.mark.asyncio
-async def test_judge_non_json_graceful():
+def test_judge_non_json_graceful():
     r = FakeRouter("Error: цепочка моделей исчерпана")
-    out = await qa_judge.judge_scene(["QUJD"], router=r, scene_desc="x", threshold=6)
+    out = asyncio.run(qa_judge.judge_scene(["QUJD"], router=r, scene_desc="x", threshold=6))
     assert out["verdict"] == "ok"  # graceful: не роняем ролик
 ```
 
@@ -344,7 +340,7 @@ async def judge_scene(
     if not frames_b64:
         return graceful
     try:
-        raw = await router.acomplete(
+        raw = asyncio.run(router.acomplete()
             f"Сцена: {scene_desc}. Оцени кадры.",
             task_type="vision",
             system_prompt=_JUDGE_SYSTEM,
@@ -462,7 +458,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 ```python
 # tests/test_generator_retry.py — ДОБАВИТЬ
-import pytest
+import asyncio
 from backend.agents.content.factory import media_nodes
 
 
@@ -481,8 +477,7 @@ def _brief(n_scenes):
     return SimpleNamespace(scenes=scenes)
 
 
-@pytest.mark.asyncio
-async def test_retry_indices_selective(monkeypatch, tmp_path):
+def test_retry_indices_selective(monkeypatch, tmp_path):
     # при retry_indices=[1] трогаем только сцену 1, сцена 0 сохраняется
     monkeypatch.setattr(media_nodes, "_download", _fake_download)
     monkeypatch.setattr(media_nodes.cfg, "MEDIA_DIR", tmp_path)
@@ -494,22 +489,21 @@ async def test_retry_indices_selective(monkeypatch, tmp_path):
         {"index": 1, "path": None, "task_id": None, "status": "failed", "muted": True},
     ]
     state["scene_attempts"] = {1: 1}
-    out = await media_nodes.generate_videos_node(state, client=kie)
+    out = asyncio.run(media_nodes.generate_videos_node(state, client=kie))
     by_idx = {v["index"]: v for v in out["scene_videos"]}
     assert by_idx[0]["path"] == "OLD0.mp4"          # не тронули
     assert by_idx[1]["path"] and by_idx[1]["path"] != "OLD0.mp4"  # перегенерили
     assert len(kie.calls) == 1                       # ровно одна генерация
 
 
-@pytest.mark.asyncio
-async def test_seed_varies_with_attempt(monkeypatch, tmp_path):
+def test_seed_varies_with_attempt(monkeypatch, tmp_path):
     monkeypatch.setattr(media_nodes, "_download", _fake_download)
     monkeypatch.setattr(media_nodes.cfg, "MEDIA_DIR", tmp_path)
     kie = FakeKie()
     state = _base_state(_brief(1))
     state["retry_indices"] = [0]
     state["scene_attempts"] = {0: 2}
-    await media_nodes.generate_videos_node(state, client=kie)
+    asyncio.run(media_nodes.generate_videos_node(state, client=kie))
     assert "seed" in kie.calls[0]
 ```
 
@@ -628,7 +622,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 ```python
 # tests/test_qa_scene_node.py
-import pytest
+import asyncio
 from backend.agents.content.factory import media_nodes
 
 
@@ -643,36 +637,33 @@ def _state(scene_videos, budget=4, scores=None, attempts=None):
     }
 
 
-@pytest.mark.asyncio
-async def test_qa_rejects_and_sets_retry(monkeypatch):
+def test_qa_rejects_and_sets_retry(monkeypatch):
     async def fake_judge(frames, **kw):
         return {"score": 3, "verdict": "reject", "reasons": ["морфинг"]}
     monkeypatch.setattr(media_nodes.qa_judge, "extract_frames", lambda p, n: ["f.png"])
     monkeypatch.setattr(media_nodes.qa_judge, "frames_to_b64", lambda p: ["QUJD"])
     state = _state([{"index": 0, "path": "s0_take0.mp4", "task_id": "t",
                      "status": "ok", "muted": True}])
-    out = await media_nodes.qa_scene_node(state, judge=fake_judge)
+    out = asyncio.run(media_nodes.qa_scene_node(state, judge=fake_judge))
     assert 0 in out["retry_indices"]            # забракована → в retry
     assert out["qa_retry_budget"] == 3          # бюджет декрементнут
     assert out["scene_attempts"][0] == 1
     assert media_nodes._route_after_qa({**state, **out}) == "generate_videos"
 
 
-@pytest.mark.asyncio
-async def test_qa_ok_routes_to_music(monkeypatch):
+def test_qa_ok_routes_to_music(monkeypatch):
     async def fake_judge(frames, **kw):
         return {"score": 9, "verdict": "ok", "reasons": []}
     monkeypatch.setattr(media_nodes.qa_judge, "extract_frames", lambda p, n: ["f.png"])
     monkeypatch.setattr(media_nodes.qa_judge, "frames_to_b64", lambda p: ["QUJD"])
     state = _state([{"index": 0, "path": "s0_take0.mp4", "task_id": "t",
                      "status": "ok", "muted": True}])
-    out = await media_nodes.qa_scene_node(state, judge=fake_judge)
+    out = asyncio.run(media_nodes.qa_scene_node(state, judge=fake_judge))
     assert out["retry_indices"] == []
     assert media_nodes._route_after_qa({**state, **out}) == "generate_music"
 
 
-@pytest.mark.asyncio
-async def test_qa_budget_exhausted_picks_best_take(monkeypatch):
+def test_qa_budget_exhausted_picks_best_take(monkeypatch):
     # бюджет 0: не отправляем в retry, берём лучший дубль по score
     async def fake_judge(frames, **kw):
         return {"score": 4, "verdict": "reject", "reasons": ["x"]}
@@ -684,25 +675,23 @@ async def test_qa_budget_exhausted_picks_best_take(monkeypatch):
         scores=[{"index": 0, "take": 0, "score": 7, "verdict": "reject",
                  "reasons": [], "path": "s0_take0.mp4"}],
     )
-    out = await media_nodes.qa_scene_node(state, judge=fake_judge)
+    out = asyncio.run(media_nodes.qa_scene_node(state, judge=fake_judge))
     assert out["retry_indices"] == []                       # бюджета нет
     by_idx = {v["index"]: v for v in out["scene_videos"]}
     assert by_idx[0]["path"] == "s0_take0.mp4"              # take0(7) > take1(4)
     assert any("qa[0]" in e for e in out["errors"])         # аудит-запись
 
 
-@pytest.mark.asyncio
-async def test_qa_disabled_passthrough(monkeypatch):
+def test_qa_disabled_passthrough(monkeypatch):
     monkeypatch.setattr(media_nodes.cfg, "QA_ENABLED", False)
     state = _state([{"index": 0, "path": "s0.mp4", "task_id": "t",
                      "status": "ok", "muted": True}])
-    out = await media_nodes.qa_scene_node(state)
+    out = asyncio.run(media_nodes.qa_scene_node(state))
     assert out.get("retry_indices", []) == []
     assert media_nodes._route_after_qa({**state, **out}) == "generate_music"
 
 
-@pytest.mark.asyncio
-async def test_qa_skips_talking_scenes(monkeypatch):
+def test_qa_skips_talking_scenes(monkeypatch):
     called = {"n": 0}
     async def fake_judge(frames, **kw):
         called["n"] += 1
@@ -711,7 +700,7 @@ async def test_qa_skips_talking_scenes(monkeypatch):
     monkeypatch.setattr(media_nodes.qa_judge, "frames_to_b64", lambda p: ["QUJD"])
     state = _state([{"index": 0, "path": "s0.mp4", "task_id": "t",
                      "status": "ok", "muted": False}])   # говорящая
-    out = await media_nodes.qa_scene_node(state, judge=fake_judge)
+    out = asyncio.run(media_nodes.qa_scene_node(state, judge=fake_judge))
     assert called["n"] == 0                                # судью не звали
     assert out["retry_indices"] == []
 ```
@@ -785,7 +774,7 @@ async def qa_scene_node(
         if v.get("muted") is not True or not v.get("path"):
             continue  # говорящие / failed — не оцениваем
         frames = qa_judge.frames_to_b64(extract(v["path"], cfg.QA_FRAMES_PER_SCENE))
-        verdict = await judge(
+        verdict = asyncio.run(judge()
             frames, router=_qa_router(), scene_desc=state["niche"],
             threshold=cfg.QA_SCORE_THRESHOLD,
         )
@@ -860,8 +849,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 ```python
 # tests/test_generator_retry.py — ДОБАВИТЬ
-@pytest.mark.asyncio
-async def test_graph_one_retry_then_music(monkeypatch, tmp_path):
+def test_graph_one_retry_then_music(monkeypatch, tmp_path):
     """qa бракует сцену на take0, пропускает на take1 → music достигнут."""
     from backend.agents.content.factory import generator_graph, media_nodes
 
