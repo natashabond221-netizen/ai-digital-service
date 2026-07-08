@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 from unittest.mock import MagicMock
 
-from backend.agents.content.factory.script_repo import save_scripts
+from backend.agents.content.factory.script_repo import effective_script, save_scripts
 from backend.agents.content.factory.script_schemas import Beat, Script
 
 
@@ -39,3 +39,25 @@ def test_save_scripts_writes_three_with_shared_group():
     assert len(sf.store["added"]) == 3
     groups = {o.variant_group for o in sf.store["added"]}
     assert len(groups) == 1  # общий variant_group
+
+
+def test_effective_script_prefers_edited():
+    base = Script(mode="sales_reels", topic="t", logline="orig", tone="w",
+                  message="m", pain="p", beats=[Beat(index=0, purpose="p", action="a")])
+
+    class Row:
+        script = base.model_dump()
+        script_edited = {**base.model_dump(), "logline": "правка"}
+
+    assert effective_script(Row()).logline == "правка"
+
+
+def test_effective_script_falls_back_to_script():
+    base = Script(mode="sales_reels", topic="t", logline="orig", tone="w",
+                  message="m", pain="p", beats=[Beat(index=0, purpose="p", action="a")])
+
+    class Row:
+        script = base.model_dump()
+        script_edited = None
+
+    assert effective_script(Row()).logline == "orig"
