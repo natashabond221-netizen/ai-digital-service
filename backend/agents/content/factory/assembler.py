@@ -38,6 +38,25 @@ def norm_target(aspect_ratio: str = "9:16") -> str:
 NORM_TARGET = norm_target("9:16")
 
 
+def build_segment_cmd(src: str, start: float, dur: float, dest: str) -> list[str]:
+    """Вырезает сегмент аудиотрека (вход для Kling-липсинка поющей сцены).
+
+    Отрезок нужен ТОЛЬКО чтобы Kling попал губами в вокал этой сцены. В финальный
+    микс идёт цельный трек Suno — сегменты не склеиваются (иначе щелчки на стыках).
+
+    Args:
+        src: путь к цельному треку Suno.
+        start: начало сегмента (сек).
+        dur: длительность сегмента (сек).
+        dest: путь для сегмента.
+
+    Returns:
+        Список аргументов ffmpeg.
+    """
+    return ["ffmpeg", "-y", "-ss", str(start), "-t", str(dur), "-i", src,
+            "-c:a", "aac", "-b:a", "192k", dest]
+
+
 def build_norm_cmd(src: str, dest: str, *, muted: bool, aspect_ratio: str = "9:16") -> list[str]:
     """Строит ffmpeg-команду нормализации одной сцены.
 
