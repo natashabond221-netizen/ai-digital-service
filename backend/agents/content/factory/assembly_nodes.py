@@ -1,0 +1,249 @@
+"""Узлы монтажа B2b: assemble → qa_brightness → persist_prompts → persist_draft.
+
+assemble обобщает assemble_reel.sh под N уцелевших сцен. Фатал без единого видео,
+иначе graceful-деградация (собираем из имеющихся, errors+). qa_brightness —
+дешёвый программный гейт (signalstats YAVG) против «чёрного ролика».
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import uuid
+
+from loguru import logger
+
+from backend.agents.content.factory import assembler as asm
+from backend.agents.content.factory import media_config as cfg
+from backend.agents.content.factory.media_state import GeneratorState
+from backend.agents.content.factory.storyboard_repo import mark_produced
+from backend.db.models import ContentDraft, PromptLibrary
+from backend.db.session import get_session
+
+
+def _run(cmd: list[str]) -> None:
+    """Запускает ffmpeg-команду (subprocess, check=True)."""
+    subprocess.run(cmd, check=True, capture_output=True, timeout=600)
+
+
+def _probe_duration(path: str) -> float:
+    """Возвращает длительность видео через ffprobe (сек)."""
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", path],
+        check=True, capture_output=True, text=True, timeout=30)
+    return float(out.stdout.strip())
+
+
+def _probe_yavg(path: str) -> list[float]:
+    """Возвращает YAVG кадров через signalstats (список средних яркостей)."""
+    # путь в movie= — часть строки-фильтра: экранируем спецсимволы lavfi (':', '\'),
+    # иначе ниша/путь с пробелом или двоеточием сломает парсинг фильтра
+    safe = path.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-f", "lavfi",
+         f"movie='{safe}',signalstats", "-show_entries", "frame_tags=lavfi.signalstats.YAVG",
+         "-of", "json"], check=True, capture_output=True, text=True, timeout=120)
+    data = json.loads(out.stdout or "{}")
+    vals: list[float] = []
+    for fr in data.get("frames", []):
+        tag = (fr.get("tags") or {}).get("lavfi.signalstats.YAVG")
+        if tag is not None:
+            vals.append(float(tag))
+    return vals
+
+
+def assemble_node(
+    state: GeneratorState, *, run=_run, probe=_probe_duration,
+) -> dict:
+    """Собирает финальный Reels из уцелевших сцен. Фатал без единого видео.
+
+    Args:
+        state: стейт (scene_videos, scene_voices, music_path, brief, subtitles_enabled).
+        run: инъектируемый запускатель ffmpeg (тесты подменяют).
+        probe: инъектируемый ffprobe-длительности.
+
+    Returns:
+        dict с final_video_path и errors.
+
+    Raises:
+        ValueError: ни одной уцелевшей сцены (нечего монтировать).
+    """
+    errors = list(state["errors"])
+    survived = [v for v in state["scene_videos"] if v.get("path")]
+    if not survived:
+        raise ValueError("нет ни одной сгенерированной сцены — монтаж невозможен")
+    if len(survived) != len(state["scene_videos"]):
+        failed = [v["index"] for v in state["scene_videos"] if not v.get("path")]
+        errors.append(f"assemble: пропущены упавшие сцены {failed}")
+
+    workdir = cfg.MEDIA_DIR / state["niche"] / "assembly"
+    workdir.mkdir(parents=True, exist_ok=True)
+
+    # 1) нормализация уцелевших сцен
+    norm_paths: list[str] = []
+    durations: list[float] = []
+    aspect = state.get("aspect_ratio", "9:16")
+    for v in survived:
+        dest = str(workdir / f"norm_{v['index']}.mp4")
+        run(asm.build_norm_cmd(v["path"], dest, muted=bool(v.get("muted")), aspect_ratio=aspect))
+        norm_paths.append(dest)
+        durations.append(probe(dest))
+
+    # 2) склейка видео+голос
+    concat_dest = str(workdir / "concat.mp4")
+    run(asm.build_concat_cmd(norm_paths, durations, concat_dest))
+    total = round(sum(durations) - (len(durations) - 1) * asm.XF, 3)
+    current = concat_dest
+
+    # 3) музыка (ducking) + SFX — отдельным проходом, если есть музыка.
+    # SFX синтезируется (notify-тон), sc.sfx — флаг/описание, НЕ путь к файлу.
+    offs = asm.compute_offsets(durations)
+    # УПРОЩЕНИЕ (осознанное, НЕ баг): начало сцены ≈ её xfade-offset. Из-за нахлёста
+    # переходов реальное начало на ~XF раньше, но для короткого notify-«пиу» и
+    # подписей смещение ±0.5с незаметно. Точный тайминг — в бэклоге, не чинить на E2E.
+    scene_starts = [0.0] + offs   # приблизительное начало каждой сцены во времени финала
+    sfx_events: list[tuple[str, float]] = []
+    for pos, v in enumerate(survived):
+        sc = _scene_by_index(state, v["index"])
+        if sc and sc.sfx:
+            sfx_path = str(workdir / f"sfx_{v['index']}.mp3")
+            run(asm.build_sfx_synth_cmd(sfx_path))   # синтез notify-тона
+            sfx_events.append((sfx_path, scene_starts[pos] if pos < len(scene_starts) else 0.0))
+    if state["music_path"]:
+        mixed = str(workdir / "mixed.mp4")
+        if state.get("mode") == "music_clip":
+            # клип: трек — основная дорожка на полной громкости, без ducking
+            run(asm.build_music_overlay_cmd(current, state["music_path"], total, mixed))
+        else:
+            run(asm.build_music_mix_cmd(current, state["music_path"], sfx_events, total, mixed))
+        current = mixed
+    elif sfx_events:
+        errors.append("assemble: есть SFX, но нет музыки — SFX-проход пропущен")
+
+    # 4) субтитры по тумблеру
+    if state["subtitles_enabled"]:
+        ass_scenes = _subtitle_scenes(state, survived, scene_starts, durations)
+        ass_path = str(workdir / "subs.ass")
+        with open(ass_path, "w", encoding="utf-8") as fh:
+            fh.write(asm.build_ass(ass_scenes))
+        subbed = str(workdir / "final_subbed.mp4")
+        run(asm.build_subtitles_cmd(current, ass_path, subbed))
+        current = subbed
+
+    logger.info("assemble: final={} scenes={}/{}", current, len(survived),
+                len(state["scene_videos"]))
+    return {"final_video_path": current, "errors": errors}
+
+
+def _scene_by_index(state: GeneratorState, index: int):
+    """Возвращает Scene из brief по index (или None)."""
+    for sc in state["brief"].scenes:
+        if sc.index == index:
+            return sc
+    return None
+
+
+def _subtitle_scenes(state, survived, scene_starts, durations) -> list[dict]:
+    """Собирает [{start, end, text}] для ASS из subtitle_ru уцелевших сцен."""
+    out: list[dict] = []
+    for pos, v in enumerate(survived):
+        sc = _scene_by_index(state, v["index"])
+        if sc and sc.subtitle_ru:
+            start = scene_starts[pos] if pos < len(scene_starts) else 0.0
+            out.append({"start": start, "end": start + durations[pos],
+                        "text": sc.subtitle_ru})
+    return out
+
+
+def qa_brightness_node(state: GeneratorState, *, probe_yavg=_probe_yavg) -> dict:
+    """QA-гейт яркости: YAVG ~0 по всей длине → брак. Graceful.
+
+    Args:
+        state: стейт (final_video_path).
+        probe_yavg: инъектируемый источник YAVG-значений.
+
+    Returns:
+        dict с errors (если брак) — final_video_path не меняется.
+    """
+    errors = list(state["errors"])
+    path = state["final_video_path"]
+    if not path:
+        return {"errors": errors}
+    try:
+        yavg = probe_yavg(path)
+    except Exception as e:  # noqa: BLE001 — QA graceful
+        logger.warning("qa_brightness probe failed: {}", e)
+        return {"errors": errors}
+    if yavg and max(yavg) < 1.0:      # яркость около нуля по всей длине → чёрное
+        errors.append(f"qa: низкая яркость по всей длине (YAVG max={max(yavg):.2f}) — вероятный брак")
+        logger.warning("qa_brightness: dark video {}", path)
+    return {"errors": errors}
+
+
+def persist_prompts_node(
+    state: GeneratorState, *, session_factory=get_session,
+) -> dict:
+    """Пишет provider-промпты снятых сцен в prompt_library (rating=0). Graceful.
+
+    Args:
+        state: стейт (scene_prompts, scene_videos, video_provider).
+        session_factory: фабрика сессии.
+
+    Returns:
+        dict с errors (не критично при сбое).
+    """
+    errors = list(state["errors"])
+    survived_idx = {v["index"] for v in state["scene_videos"] if v.get("path")}
+    try:
+        with session_factory() as s:
+            for pr in state["scene_prompts"]:
+                if pr["index"] not in survived_idx:
+                    continue
+                row = PromptLibrary(
+                    provider=state["video_provider"], scene_type="scene",
+                    prompt_template=pr.get("provider_prompt", ""), rating=0,
+                    example_result=state["final_video_path"])  # связь промпт→результат
+                row.id = uuid.uuid4()
+                s.add(row)
+            s.commit()
+    except Exception as e:  # noqa: BLE001 — наполнение библиотеки не критично
+        logger.warning("persist_prompts failed: {}", e)
+        errors.append(f"persist_prompts: {e}")
+    return {"errors": errors}
+
+
+def persist_draft_node(
+    state: GeneratorState, *, session_factory=get_session,
+) -> dict:
+    """Создаёт content_drafts (status=review) и замыкает storyboard на produced.
+
+    Args:
+        state: стейт (final_video_path, brief, storyboard_id, scene_videos, errors).
+        session_factory: фабрика сессии.
+
+    Returns:
+        dict с draft_id.
+    """
+    brief = state["brief"]
+    task_ids = {str(v["index"]): v.get("task_id")
+                for v in state["scene_videos"] if v.get("task_id")}
+    draft = ContentDraft(
+        rubric=f"factory-{state['niche']}", niche=state["niche"],
+        post_text=brief.topic if brief else state["topic"],
+        image_path=None, video_path=state["final_video_path"],
+        video_status="ok" if state["final_video_path"] else "failed",
+        status="review", errors=state["errors"] or None,
+        kie_task_ids=task_ids or None)
+    did = uuid.uuid4()
+    draft.id = did
+    with session_factory() as s:
+        s.add(draft)
+        s.commit()
+    # локальный did, НЕ draft.id: после commit объект detached (expire-on-commit),
+    # обращение к draft.id вне сессии = DetachedInstanceError (E2E 2026-07-07).
+    draft_id = str(did)
+    if state["storyboard_id"]:
+        mark_produced(session_factory=session_factory,
+                      storyboard_id=state["storyboard_id"], draft_id=draft_id)
+    logger.info("persist_draft: {} storyboard={}", draft_id, state["storyboard_id"])
+    return {"draft_id": draft_id}

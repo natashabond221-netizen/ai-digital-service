@@ -46,7 +46,9 @@ def _build_chains() -> dict[str, list[str]]:
     claude_sonnet = (
         "anthropic/claude-sonnet-4-6"
         if settings.has_anthropic_direct
-        else "openrouter/anthropic/claude-3.5-sonnet"
+        # claude-3.5-sonnet снят с OpenRouter (404, проверено 2026-07-07);
+        # sonnet-4.5 — живая (200 OK), её же использует sow_architect.
+        else "openrouter/anthropic/claude-sonnet-4.5"
     )
 
     # Замечание (2026-05-08): `google/gemini-flash-1.5` снят с OpenRouter
@@ -83,6 +85,13 @@ def _build_chains() -> dict[str, list[str]]:
         # ручной перегенерации. Вызывать через raise_on_exhausted=True.
         "sow_architect": [
             "openrouter/anthropic/claude-sonnet-4.5",
+        ],
+        # Контент-фабрика B1 (Режиссёр/Промпт-инженер): строгий структурированный
+        # JSON раскадровки (hero+cast+6 сцен). Живая claude-sonnet-4.5 (проверено
+        # 2026-07-07: 200 OK) тянет контракт; deepseek — fallback другого провайдера.
+        "content": [
+            "openrouter/anthropic/claude-sonnet-4.5",
+            "openrouter/deepseek/deepseek-chat",
         ],
     }
 
