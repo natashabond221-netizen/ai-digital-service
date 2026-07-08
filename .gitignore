@@ -45,3 +45,7 @@ slide_*.png
 
 # Visual brainstorm companion
 .superpowers/
+.worktrees/
+
+# Артефакты генерации контент-фабрики (видео/аудио/картинки)
+media/
