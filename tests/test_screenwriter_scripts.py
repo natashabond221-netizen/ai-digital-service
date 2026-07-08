@@ -1,5 +1,8 @@
 """Тесты схем Script/Beat/MusicBrief и промптов Сценариста."""
 from backend.agents.content.factory.script_schemas import Beat, MusicBrief, Script
+from backend.agents.content.factory.screenwriter_prompts import (
+    SCREENWRITER_SYSTEM_PROMPT, build_screenwriter_prompt, build_script_retry_feedback,
+)
 
 
 def test_beat_defaults():
@@ -34,3 +37,26 @@ def test_script_music_clip_with_brief():
     )
     assert s.music_brief.suno_prompt == "upbeat summer pop"
     assert s.beats[0].sung_on_screen is True
+
+
+def test_prompt_includes_mode_formula_and_topic():
+    p = build_screenwriter_prompt("sales_reels", "напоминания", "9:16")
+    assert "Pain-Mapper" in p
+    assert "напоминания" in p
+    assert "9:16" in p
+
+
+def test_prompt_injects_icp_pain_for_sales_reels():
+    p = build_screenwriter_prompt("sales_reels", "тема", "9:16",
+                                  icp_pain="теряет заявки из-за медленных ответов")
+    assert "теряет заявки" in p
+
+
+def test_system_prompt_demands_three_variants_json():
+    assert "3" in SCREENWRITER_SYSTEM_PROMPT
+    assert "JSON" in SCREENWRITER_SYSTEM_PROMPT
+
+
+def test_retry_feedback_lists_errors():
+    fb = build_script_retry_feedback(["нужно ≥3 бит", "pain пуст"])
+    assert "нужно ≥3 бит" in fb and "pain пуст" in fb
