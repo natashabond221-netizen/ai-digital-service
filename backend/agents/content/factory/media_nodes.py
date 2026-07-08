@@ -7,12 +7,14 @@ Avatar, поэтому generate_voices раньше видео. См. спеку
 """
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import httpx
 from loguru import logger
 from sqlalchemy import select
 
+from backend.agents.content.factory import assembler as asm
 from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory.ffmpeg_util import extract_last_frame
 from backend.agents.content.factory.media_clients import (
@@ -209,6 +211,15 @@ def _by_index(items: list[dict], index: int) -> dict | None:
     return None
 
 
+def _run_ffmpeg(cmd: list[str]) -> None:
+    """Запускает ffmpeg-команду (вырезка сегмента трека для липсинка).
+
+    Args:
+        cmd: список аргументов ffmpeg.
+    """
+    subprocess.run(cmd, check=True, capture_output=True)
+
+
 async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     """Видео сцен с развилкой по классу сцены. Graceful посценно.
 
@@ -225,19 +236,34 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     """
     brief = state["brief"]
     errors = list(state["errors"])
+    is_music_clip = state.get("mode") == "music_clip"
     videos: list[dict] = []
     prev_silent_path: str | None = None   # last-frame берём ТОЛЬКО у немой сцены
+    sung_offset = 0.0   # смещение поющей сцены в цельном треке (music_clip)
     for sc in brief.scenes:
-        talking = bool(sc.dialogue)
+        # sales_reels: говорит тот, у кого dialogue. music_clip: «говорит» = поёт в кадре.
+        talking = bool(sc.sung_on_screen) if is_music_clip else bool(sc.dialogue)
         try:
             if talking:
                 frame = _by_index(state["scene_frames"], sc.index)
-                voice = _by_index(state["scene_voices"], sc.index)
-                if not (frame and frame["path"] and voice and voice["path"]):
-                    raise RuntimeError("нет scene_frame/voice для avatar-сцены")
+                if not (frame and frame["path"]):
+                    raise RuntimeError("нет scene_frame для avatar-сцены")
                 # Kling Avatar требует ПУБЛИЧНЫЕ URL, не локальные пути
                 image_url = await upload_file(frame["path"])
-                audio_url = await upload_file(voice["path"])
+                if is_music_clip:
+                    # аудио для липсинка = сегмент ЦЕЛЬНОГО трека по таймингу сцены
+                    # (не TTS). В финал пойдёт цельный трек — сегмент только для губ.
+                    if not state.get("music_path"):
+                        raise RuntimeError("music_clip: нет трека для сегмента липсинка")
+                    seg = str(cfg.MEDIA_DIR / state["niche"] / f"seg_{sc.index}.mp3")
+                    _run_ffmpeg(asm.build_segment_cmd(
+                        state["music_path"], sung_offset, sc.duration_sec, seg))
+                    audio_url = await upload_file(seg)
+                else:
+                    voice = _by_index(state["scene_voices"], sc.index)
+                    if not (voice and voice["path"]):
+                        raise RuntimeError("нет voice для avatar-сцены")
+                    audio_url = await upload_file(voice["path"])
                 url, task_id = await client.create_and_wait(
                     model=cfg.KIE_AVATAR_MODEL,
                     input={"image_url": image_url, "audio_url": audio_url,
@@ -269,13 +295,19 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
             await _download(url, dest)
             if not talking:
                 prev_silent_path = str(dest)
+            # music_clip: звук финала = цельный трек Suno, потому ВСЕ сцены muted
+            # (иначе вокал Kling наложится на трек). sales_reels: как раньше.
+            final_muted = True if is_music_clip else muted
             videos.append({"index": sc.index, "path": str(dest),
-                           "task_id": task_id, "status": "ok", "muted": muted})
+                           "task_id": task_id, "status": "ok", "muted": final_muted})
         except Exception as e:  # noqa: BLE001 — graceful по дизайну
             logger.warning("video scene {} failed: {}", sc.index, e)
             errors.append(f"video[{sc.index}]: {e}")
             videos.append({"index": sc.index, "path": None, "task_id": None,
-                           "status": "failed", "muted": not talking})
+                           "status": "failed",
+                           "muted": True if is_music_clip else not talking})
+        if is_music_clip:
+            sung_offset += sc.duration_sec   # трек идёт непрерывно по сценам
     return {"scene_videos": videos, "errors": errors}
 
 

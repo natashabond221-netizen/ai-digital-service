@@ -54,7 +54,7 @@ def _build_graph(*, client, session_factory):
 
 async def run(
     *, niche: str, storyboard_id: str | None = None, aspect_ratio: str = "9:16",
-    client=None, session_factory=None,
+    mode: str = "sales_reels", client=None, session_factory=None,
 ) -> dict:
     """Прогоняет граф B2a и возвращает финальный state (с ассетами).
 
@@ -73,7 +73,8 @@ async def run(
     compiled = _build_graph(client=client, session_factory=session_factory)
     initial: GeneratorState = {
         "storyboard_id": storyboard_id, "niche": niche, "topic": "",
-        "video_provider": "", "subtitles_enabled": False, "aspect_ratio": aspect_ratio, "brief": None,
+        "video_provider": "", "subtitles_enabled": False, "aspect_ratio": aspect_ratio,
+        "mode": mode, "brief": None,
         "scene_prompts": [], "scene_voices": [], "ref_frames": {},
         "scene_frames": [], "scene_videos": [], "music_path": None,
         "final_video_path": None, "draft_id": None, "errors": [],
@@ -124,7 +125,7 @@ def _build_full_graph(*, client, session_factory):
 
 async def run_full(
     *, niche: str, storyboard_id: str | None = None, aspect_ratio: str = "9:16",
-    client=None, session_factory=None,
+    mode: str = "sales_reels", client=None, session_factory=None,
 ) -> dict:
     """Прогоняет полный граф B2 (генерация + монтаж) до черновика.
 
@@ -143,7 +144,8 @@ async def run_full(
     compiled = _build_full_graph(client=client, session_factory=session_factory)
     initial: GeneratorState = {
         "storyboard_id": storyboard_id, "niche": niche, "topic": "",
-        "video_provider": "", "subtitles_enabled": False, "aspect_ratio": aspect_ratio, "brief": None,
+        "video_provider": "", "subtitles_enabled": False, "aspect_ratio": aspect_ratio,
+        "mode": mode, "brief": None,
         "scene_prompts": [], "scene_voices": [], "ref_frames": {},
         "scene_frames": [], "scene_videos": [], "music_path": None,
         "final_video_path": None, "draft_id": None, "errors": [],
