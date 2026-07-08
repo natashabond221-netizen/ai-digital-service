@@ -14,24 +14,43 @@ from __future__ import annotations
 
 XF = 0.5    # длительность xfade/acrossfade перехода, сек
 PAD = 0.6   # стоп-кадр+тишина в конце каждой сцены, сек
-NORM_TARGET = (
-    "scale=720:1280:force_original_aspect_ratio=decrease,"
-    "pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p"
-)
+
+_ASPECT_WH = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (1080, 1080)}
 
 
-def build_norm_cmd(src: str, dest: str, *, muted: bool) -> list[str]:
+def norm_target(aspect_ratio: str = "9:16") -> str:
+    """Строит ffmpeg-vf нормализации под целевую ориентацию.
+
+    Args:
+        aspect_ratio: "9:16"|"16:9"|"1:1" (иначе — вертикаль по умолчанию).
+
+    Returns:
+        Строка vf (scale+pad+setsar+fps+format).
+    """
+    w, h = _ASPECT_WH.get(aspect_ratio, (720, 1280))
+    return (
+        f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p"
+    )
+
+
+# обратная совместимость: дефолтная вертикаль
+NORM_TARGET = norm_target("9:16")
+
+
+def build_norm_cmd(src: str, dest: str, *, muted: bool, aspect_ratio: str = "9:16") -> list[str]:
     """Строит ffmpeg-команду нормализации одной сцены.
 
     Args:
         src: путь к исходному mp4 сцены.
         dest: путь для нормализованного клипа.
         muted: True → звук клипа заменяется тишиной (немая Veo/Seedance-сцена).
+        aspect_ratio: целевая ориентация "9:16"|"16:9"|"1:1".
 
     Returns:
         Список аргументов ffmpeg (без запуска).
     """
-    vf = f"{NORM_TARGET},tpad=stop_mode=clone:stop_duration={PAD}"
+    vf = f"{norm_target(aspect_ratio)},tpad=stop_mode=clone:stop_duration={PAD}"
     if muted:
         # немой клип: видео + сгенерированная тишина, звук исходника выкинут
         return [
