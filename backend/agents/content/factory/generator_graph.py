@@ -76,6 +76,8 @@ async def run(
         "scene_prompts": [], "scene_voices": [], "ref_frames": {},
         "scene_frames": [], "scene_videos": [], "music_path": None,
         "final_video_path": None, "draft_id": None, "errors": [],
+        "scene_scores": [], "qa_retry_budget": cfg.QA_RETRY_BUDGET,
+        "retry_indices": [], "scene_attempts": {},
     }
     return await compiled.ainvoke(initial)
 
@@ -145,5 +147,7 @@ async def run_full(
         "scene_prompts": [], "scene_voices": [], "ref_frames": {},
         "scene_frames": [], "scene_videos": [], "music_path": None,
         "final_video_path": None, "draft_id": None, "errors": [],
+        "scene_scores": [], "qa_retry_budget": cfg.QA_RETRY_BUDGET,
+        "retry_indices": [], "scene_attempts": {},
     }
     return await compiled.ainvoke(initial)
