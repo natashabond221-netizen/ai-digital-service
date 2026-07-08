@@ -6,6 +6,7 @@ during iterative brief generation for short-form vertical videos (Reels).
 from __future__ import annotations
 
 from backend.agents.content.factory.schemas import HeroProfile
+from backend.agents.content.factory.script_schemas import Script
 
 DIRECTOR_SYSTEM_PROMPT = (
     "Ты видео-режиссёр коротких вертикальных роликов (Reels) о пользе "
@@ -45,6 +46,7 @@ DIRECTOR_SYSTEM_PROMPT = (
 
 def build_director_prompt(
     niche: str, topic: str, cast: list[HeroProfile], subtitles_enabled: bool,
+    script: Script | None = None, aspect_ratio: str = "9:16",
 ) -> str:
     """Собирает user-промпт Режиссёра.
 
@@ -53,6 +55,8 @@ def build_director_prompt(
         topic: тема/рутина ролика.
         cast: труппа (роли доступны Режиссёру для назначения в сцены).
         subtitles_enabled: нужны ли субтитры (влияет на заполнение subtitle_ru).
+        script: готовый сценарий от Сценариста (None → Режиссёр выдумывает сам).
+        aspect_ratio: ориентация кадра "9:16"|"16:9"|"1:1".
 
     Returns:
         User-промпт для llm_router.acomplete.
@@ -63,12 +67,30 @@ def build_director_prompt(
     # "роль (имя)" из ростера → бриф отклонялся).
     roles_list = "; ".join(f'"{h.role}"' for h in cast)
     subs = "Заполни subtitle_ru для реплик." if subtitles_enabled else "Субтитры не нужны."
+    orient = {"9:16": "вертикальный", "16:9": "горизонтальный", "1:1": "квадратный"}.get(
+        aspect_ratio, "вертикальный")
+    script_block = ""
+    if script is not None:
+        beats = "\n".join(
+            f"  {b.index}. [{b.purpose}] {b.action}"
+            + (f" — реплика: «{b.line}»" if b.line else "")
+            + (f" (в кадре: {', '.join(b.who)})" if b.who else "")
+            for b in script.beats
+        )
+        pain_line = f"Боль: {script.pain}\n" if script.pain else ""
+        script_block = (
+            f"\nГОТОВЫЙ СЦЕНАРИЙ (разложи его беты по кадрам, НЕ выдумывай новый сюжет):\n"
+            f"Логлайн: {script.logline}\nТон: {script.tone}\n{pain_line}"
+            f"Беты:\n{beats}\nФинальный посыл: {script.message}\n"
+            f"Реплики бетов бери в dialogue сцен ДОСЛОВНО. Держи тон и посыл.\n"
+        )
     return (
         f"Ниша: {niche}. Тема ролика: {topic}.\n"
+        f"Ориентация кадра: {aspect_ratio} ({orient}).\n"
         f"Труппа (внешность для сцен): {roster}.\n"
         f"В cast_in_scene каждой сцены указывай ТОЛЬКО роли из этого списка, "
         f"дословно, без имени и скобок: {roles_list}.\n"
-        f"{subs}\n"
+        f"{subs}\n{script_block}"
         f"Построй раскадровку 4-6 сцен, показывающую, как AI-агент снимает эту "
         f"рутину бизнеса. Соблюдай непрерывность сцен."
     )
