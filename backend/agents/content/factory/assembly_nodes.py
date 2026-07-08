@@ -82,9 +82,10 @@ def assemble_node(
     # 1) нормализация уцелевших сцен
     norm_paths: list[str] = []
     durations: list[float] = []
+    aspect = state.get("aspect_ratio", "9:16")
     for v in survived:
         dest = str(workdir / f"norm_{v['index']}.mp4")
-        run(asm.build_norm_cmd(v["path"], dest, muted=bool(v.get("muted"))))
+        run(asm.build_norm_cmd(v["path"], dest, muted=bool(v.get("muted")), aspect_ratio=aspect))
         norm_paths.append(dest)
         durations.append(probe(dest))
 
