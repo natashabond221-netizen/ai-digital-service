@@ -190,6 +190,7 @@ async def direct_storyboard_node(state: ProductionState, *, router) -> dict:
     known_roles = {h.role for h in state["cast"]}
     base_prompt = build_director_prompt(
         state["niche"], state["topic"], state["cast"], state["subtitles_enabled"],
+        script=state.get("script"), aspect_ratio=state.get("aspect_ratio", "9:16"),
     )
     last_errors: list[str] = []
     for attempt in range(1, MAX_DIRECTOR_RETRIES + 1):

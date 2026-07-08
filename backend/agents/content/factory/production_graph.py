@@ -42,7 +42,8 @@ def _build_graph(*, router, session_factory):
 
 async def run(
     *, niche: str, provider: str = "grok", forced_topic: str | None = None,
-    subtitles_enabled: bool = False, router=None, session_factory=None,
+    subtitles_enabled: bool = False, script=None, aspect_ratio: str = "9:16",
+    router=None, session_factory=None,
 ) -> dict:
     """Прогоняет граф B1 и возвращает финальный state (со scene_prompts).
 
@@ -51,6 +52,8 @@ async def run(
         provider: целевой провайдер промптов (grok | kling | nano-banana).
         forced_topic: ручная тема (None → берётся из content_plan).
         subtitles_enabled: нужны ли субтитры.
+        script: готовый сценарий от Сценариста (None → Режиссёр выдумывает сам).
+        aspect_ratio: ориентация кадра "9:16"|"16:9"|"1:1".
         router: LLM-роутер (None → дефолтный).
         session_factory: фабрика сессии (None → get_session).
 
@@ -65,6 +68,6 @@ async def run(
         "forced_topic": forced_topic, "plan_id": None,
         "subtitles_enabled": subtitles_enabled, "cast": [], "brief": None,
         "scene_prompts": [], "validation_attempts": 0, "errors": [],
-        "storyboard_id": None,
+        "storyboard_id": None, "script": script, "aspect_ratio": aspect_ratio,
     }
     return await compiled.ainvoke(initial)
