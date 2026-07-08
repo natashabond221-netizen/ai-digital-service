@@ -59,14 +59,15 @@ def _build_graph(*, client, session_factory):
 
 
 async def run(
-    *, niche: str, storyboard_id: str | None = None,
-    client=None, session_factory=None,
+    *, niche: str, storyboard_id: str | None = None, aspect_ratio: str = "9:16",
+    mode: str = "sales_reels", client=None, session_factory=None,
 ) -> dict:
     """Прогоняет граф B2a и возвращает финальный state (с ассетами).
 
     Args:
         niche: ниша.
         storyboard_id: явная раскадровка (None → первая approved ниши).
+        aspect_ratio: ориентация кадра "9:16"|"16:9"|"1:1".
         client: KieClient (None → из env).
         session_factory: фабрика сессии (None → get_session).
 
@@ -78,7 +79,8 @@ async def run(
     compiled = _build_graph(client=client, session_factory=session_factory)
     initial: GeneratorState = {
         "storyboard_id": storyboard_id, "niche": niche, "topic": "",
-        "video_provider": "", "subtitles_enabled": False, "brief": None,
+        "video_provider": "", "subtitles_enabled": False, "aspect_ratio": aspect_ratio,
+        "mode": mode, "brief": None,
         "scene_prompts": [], "scene_voices": [], "ref_frames": {},
         "scene_frames": [], "scene_videos": [], "music_path": None,
         "final_video_path": None, "draft_id": None, "errors": [],
@@ -136,14 +138,15 @@ def _build_full_graph(*, client, session_factory):
 
 
 async def run_full(
-    *, niche: str, storyboard_id: str | None = None,
-    client=None, session_factory=None,
+    *, niche: str, storyboard_id: str | None = None, aspect_ratio: str = "9:16",
+    mode: str = "sales_reels", client=None, session_factory=None,
 ) -> dict:
     """Прогоняет полный граф B2 (генерация + монтаж) до черновика.
 
     Args:
         niche: ниша.
         storyboard_id: явная раскадровка (None → первая approved).
+        aspect_ratio: ориентация кадра "9:16"|"16:9"|"1:1".
         client: KieClient (None → из env).
         session_factory: фабрика сессии (None → get_session).
 
@@ -155,7 +158,8 @@ async def run_full(
     compiled = _build_full_graph(client=client, session_factory=session_factory)
     initial: GeneratorState = {
         "storyboard_id": storyboard_id, "niche": niche, "topic": "",
-        "video_provider": "", "subtitles_enabled": False, "brief": None,
+        "video_provider": "", "subtitles_enabled": False, "aspect_ratio": aspect_ratio,
+        "mode": mode, "brief": None,
         "scene_prompts": [], "scene_voices": [], "ref_frames": {},
         "scene_frames": [], "scene_videos": [], "music_path": None,
         "final_video_path": None, "draft_id": None, "errors": [],

@@ -27,6 +27,33 @@ def test_director_prompt_lists_cast_roles():
     assert isinstance(DIRECTOR_SYSTEM_PROMPT, str) and DIRECTOR_SYSTEM_PROMPT
 
 
+def test_director_system_prompt_specifies_scene_contract():
+    # баг E2E 2026-07-07: промпт не перечислял обязательные поля Scene и не диктовал
+    # тип dialogue → Claude слал объект {'character','text'} и терял visual_desc/motion.
+    p = DIRECTOR_SYSTEM_PROMPT
+    for field in ("index", "visual_desc", "motion", "shot_type",
+                  "duration_sec", "cast_in_scene", "dialogue"):
+        assert field in p, f"промпт режиссёра не упоминает обязательное поле {field}"
+    # dialogue должен быть строкой-или-null, а не объектом
+    low = p.lower()
+    assert "строк" in low and "null" in low
+
+
+def test_director_prompt_lists_exact_roles_for_cast_in_scene():
+    # баг E2E 2026-07-07: режиссёр писал в cast_in_scene "Клиент (Дмитрий)" (роль+имя из
+    # ростера) → валидатор отвергал (ждёт точную роль). Промпт должен давать чистый
+    # список допустимых значений cast_in_scene дословно.
+    cast = [HeroProfile(name="Дмитрий", appearance="a"*25, voice_desc="v", role="Клиент"),
+            HeroProfile(name="Игорь", appearance="b"*25, voice_desc="v",
+                        role="Мастер по ремонту автомобилей")]
+    p = build_director_prompt("sto", "тема", cast, subtitles_enabled=False)
+    # точные роли перечислены как допустимые значения
+    assert "Клиент" in p and "Мастер по ремонту автомобилей" in p
+    # инструкция копировать дословно, без имени/скобок
+    low = p.lower()
+    assert "дословно" in low or "точно" in low or "без имени" in low
+
+
 def test_retry_feedback_includes_errors():
     fb = build_retry_feedback(["сцена 0: роль 'приёмщик' отсутствует в касте"])
     assert "приёмщик" in fb
@@ -129,6 +156,17 @@ def test_director_fatal_after_3():
     with pytest.raises(Exception):
         asyncio.run(pn.direct_storyboard_node(st, router=router))
     assert router.acomplete.call_count == pn.MAX_DIRECTOR_RETRIES
+
+
+def test_director_requests_enough_tokens():
+    # баг E2E 2026-07-07: без max_tokens брался дефолт 1000 → полная раскадровка
+    # (hero+cast+6 сцен) обрывалась (Unterminated string). Нужен явный max_tokens=4000.
+    router = AsyncMock(); router.acomplete.return_value = _brief_json(bad=False)
+    st = _pstate(cast=[
+        HeroProfile(name="И", appearance="a"*25, voice_desc="v", role="мастер"),
+        HeroProfile(name="П", appearance="b"*25, voice_desc="v", role="клиент")])
+    asyncio.run(pn.direct_storyboard_node(st, router=router))
+    assert router.acomplete.call_args.kwargs["max_tokens"] == 4000
 
 
 def test_engineer_prompts_builds_from_brief():

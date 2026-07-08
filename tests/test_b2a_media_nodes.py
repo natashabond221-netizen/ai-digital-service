@@ -183,15 +183,17 @@ def test_videos_talking_uses_avatar(monkeypatch):
 def test_videos_silent_uses_text_to_video(monkeypatch):
     brief = _brief([_scene(0, dialogue=None)])
     client = AsyncMock()
-    client.create_and_wait.return_value = ("http://x/v0.mp4", "t0")
+    # немая сцена идёт через отдельный veo-клиент, НЕ через jobs create_and_wait
+    veo = AsyncMock(return_value="http://x/v0.mp4")
+    monkeypatch.setattr(mn, "generate_video_veo", veo)
     monkeypatch.setattr(mn, "_download", AsyncMock())
     st = _gstate(brief=brief, video_provider="veo",
                  scene_prompts=[{"index": 0, "provider_prompt": "P", "is_continuity": False}])
     out = asyncio.run(mn.generate_videos_node(st, client=client))
     v0 = _index(out["scene_videos"], 0)
     assert v0["muted"] is True                    # немая → muted
-    call = client.create_and_wait.call_args
-    assert call.kwargs["model"] == "veo"          # из video_provider
+    assert veo.call_count == 1                     # немая сцена → veo-клиент
+    assert veo.call_args.kwargs["aspect_ratio"] == "9:16"
 
 
 def test_videos_graceful_on_failure(monkeypatch):
@@ -211,7 +213,7 @@ def test_videos_continuity_only_between_silent(monkeypatch):
     # обе сцены немые → continuity работает; last-frame извлекается у сцены 0
     brief = _brief([_scene(0, dialogue=None), _scene(1, dialogue=None)])
     client = AsyncMock()
-    client.create_and_wait.return_value = ("http://x/v.mp4", "t")
+    monkeypatch.setattr(mn, "generate_video_veo", AsyncMock(return_value="http://x/v.mp4"))
     monkeypatch.setattr(mn, "_download", AsyncMock())
     monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/last.png"))
     called = {}
@@ -230,7 +232,8 @@ def test_videos_no_continuity_across_class_boundary(monkeypatch):
     # говорящая (0) → немая continuity (1): last-frame НЕ берётся из avatar-лица
     brief = _brief([_scene(0, dialogue="Привет"), _scene(1, dialogue=None)])
     client = AsyncMock()
-    client.create_and_wait.return_value = ("http://x/v.mp4", "t")
+    client.create_and_wait.return_value = ("http://x/v.mp4", "t")  # avatar (сцена 0)
+    monkeypatch.setattr(mn, "generate_video_veo", AsyncMock(return_value="http://x/v.mp4"))
     monkeypatch.setattr(mn, "_download", AsyncMock())
     monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/x"))
     called = {}

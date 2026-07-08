@@ -14,24 +14,62 @@ from __future__ import annotations
 
 XF = 0.5    # длительность xfade/acrossfade перехода, сек
 PAD = 0.6   # стоп-кадр+тишина в конце каждой сцены, сек
-NORM_TARGET = (
-    "scale=720:1280:force_original_aspect_ratio=decrease,"
-    "pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p"
-)
+
+_ASPECT_WH = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (1080, 1080)}
 
 
-def build_norm_cmd(src: str, dest: str, *, muted: bool) -> list[str]:
+def norm_target(aspect_ratio: str = "9:16") -> str:
+    """Строит ffmpeg-vf нормализации под целевую ориентацию.
+
+    Args:
+        aspect_ratio: "9:16"|"16:9"|"1:1" (иначе — вертикаль по умолчанию).
+
+    Returns:
+        Строка vf (scale+pad+setsar+fps+format).
+    """
+    w, h = _ASPECT_WH.get(aspect_ratio, (720, 1280))
+    return (
+        f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p"
+    )
+
+
+# обратная совместимость: дефолтная вертикаль
+NORM_TARGET = norm_target("9:16")
+
+
+def build_segment_cmd(src: str, start: float, dur: float, dest: str) -> list[str]:
+    """Вырезает сегмент аудиотрека (вход для Kling-липсинка поющей сцены).
+
+    Отрезок нужен ТОЛЬКО чтобы Kling попал губами в вокал этой сцены. В финальный
+    микс идёт цельный трек Suno — сегменты не склеиваются (иначе щелчки на стыках).
+
+    Args:
+        src: путь к цельному треку Suno.
+        start: начало сегмента (сек).
+        dur: длительность сегмента (сек).
+        dest: путь для сегмента.
+
+    Returns:
+        Список аргументов ffmpeg.
+    """
+    return ["ffmpeg", "-y", "-ss", str(start), "-t", str(dur), "-i", src,
+            "-c:a", "aac", "-b:a", "192k", dest]
+
+
+def build_norm_cmd(src: str, dest: str, *, muted: bool, aspect_ratio: str = "9:16") -> list[str]:
     """Строит ffmpeg-команду нормализации одной сцены.
 
     Args:
         src: путь к исходному mp4 сцены.
         dest: путь для нормализованного клипа.
         muted: True → звук клипа заменяется тишиной (немая Veo/Seedance-сцена).
+        aspect_ratio: целевая ориентация "9:16"|"16:9"|"1:1".
 
     Returns:
         Список аргументов ffmpeg (без запуска).
     """
-    vf = f"{NORM_TARGET},tpad=stop_mode=clone:stop_duration={PAD}"
+    vf = f"{norm_target(aspect_ratio)},tpad=stop_mode=clone:stop_duration={PAD}"
     if muted:
         # немой клип: видео + сгенерированная тишина, звук исходника выкинут
         return [
@@ -172,6 +210,33 @@ def build_music_mix_cmd(
     return [
         "ffmpeg", "-y", *inputs,
         "-filter_complex", "; ".join(parts),
+        "-map", "0:v", "-map", "[aout]",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        "-movflags", "+faststart", "-shortest", dest,
+    ]
+
+
+def build_music_overlay_cmd(
+    video: str, music: str, total: float, dest: str,
+) -> list[str]:
+    """Кладёт цельный трек Suno поверх видео на полной громкости (music_clip).
+
+    В отличие от build_music_mix_cmd (ducking под голос для sales_reels), здесь
+    трек — ОСНОВНАЯ дорожка: голоса нет (все сцены muted), приглушать не под что.
+    Звук видео отбрасывается, берётся только трек, подрезанный до хронометража.
+
+    Args:
+        video: склеенное видео (немые/muted сцены).
+        music: путь к цельному треку Suno.
+        total: общий хронометраж ролика (atrim трека).
+        dest: финальный mp4.
+
+    Returns:
+        Список аргументов ffmpeg.
+    """
+    return [
+        "ffmpeg", "-y", "-i", video, "-i", music,
+        "-filter_complex", f"[1:a]atrim=0:{total},asetpts=PTS-STARTPTS[aout]",
         "-map", "0:v", "-map", "[aout]",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
         "-movflags", "+faststart", "-shortest", dest,

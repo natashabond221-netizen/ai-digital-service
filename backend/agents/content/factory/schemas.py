@@ -43,6 +43,8 @@ class Scene(BaseModel):
         cast_in_scene: роли персонажей каста в кадре этой сцены.
         continuity_from_prev: флаг стыковки last-frame→first-frame (движение).
         last_frame_desc: чем кончается сцена — наследуется в промпт следующей.
+        sung_on_screen: music_clip — персонаж поёт в кадре (→ Kling-липсинк под
+            сегмент трека); dialogue тогда несёт фрагмент лирики этой сцены.
     """
 
     index: int
@@ -56,6 +58,7 @@ class Scene(BaseModel):
     cast_in_scene: list[str] = Field(default_factory=list)
     continuity_from_prev: bool = False
     last_frame_desc: str = ""
+    sung_on_screen: bool = False
 
 
 class VideoBrief(BaseModel):

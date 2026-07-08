@@ -1,0 +1,66 @@
+"""Тесты интеграции Режиссёра со Script (Фаза C)."""
+import asyncio
+import json
+
+from backend.agents.content.factory.director_prompts import build_director_prompt
+from backend.agents.content.factory.schemas import HeroProfile
+from backend.agents.content.factory.script_schemas import Beat, Script
+
+
+def _cast():
+    return [HeroProfile(name="Иван", appearance="крепкий мастер в синей робе, 40 лет, борода",
+                        voice_desc="низкий", role="мастер")]
+
+
+def test_prompt_without_script_is_backward_compatible():
+    p = build_director_prompt("sto", "напоминания", _cast(), False)
+    assert "напоминания" in p  # старое поведение сохранено
+
+
+def test_prompt_with_script_injects_beats_and_message():
+    sc = Script(mode="sales_reels", topic="напоминания", logline="AI снимает рутину",
+                tone="тепло", message="доверь рутину агенту", pain="теряет клиентов",
+                beats=[Beat(index=0, purpose="завязка", action="хаос заявок",
+                            line="Опять забыл!", who=["мастер"])])
+    p = build_director_prompt("sto", "напоминания", _cast(), False, script=sc)
+    assert "AI снимает рутину" in p       # logline
+    assert "доверь рутину агенту" in p    # message
+    assert "Опять забыл!" in p            # реплика бита дословно
+    assert "дословно" in p                # инструкция
+
+
+def test_prompt_includes_aspect_ratio():
+    p = build_director_prompt("sto", "t", _cast(), False, aspect_ratio="16:9")
+    assert "16:9" in p
+
+
+class _Router:
+    def __init__(self, reply):
+        self.reply = reply
+        self.last_prompt = None
+
+    async def acomplete(self, *, prompt, **kw):
+        self.last_prompt = prompt
+        return self.reply
+
+
+def test_direct_storyboard_passes_script_into_prompt():
+    from backend.agents.content.factory.production_nodes import direct_storyboard_node
+
+    brief_json = json.dumps({
+        "world": "СТО, тёплый свет", "style_preset": "cinematic",
+        "scenes": [{"index": 0, "visual_desc": "мастер у машины", "motion": "наезд",
+                    "shot_type": "средний", "duration_sec": 2.5, "cast_in_scene": ["мастер"],
+                    "dialogue": "Опять забыл!", "subtitle_ru": "", "sfx": None,
+                    "continuity_from_prev": False, "last_frame_desc": ""}]})
+    r = _Router(brief_json)
+    sc = Script(mode="sales_reels", topic="t", logline="LOGLINE_MARKER", tone="тепло",
+                message="m", pain="боль", beats=[Beat(index=0, purpose="завязка", action="a")])
+    state = {"niche": "sto", "topic": "t", "provider": "grok", "forced_topic": None,
+             "plan_id": None, "subtitles_enabled": False,
+             "cast": [HeroProfile(name="И", appearance="крепкий мастер в робе, борода, 40",
+                                  voice_desc="низкий", role="мастер")],
+             "brief": None, "scene_prompts": [], "validation_attempts": 0, "errors": [],
+             "storyboard_id": None, "script": sc, "aspect_ratio": "9:16"}
+    asyncio.run(direct_storyboard_node(state, router=r))
+    assert "LOGLINE_MARKER" in r.last_prompt

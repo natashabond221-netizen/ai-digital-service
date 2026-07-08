@@ -1,0 +1,159 @@
+"""
+Streamlit-страница «Сценарист / Фабрика контента».
+
+Принцип (см. CLAUDE.md / feedback_thin_ui): ТОНКИЙ КЛИЕНТ. Только HTTP к FastAPI
+(/screenwriter/*). Вся логика — генерация, выбор, правка, лирика, запуск — в API.
+
+Запуск:
+    streamlit run frontend/screenwriter_app.py
+По умолчанию ходит в http://127.0.0.1:8001 (AIDS_API_BASE переопределяет).
+"""
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import httpx
+import streamlit as st
+
+API_BASE = os.environ.get("AIDS_API_BASE", "http://127.0.0.1:8001")
+TIMEOUT_S = 15.0
+GEN_TIMEOUT_S = 120.0  # генерация сценариев/производство — LLM/медиа думают долго
+
+# Режимы Сценариста и их дефолтная ориентация. Копия реестра (тонкий UI не
+# импортирует backend). При правке mode_registry.MODES синхронизировать.
+MODES = ["sales_reels", "ad_custom", "music_clip", "promo", "cartoon", "short_film"]
+ASPECTS = ["9:16", "16:9", "1:1"]
+
+
+def _post(path: str, body: dict, timeout: float = TIMEOUT_S) -> Any:
+    with httpx.Client(timeout=timeout) as c:
+        r = c.post(f"{API_BASE}{path}", json=body)
+        r.raise_for_status()
+        return r.json()
+
+
+def _patch(path: str, body: dict) -> Any:
+    with httpx.Client(timeout=TIMEOUT_S) as c:
+        r = c.patch(f"{API_BASE}{path}", json=body)
+        r.raise_for_status()
+        return r.json()
+
+
+def _beats_to_text(beats: list[dict]) -> str:
+    """Реплики битов → редактируемый многострочник (одна реплика на строку)."""
+    return "\n".join((b.get("line") or "") for b in beats)
+
+
+def _text_to_beats(beats: list[dict], text: str) -> list[dict]:
+    """Возвращает копию битов с обновлёнными line из построчного текста."""
+    lines = text.split("\n")
+    out = []
+    for i, b in enumerate(beats):
+        nb = dict(b)
+        nb["line"] = lines[i] if i < len(lines) else (b.get("line") or "")
+        out.append(nb)
+    return out
+
+
+st.set_page_config(page_title="Сценарист · Фабрика контента", page_icon="🎬")
+st.title("🎬 Сценарист")
+st.caption(f"API: `{API_BASE}` · тонкий клиент, вся логика в FastAPI")
+
+# ─────────────────────────────── Форма запуска ───────────────────────────────
+with st.form("gen"):
+    col1, col2 = st.columns(2)
+    mode = col1.selectbox("Режим", MODES, index=0)
+    aspect = col2.radio("Формат кадра", ASPECTS, index=0, horizontal=True)
+    topic = st.text_area("Тема / бриф", placeholder="о чём ролик (любая тема)")
+    submitted = st.form_submit_button("Сгенерировать 3 сценария")
+
+if submitted and topic.strip():
+    with st.spinner("Сценарист пишет 3 варианта…"):
+        try:
+            res = _post("/screenwriter/scripts",
+                        {"mode": mode, "topic": topic, "aspect_ratio": aspect},
+                        timeout=GEN_TIMEOUT_S)
+            st.session_state["sw_group"] = res["variant_group"]
+            st.session_state["sw_scripts"] = res["scripts"]
+            st.session_state.pop("sw_chosen", None)
+        except httpx.HTTPError as e:
+            st.error(f"Ошибка генерации: {e}")
+
+# ─────────────────────────────── 3 варианта ──────────────────────────────────
+scripts = st.session_state.get("sw_scripts")
+if scripts:
+    st.subheader("Выбери вариант")
+    cols = st.columns(len(scripts))
+    for i, (col, sc) in enumerate(zip(cols, scripts)):
+        with col:
+            st.markdown(f"**{sc['logline']}**")
+            st.caption(f"тон: {sc['tone']}")
+            for b in sc["beats"]:
+                line = f" — «{b['line']}»" if b.get("line") else ""
+                st.write(f"{b['index']}. [{b['purpose']}] {b['action']}{line}")
+            if st.button("Выбрать", key=f"choose_{i}"):
+                try:
+                    _post(f"/screenwriter/scripts/{st.session_state['sw_group']}/choose",
+                          {"script_id": sc["script_id"]})
+                    st.session_state["sw_chosen"] = sc
+                except httpx.HTTPError as e:
+                    st.error(f"Не удалось выбрать: {e}")
+
+    if st.button("↻ Перегенерировать все"):
+        with st.spinner("Новые 3 варианта…"):
+            res = _post(f"/screenwriter/scripts/{st.session_state['sw_group']}/regenerate",
+                        {"mode": mode, "topic": topic, "aspect_ratio": aspect},
+                        timeout=GEN_TIMEOUT_S)
+            st.session_state["sw_group"] = res["variant_group"]
+            st.session_state["sw_scripts"] = res["scripts"]
+            st.session_state.pop("sw_chosen", None)
+            st.rerun()
+
+# ─────────────────────── Правка выбранного + запуск ──────────────────────────
+chosen = st.session_state.get("sw_chosen")
+if chosen:
+    st.divider()
+    st.subheader("Правка сценария (обязательно доступна вручную)")
+    logline = st.text_input("Логлайн", value=chosen["logline"])
+    message = st.text_input("Финальный посыл", value=chosen["message"])
+    beats_text = st.text_area(
+        "Реплики (по одной на строку, в порядке битов)",
+        value=_beats_to_text(chosen["beats"]), height=150)
+
+    lyrics_final = None
+    if chosen["mode"] == "music_clip":
+        st.markdown("**Лирика песни** — правь вручную, «Переписать» заполнит поле")
+        default_lyrics = (chosen.get("music_brief") or {}).get("lyrics") or ""
+        lyrics_final = st.text_area("Текст песни (в трек Suno)", value=default_lyrics,
+                                    height=180, key="sw_lyrics")
+
+    sid = chosen.get("script_id")
+
+    if st.button("💾 Сохранить правки"):
+        edits = {"logline": logline, "message": message,
+                 "beats": _text_to_beats(chosen["beats"], beats_text)}
+        try:
+            _patch(f"/screenwriter/scripts/{sid}", {"edits": edits})
+            st.success("Правки сохранены (script_edited).")
+        except httpx.HTTPError as e:
+            st.error(f"Не удалось сохранить: {e}")
+
+    if chosen["mode"] == "music_clip" and st.button("🎵 Зафиксировать лирику"):
+        try:
+            _post(f"/screenwriter/scripts/{sid}/lyrics",
+                  {"lyrics_final": st.session_state.get("sw_lyrics", "")})
+            st.success("Лирика зафиксирована (трек сгенерится при запуске).")
+        except httpx.HTTPError as e:
+            st.error(f"Не удалось зафиксировать лирику: {e}")
+
+    if st.button("🚀 Запустить производство", type="primary"):
+        with st.spinner("Режиссёр → раскадровка → генерация → монтаж…"):
+            try:
+                res = _post(f"/screenwriter/scripts/{sid}/produce", {},
+                            timeout=GEN_TIMEOUT_S)
+                st.success(f"Готово. Раскадровка: {res.get('storyboard_id')}")
+                if res.get("final_video_path"):
+                    st.write(f"Видео: `{res['final_video_path']}`")
+            except httpx.HTTPError as e:
+                st.error(f"Производство упало: {e}")

@@ -15,17 +15,28 @@ def test_state_has_qa_fields():
 
 
 class FakeKie:
+    """Заглушка KieClient (используется talking/avatar-веткой; немые идут через veo)."""
     def __init__(self): self.calls = []
     async def create_and_wait(self, *, model, input, max_wait, poll_interval):
         self.calls.append(input)
         return ("http://x/clip.mp4", "task-1")
 
 
+class FakeVeo:
+    """Заглушка generate_video_veo — ловит prompt каждой немой сцены."""
+    def __init__(self): self.prompts = []
+    async def __call__(self, prompt, *, aspect_ratio, max_wait, poll_interval,
+                       image_url=None):
+        self.prompts.append(prompt)
+        return "http://x/veo.mp4"
+
+
 def _brief(n_scenes):
     # минимальный объект brief с немыми сценами
     from types import SimpleNamespace
-    scenes = [SimpleNamespace(index=i, dialogue=None, motion="m",
-                              visual_desc="v", ) for i in range(n_scenes)]
+    scenes = [SimpleNamespace(index=i, dialogue=None, sung_on_screen=None,
+                              motion="m", visual_desc="v", duration_sec=3.0)
+              for i in range(n_scenes)]
     return SimpleNamespace(scenes=scenes, cast=[], style_preset="cinematic")
 
 
@@ -38,7 +49,8 @@ async def _fake_download(url, dest):
 def _base_state(brief):
     return {
         "storyboard_id": "sb-1", "niche": "test", "topic": "",
-        "video_provider": "veo", "subtitles_enabled": False, "brief": brief,
+        "video_provider": "veo", "subtitles_enabled": False,
+        "aspect_ratio": "9:16", "mode": "sales_reels", "brief": brief,
         "scene_prompts": [], "scene_voices": [], "ref_frames": {},
         "scene_frames": [], "scene_videos": [], "music_path": None,
         "final_video_path": None, "draft_id": None, "errors": [],
@@ -51,7 +63,8 @@ def test_retry_indices_selective(monkeypatch, tmp_path):
     # при retry_indices=[1] трогаем только сцену 1, сцена 0 сохраняется
     monkeypatch.setattr(media_nodes, "_download", _fake_download)
     monkeypatch.setattr(media_nodes.cfg, "MEDIA_DIR", tmp_path)
-    kie = FakeKie()
+    veo = FakeVeo()
+    monkeypatch.setattr(media_nodes, "generate_video_veo", veo)
     state = _base_state(_brief(2))
     state["retry_indices"] = [1]
     state["scene_videos"] = [
@@ -59,22 +72,25 @@ def test_retry_indices_selective(monkeypatch, tmp_path):
         {"index": 1, "path": None, "task_id": None, "status": "failed", "muted": True},
     ]
     state["scene_attempts"] = {1: 1}
-    out = asyncio.run(media_nodes.generate_videos_node(state, client=kie))
+    out = asyncio.run(media_nodes.generate_videos_node(state, client=FakeKie()))
     by_idx = {v["index"]: v for v in out["scene_videos"]}
     assert by_idx[0]["path"] == "OLD0.mp4"          # не тронули
     assert by_idx[1]["path"] and by_idx[1]["path"] != "OLD0.mp4"  # перегенерили
-    assert len(kie.calls) == 1                       # ровно одна генерация
+    assert len(veo.prompts) == 1                     # ровно одна немая генерация
 
 
-def test_seed_varies_with_attempt(monkeypatch, tmp_path):
+def test_jitter_added_on_retry(monkeypatch, tmp_path):
+    # veo seed не принимает → на повторной попытке (attempt>=1) промпт получает
+    # джиттер-хвост _JITTER (страховка из спеки VLM-QA).
     monkeypatch.setattr(media_nodes, "_download", _fake_download)
     monkeypatch.setattr(media_nodes.cfg, "MEDIA_DIR", tmp_path)
-    kie = FakeKie()
+    veo = FakeVeo()
+    monkeypatch.setattr(media_nodes, "generate_video_veo", veo)
     state = _base_state(_brief(1))
     state["retry_indices"] = [0]
     state["scene_attempts"] = {0: 2}
-    asyncio.run(media_nodes.generate_videos_node(state, client=kie))
-    assert "seed" in kie.calls[0]
+    asyncio.run(media_nodes.generate_videos_node(state, client=FakeKie()))
+    assert veo.prompts[0].endswith(media_nodes._JITTER)
 
 
 def test_graph_one_retry_then_music(monkeypatch, tmp_path):
@@ -114,6 +130,7 @@ def test_graph_one_retry_then_music(monkeypatch, tmp_path):
         return "http://x/music.mp3"
 
     monkeypatch.setattr(media_nodes, "generate_music_suno", fake_generate_music_suno)
+    monkeypatch.setattr(media_nodes, "generate_video_veo", FakeVeo())
 
     kie = FakeKie()
     out = asyncio.run(generator_graph.run(

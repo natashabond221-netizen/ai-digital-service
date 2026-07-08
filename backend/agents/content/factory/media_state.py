@@ -19,6 +19,8 @@ class GeneratorState(TypedDict):
     topic: str
     video_provider: str  # провайдер немых сцен (veo | seedance)
     subtitles_enabled: bool
+    aspect_ratio: str  # ориентация "9:16"|"16:9"|"1:1"
+    mode: str  # режим сценария (sales_reels | music_clip | ...) — влияет на линию
     brief: VideoBrief | None
 
     # наработанные ассеты

@@ -82,9 +82,10 @@ def assemble_node(
     # 1) нормализация уцелевших сцен
     norm_paths: list[str] = []
     durations: list[float] = []
+    aspect = state.get("aspect_ratio", "9:16")
     for v in survived:
         dest = str(workdir / f"norm_{v['index']}.mp4")
-        run(asm.build_norm_cmd(v["path"], dest, muted=bool(v.get("muted"))))
+        run(asm.build_norm_cmd(v["path"], dest, muted=bool(v.get("muted")), aspect_ratio=aspect))
         norm_paths.append(dest)
         durations.append(probe(dest))
 
@@ -110,7 +111,11 @@ def assemble_node(
             sfx_events.append((sfx_path, scene_starts[pos] if pos < len(scene_starts) else 0.0))
     if state["music_path"]:
         mixed = str(workdir / "mixed.mp4")
-        run(asm.build_music_mix_cmd(current, state["music_path"], sfx_events, total, mixed))
+        if state.get("mode") == "music_clip":
+            # клип: трек — основная дорожка на полной громкости, без ducking
+            run(asm.build_music_overlay_cmd(current, state["music_path"], total, mixed))
+        else:
+            run(asm.build_music_mix_cmd(current, state["music_path"], sfx_events, total, mixed))
         current = mixed
     elif sfx_events:
         errors.append("assemble: есть SFX, но нет музыки — SFX-проход пропущен")
@@ -229,11 +234,14 @@ def persist_draft_node(
         video_status="ok" if state["final_video_path"] else "failed",
         status="review", errors=state["errors"] or None,
         kie_task_ids=task_ids or None)
-    draft.id = uuid.uuid4()
+    did = uuid.uuid4()
+    draft.id = did
     with session_factory() as s:
         s.add(draft)
         s.commit()
-    draft_id = str(draft.id)
+    # локальный did, НЕ draft.id: после commit объект detached (expire-on-commit),
+    # обращение к draft.id вне сессии = DetachedInstanceError (E2E 2026-07-07).
+    draft_id = str(did)
     if state["storyboard_id"]:
         mark_produced(session_factory=session_factory,
                       storyboard_id=state["storyboard_id"], draft_id=draft_id)

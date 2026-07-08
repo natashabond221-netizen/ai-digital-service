@@ -7,17 +7,19 @@ Avatar, поэтому generate_voices раньше видео. См. спеку
 """
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import httpx
 from loguru import logger
 from sqlalchemy import select
 
+from backend.agents.content.factory import assembler as asm
 from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory import qa_judge
 from backend.agents.content.factory.ffmpeg_util import extract_last_frame
 from backend.agents.content.factory.media_clients import (
-    generate_music_suno, upload_file,
+    generate_music_suno, generate_video_veo, upload_file,
 )
 from backend.agents.content.factory.media_state import GeneratorState
 from backend.agents.content.factory.storyboard_repo import load_approved
@@ -65,6 +67,7 @@ def load_storyboard_node(
         "storyboard_id": data["id"], "topic": data["topic"],
         "video_provider": data["video_provider"],
         "subtitles_enabled": data["subtitles_enabled"],
+        # aspect_ratio уже в стейте (из run(); дефолт 9:16) — не перетираем данными storyboard
         "brief": data["brief"], "scene_prompts": data["scene_prompts"],
     }
 
@@ -209,12 +212,18 @@ def _by_index(items: list[dict], index: int) -> dict | None:
     return None
 
 
-def _base_seed(storyboard_id: str | None, index: int) -> int:
-    """Детерминированный seed от (storyboard_id, index) → воспроизводимость."""
-    import zlib
-    return zlib.crc32(f"{storyboard_id}:{index}".encode()) % 100000
+def _run_ffmpeg(cmd: list[str]) -> None:
+    """Запускает ffmpeg-команду (вырезка сегмента трека для липсинка).
+
+    Args:
+        cmd: список аргументов ffmpeg.
+    """
+    subprocess.run(cmd, check=True, capture_output=True)
 
 
+# QA-джиттер: Veo-эндпоинт seed не принимает (probe 2026-07-07), поэтому на
+# retry варьируем сам промпт — микро-хвост против артефактов (стратегия из спеки
+# «страховка на случай игнора seed»).
 _JITTER = ", clean anatomy, stable motion, no distortion"
 
 
@@ -234,11 +243,28 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     """
     brief = state["brief"]
     errors = list(state["errors"])
+    is_music_clip = state.get("mode") == "music_clip"
+    # music_clip: трек ведёт — он должен быть готов ДО видео (для сегментов липсинка).
+    # Граф ставит generate_music после видео, поэтому здесь генерим лениво, если пуст.
+    if is_music_clip and not state.get("music_path"):
+        try:
+            mb = brief.style_preset or "cinematic"
+            url = await generate_music_suno(
+                f"Music track, {mb} style, theme {state['niche']}",
+                callback_url=cfg.SUNO_CALLBACK_URL, model=cfg.SUNO_MODEL,
+                max_wait=cfg.MUSIC_MAX_WAIT, poll_interval=cfg.MUSIC_POLL)
+            dest = cfg.MEDIA_DIR / state["niche"] / "music.mp3"
+            await _download(url, dest)
+            state = {**state, "music_path": str(dest)}
+        except Exception as e:  # noqa: BLE001 — graceful; поющие сцены упадут по месту
+            logger.warning("music_clip track pre-gen failed: {}", e)
+            errors.append(f"music_pregen: {e}")
     videos: list[dict] = []
     prev_silent_path: str | None = None   # last-frame берём ТОЛЬКО у немой сцены
     retry_set = set(state.get("retry_indices") or [])
     prev_videos = {v["index"]: v for v in state.get("scene_videos", [])}
     attempts = state.get("scene_attempts") or {}
+    sung_offset = 0.0   # смещение поющей сцены в цельном треке (music_clip)
     for sc in brief.scenes:
         if retry_set and sc.index not in retry_set:
             # не в списке на перегенерацию — сохраняем прежний результат
@@ -249,16 +275,29 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
             if old and old.get("muted") and old.get("path"):
                 prev_silent_path = old["path"]
             continue
-        talking = bool(sc.dialogue)
+        # sales_reels: говорит тот, у кого dialogue. music_clip: «говорит» = поёт в кадре.
+        talking = bool(sc.sung_on_screen) if is_music_clip else bool(sc.dialogue)
         try:
             if talking:
                 frame = _by_index(state["scene_frames"], sc.index)
-                voice = _by_index(state["scene_voices"], sc.index)
-                if not (frame and frame["path"] and voice and voice["path"]):
-                    raise RuntimeError("нет scene_frame/voice для avatar-сцены")
+                if not (frame and frame["path"]):
+                    raise RuntimeError("нет scene_frame для avatar-сцены")
                 # Kling Avatar требует ПУБЛИЧНЫЕ URL, не локальные пути
                 image_url = await upload_file(frame["path"])
-                audio_url = await upload_file(voice["path"])
+                if is_music_clip:
+                    # аудио для липсинка = сегмент ЦЕЛЬНОГО трека по таймингу сцены
+                    # (не TTS). В финал пойдёт цельный трек — сегмент только для губ.
+                    if not state.get("music_path"):
+                        raise RuntimeError("music_clip: нет трека для сегмента липсинка")
+                    seg = str(cfg.MEDIA_DIR / state["niche"] / f"seg_{sc.index}.mp3")
+                    _run_ffmpeg(asm.build_segment_cmd(
+                        state["music_path"], sung_offset, sc.duration_sec, seg))
+                    audio_url = await upload_file(seg)
+                else:
+                    voice = _by_index(state["scene_voices"], sc.index)
+                    if not (voice and voice["path"]):
+                        raise RuntimeError("нет voice для avatar-сцены")
+                    audio_url = await upload_file(voice["path"])
                 url, task_id = await client.create_and_wait(
                     model=cfg.KIE_AVATAR_MODEL,
                     input={"image_url": image_url, "audio_url": audio_url,
@@ -269,36 +308,45 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
                 prev_silent_path = None
             else:
                 prompt_row = _by_index(state["scene_prompts"], sc.index) or {}
-                payload = {"prompt": prompt_row.get("provider_prompt", sc.visual_desc),
-                           "aspect_ratio": "9:16"}
+                prompt = prompt_row.get("provider_prompt", sc.visual_desc)
                 # continuity: last-frame берём только у ПРЕДЫДУЩЕЙ НЕМОЙ сцены
                 # (лицо из avatar-сцены как старт заезда машины = мусор)
+                start_image: str | None = None
                 if prompt_row.get("is_continuity") and prev_silent_path:
                     frame_dest = str(cfg.MEDIA_DIR / state["niche"]
                                      / f"lastframe_{sc.index}.png")
                     last = extract_last_frame(prev_silent_path, frame_dest)
                     if last:
-                        payload["image_url"] = await upload_file(last)
-                attempt = attempts.get(sc.index, 0)
-                payload["seed"] = _base_seed(state["storyboard_id"], sc.index) + attempt
-                if attempt >= 1:
-                    payload["prompt"] = payload.get("prompt", "") + _JITTER
-                url, task_id = await client.create_and_wait(
-                    model=state["video_provider"], input=payload,
+                        start_image = await upload_file(last)
+                # QA-retry: veo seed не принимает — на повторной попытке варьируем
+                # промпт микро-джиттером (страховка из спеки VLM-QA).
+                if attempts.get(sc.index, 0) >= 1:
+                    prompt = prompt + _JITTER
+                # Veo — отдельный эндпоинт (jobs/createTask отбивает id 422, probe
+                # 2026-07-07). Свой task_id veo не отдаёт в том же виде — трейсим None.
+                url = await generate_video_veo(
+                    prompt, aspect_ratio="9:16", image_url=start_image,
                     max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL)
+                task_id = None
                 muted = True
             attempt = attempts.get(sc.index, 0)
             dest = cfg.MEDIA_DIR / state["niche"] / f"scene_{sc.index}_take{attempt}.mp4"
             await _download(url, dest)
             if not talking:
                 prev_silent_path = str(dest)
+            # music_clip: звук финала = цельный трек Suno, потому ВСЕ сцены muted
+            # (иначе вокал Kling наложится на трек). sales_reels: как раньше.
+            final_muted = True if is_music_clip else muted
             videos.append({"index": sc.index, "path": str(dest),
-                           "task_id": task_id, "status": "ok", "muted": muted})
+                           "task_id": task_id, "status": "ok", "muted": final_muted})
         except Exception as e:  # noqa: BLE001 — graceful по дизайну
             logger.warning("video scene {} failed: {}", sc.index, e)
             errors.append(f"video[{sc.index}]: {e}")
             videos.append({"index": sc.index, "path": None, "task_id": None,
-                           "status": "failed", "muted": not talking})
+                           "status": "failed",
+                           "muted": True if is_music_clip else not talking})
+        if is_music_clip:
+            sung_offset += sc.duration_sec   # трек идёт непрерывно по сценам
     return {"scene_videos": videos, "errors": errors}
 
 
@@ -410,6 +458,9 @@ async def generate_music_node(state: GeneratorState) -> dict:
     """
     brief = state["brief"]
     errors = list(state["errors"])
+    # music_clip уже сгенерил цельный трек в generate_videos (он ведёт клип) — не дублируем
+    if state.get("music_path"):
+        return {"music_path": state["music_path"], "errors": errors}
     try:
         prompt = f"Background music, {brief.style_preset} style, theme {state['niche']}"
         url = await generate_music_suno(

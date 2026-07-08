@@ -6,20 +6,47 @@ during iterative brief generation for short-form vertical videos (Reels).
 from __future__ import annotations
 
 from backend.agents.content.factory.schemas import HeroProfile
+from backend.agents.content.factory.script_schemas import Script
 
 DIRECTOR_SYSTEM_PROMPT = (
     "Ты видео-режиссёр коротких вертикальных роликов (Reels) о пользе "
-    "AI-агентов для бизнеса. Строишь раскадровку из 4-6 сцен по ~2-3 секунды. "
-    "Правила непрерывности: если между сценами есть движение или перемещение "
-    "(персонаж входит, объект едет), ставь continuity_from_prev=true и опиши "
-    "last_frame_desc предыдущей сцены. В каждой сцене укажи cast_in_scene — "
-    "роли персонажей в кадре (только из данной труппы). Верни JSON VideoBrief "
-    "с ключами world, style_preset, scenes[]."
+    "AI-агентов для бизнеса. Строишь раскадровку из 4-6 сцен по ~2-3 секунды.\n"
+    "Верни СТРОГО JSON-объект VideoBrief с ключами:\n"
+    "- world (строка): локация, свет, палитра;\n"
+    "- style_preset (строка): стиль, например \"cinematic\";\n"
+    "- scenes: массив из 4-6 объектов-сцен.\n"
+    "Каждая сцена — объект со ВСЕМИ полями:\n"
+    "- index (целое, нумерация с 0, по порядку);\n"
+    "- visual_desc (строка): что именно в кадре;\n"
+    "- motion (строка): движение камеры/объекта;\n"
+    "- shot_type (строка): один из \"крупный\" | \"средний\" | \"общий\";\n"
+    "- duration_sec (число > 0): длительность сцены в секундах;\n"
+    "- cast_in_scene (массив строк): роли персонажей в кадре ДОСЛОВНО из данной "
+    "труппы — только роль, без имени и без скобок;\n"
+    "- dialogue (строка ИЛИ null): реплика ОДНОГО героя ОДНОЙ строкой на русском "
+    "для липсинка. Это ИМЕННО строка, НЕ объект. Если сцена немая — null;\n"
+    "- subtitle_ru (строка): русская подпись (\"\" если не нужна);\n"
+    "- sfx (строка ИЛИ null): звук/эффект, null если нет;\n"
+    "- continuity_from_prev (bool): true, если между сценами есть движение или "
+    "перемещение (персонаж входит, объект едет);\n"
+    "- last_frame_desc (строка): чем кончается сцена (\"\" если не важно).\n"
+    "Реализм и безопасность: показывай сцены как в жизни. Если герой говорит за "
+    "рулём — машина стоит или едет спокойно, водитель следит за дорогой и лишь "
+    "коротко, естественно взглядывает в сторону, НЕ поворачивается к камере "
+    "надолго и не отвлекается от управления.\n"
+    "Пример одной валидной сцены:\n"
+    "{\"index\": 0, \"visual_desc\": \"мастер у машины смотрит в планшет\", "
+    "\"motion\": \"медленный наезд камеры\", \"shot_type\": \"средний\", "
+    "\"duration_sec\": 2.5, \"cast_in_scene\": [\"мастер\"], "
+    "\"dialogue\": \"Записал вас на десять утра\", \"subtitle_ru\": \"Записал на 10:00\", "
+    "\"sfx\": null, \"continuity_from_prev\": false, \"last_frame_desc\": \"мастер берёт планшет\"}\n"
+    "Верни ТОЛЬКО JSON без пояснений."
 )
 
 
 def build_director_prompt(
     niche: str, topic: str, cast: list[HeroProfile], subtitles_enabled: bool,
+    script: Script | None = None, aspect_ratio: str = "9:16",
 ) -> str:
     """Собирает user-промпт Режиссёра.
 
@@ -28,16 +55,42 @@ def build_director_prompt(
         topic: тема/рутина ролика.
         cast: труппа (роли доступны Режиссёру для назначения в сцены).
         subtitles_enabled: нужны ли субтитры (влияет на заполнение subtitle_ru).
+        script: готовый сценарий от Сценариста (None → Режиссёр выдумывает сам).
+        aspect_ratio: ориентация кадра "9:16"|"16:9"|"1:1".
 
     Returns:
         User-промпт для llm_router.acomplete.
     """
     roster = "; ".join(f"{h.role} ({h.name}): {h.appearance}" for h in cast)
+    # Точные значения для cast_in_scene: ТОЛЬКО роль, без имени и скобок. Валидатор
+    # сверяет cast_in_scene с этим списком дословно (E2E 2026-07-07: режиссёр копировал
+    # "роль (имя)" из ростера → бриф отклонялся).
+    roles_list = "; ".join(f'"{h.role}"' for h in cast)
     subs = "Заполни subtitle_ru для реплик." if subtitles_enabled else "Субтитры не нужны."
+    orient = {"9:16": "вертикальный", "16:9": "горизонтальный", "1:1": "квадратный"}.get(
+        aspect_ratio, "вертикальный")
+    script_block = ""
+    if script is not None:
+        beats = "\n".join(
+            f"  {b.index}. [{b.purpose}] {b.action}"
+            + (f" — реплика: «{b.line}»" if b.line else "")
+            + (f" (в кадре: {', '.join(b.who)})" if b.who else "")
+            for b in script.beats
+        )
+        pain_line = f"Боль: {script.pain}\n" if script.pain else ""
+        script_block = (
+            f"\nГОТОВЫЙ СЦЕНАРИЙ (разложи его беты по кадрам, НЕ выдумывай новый сюжет):\n"
+            f"Логлайн: {script.logline}\nТон: {script.tone}\n{pain_line}"
+            f"Беты:\n{beats}\nФинальный посыл: {script.message}\n"
+            f"Реплики бетов бери в dialogue сцен ДОСЛОВНО. Держи тон и посыл.\n"
+        )
     return (
         f"Ниша: {niche}. Тема ролика: {topic}.\n"
-        f"Труппа (используй только эти роли в cast_in_scene): {roster}.\n"
-        f"{subs}\n"
+        f"Ориентация кадра: {aspect_ratio} ({orient}).\n"
+        f"Труппа (внешность для сцен): {roster}.\n"
+        f"В cast_in_scene каждой сцены указывай ТОЛЬКО роли из этого списка, "
+        f"дословно, без имени и скобок: {roles_list}.\n"
+        f"{subs}\n{script_block}"
         f"Построй раскадровку 4-6 сцен, показывающую, как AI-агент снимает эту "
         f"рутину бизнеса. Соблюдай непрерывность сцен."
     )

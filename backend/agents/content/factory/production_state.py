@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import TypedDict
 
 from backend.agents.content.factory.schemas import HeroProfile, VideoBrief
+from backend.agents.content.factory.script_schemas import Script
 
 
 class ProductionState(TypedDict):
@@ -26,6 +27,8 @@ class ProductionState(TypedDict):
         validation_attempts: Count of validation retry cycles.
         errors: List of validation error messages from last attempt.
         storyboard_id: Persisted storyboard id; None before persist_storyboard.
+        script: Готовый сценарий от Сценариста (None → Режиссёр выдумывает сам).
+        aspect_ratio: Ориентация кадра "9:16"|"16:9"|"1:1".
     """
 
     niche: str
@@ -40,3 +43,5 @@ class ProductionState(TypedDict):
     validation_attempts: int
     errors: list[str]
     storyboard_id: str | None
+    script: Script | None
+    aspect_ratio: str
