@@ -46,3 +46,11 @@ MUSIC_POLL = 5
 
 # Куда складывать сгенерированные ассеты
 MEDIA_DIR = Path(__file__).resolve().parents[4] / "media" / "factory"
+
+# ── VLM-QA артефактов (Sprint video-artifacts) ──────────────────────────
+QA_ENABLED = True              # мастер-выключатель; False → узел проходит насквозь
+QA_SCORE_THRESHOLD = 6         # score < порога → reject
+QA_RETRY_BUDGET = 4            # глобальный лимит перегенераций на ролик
+QA_MAX_ATTEMPTS_PER_SCENE = 2  # лимит попыток на одну сцену
+QA_FRAMES_PER_SCENE = 3        # кадров на оценку (смещены к движению)
+QA_VISION_TASK = "vision"      # task_type роутера для судьи

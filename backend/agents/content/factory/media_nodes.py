@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from backend.agents.content.factory import assembler as asm
 from backend.agents.content.factory import media_config as cfg
+from backend.agents.content.factory import qa_judge
 from backend.agents.content.factory.ffmpeg_util import extract_last_frame
 from backend.agents.content.factory.media_clients import (
     generate_music_suno, generate_video_veo, upload_file,
@@ -220,6 +221,12 @@ def _run_ffmpeg(cmd: list[str]) -> None:
     subprocess.run(cmd, check=True, capture_output=True)
 
 
+# QA-джиттер: Veo-эндпоинт seed не принимает (probe 2026-07-07), поэтому на
+# retry варьируем сам промпт — микро-хвост против артефактов (стратегия из спеки
+# «страховка на случай игнора seed»).
+_JITTER = ", clean anatomy, stable motion, no distortion"
+
+
 async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     """Видео сцен с развилкой по классу сцены. Graceful посценно.
 
@@ -254,8 +261,20 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
             errors.append(f"music_pregen: {e}")
     videos: list[dict] = []
     prev_silent_path: str | None = None   # last-frame берём ТОЛЬКО у немой сцены
+    retry_set = set(state.get("retry_indices") or [])
+    prev_videos = {v["index"]: v for v in state.get("scene_videos", [])}
+    attempts = state.get("scene_attempts") or {}
     sung_offset = 0.0   # смещение поющей сцены в цельном треке (music_clip)
     for sc in brief.scenes:
+        if retry_set and sc.index not in retry_set:
+            # не в списке на перегенерацию — сохраняем прежний результат
+            if sc.index in prev_videos:
+                videos.append(prev_videos[sc.index])
+            # continuity: прежнее немое видео остаётся источником last-frame
+            old = prev_videos.get(sc.index)
+            if old and old.get("muted") and old.get("path"):
+                prev_silent_path = old["path"]
+            continue
         # sales_reels: говорит тот, у кого dialogue. music_clip: «говорит» = поёт в кадре.
         talking = bool(sc.sung_on_screen) if is_music_clip else bool(sc.dialogue)
         try:
@@ -299,6 +318,10 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
                     last = extract_last_frame(prev_silent_path, frame_dest)
                     if last:
                         start_image = await upload_file(last)
+                # QA-retry: veo seed не принимает — на повторной попытке варьируем
+                # промпт микро-джиттером (страховка из спеки VLM-QA).
+                if attempts.get(sc.index, 0) >= 1:
+                    prompt = prompt + _JITTER
                 # Veo — отдельный эндпоинт (jobs/createTask отбивает id 422, probe
                 # 2026-07-07). Свой task_id veo не отдаёт в том же виде — трейсим None.
                 url = await generate_video_veo(
@@ -306,7 +329,8 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
                     max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL)
                 task_id = None
                 muted = True
-            dest = cfg.MEDIA_DIR / state["niche"] / f"scene_{sc.index}.mp4"
+            attempt = attempts.get(sc.index, 0)
+            dest = cfg.MEDIA_DIR / state["niche"] / f"scene_{sc.index}_take{attempt}.mp4"
             await _download(url, dest)
             if not talking:
                 prev_silent_path = str(dest)
@@ -324,6 +348,99 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
         if is_music_clip:
             sung_offset += sc.duration_sec   # трек идёт непрерывно по сценам
     return {"scene_videos": videos, "errors": errors}
+
+
+def _best_take(scores: list[dict], index: int, current: dict) -> dict:
+    """Возвращает scene_video-запись с максимальным score среди дублей сцены.
+
+    Args:
+        scores: накопленные scene_scores.
+        index: индекс сцены.
+        current: текущая (последняя) scene_video-запись сцены.
+
+    Returns:
+        scene_video-dict лучшего дубля (path/score).
+    """
+    takes = [s for s in scores if s["index"] == index and s.get("path")]
+    if not takes:
+        return current
+    best = max(takes, key=lambda s: s.get("score", -1))
+    return {**current, "path": best["path"]}
+
+
+def _qa_router():
+    """LLMRouter для судьи (ленивый импорт — не тянуть в модульный уровень)."""
+    from backend.core.llm_router import LLMRouter
+    return LLMRouter()
+
+
+async def qa_scene_node(
+    state: GeneratorState, *,
+    judge=qa_judge.judge_scene,
+    extract=qa_judge.extract_frames,
+) -> dict:
+    """VLM-QA немых сцен: оценка → retry бракованных → финал лучшего дубля.
+
+    Только НЕМЫЕ (muted=True) сцены с path. При QA_ENABLED=False — passthrough.
+    Graceful: сбой судьи трактуется как ok (внутри judge_scene).
+
+    Args:
+        state: GeneratorState.
+        judge: инъектируемый судья (тест подменяет).
+        extract: инъектируемый извлекатель кадров.
+
+    Returns:
+        dict с scene_scores, retry_indices, qa_retry_budget, scene_attempts,
+        scene_videos (финализированные), errors.
+    """
+    errors = list(state["errors"])
+    if not cfg.QA_ENABLED:
+        return {"retry_indices": [], "errors": errors}
+
+    scores = list(state["scene_scores"])
+    attempts = dict(state["scene_attempts"])
+    budget = state["qa_retry_budget"]
+    videos = {v["index"]: v for v in state["scene_videos"]}
+    reject_pending: list[int] = []
+
+    for idx, v in videos.items():
+        if v.get("muted") is not True or not v.get("path"):
+            continue  # говорящие / failed — не оцениваем
+        frames = qa_judge.frames_to_b64(extract(v["path"], cfg.QA_FRAMES_PER_SCENE))
+        verdict = await judge(
+            frames, router=_qa_router(), scene_desc=state["niche"],
+            threshold=cfg.QA_SCORE_THRESHOLD,
+        )
+        attempt = attempts.get(idx, 0)
+        scores.append({"index": idx, "take": attempt, "score": verdict["score"],
+                       "verdict": verdict["verdict"], "reasons": verdict["reasons"],
+                       "path": v["path"]})
+        if verdict["verdict"] == "reject":
+            can_retry = budget > 0 and attempt + 1 < cfg.QA_MAX_ATTEMPTS_PER_SCENE
+            if can_retry:
+                reject_pending.append(idx)
+                attempts[idx] = attempt + 1
+                budget -= 1
+            else:
+                # исчерпали — берём лучший дубль, пишем аудит
+                best = _best_take(scores, idx, v)
+                videos[idx] = best
+                errors.append(
+                    f"qa[{idx}]: принят дубль score={max(s['score'] for s in scores if s['index']==idx)}"
+                    f" после {attempt+1} попыток (порог {cfg.QA_SCORE_THRESHOLD} не достигнут)")
+        else:
+            videos[idx] = _best_take(scores, idx, v)  # ok — тоже лучший из имеющихся
+
+    return {
+        "scene_scores": scores, "scene_attempts": attempts,
+        "qa_retry_budget": budget, "retry_indices": reject_pending,
+        "scene_videos": list(videos.values()), "errors": errors,
+    }
+
+
+def _route_after_qa(state: GeneratorState) -> str:
+    """Развилка после QA: есть что перегенерить → generate_videos, иначе music."""
+    return "generate_videos" if state.get("retry_indices") else "generate_music"
 
 
 async def generate_music_node(state: GeneratorState) -> dict:

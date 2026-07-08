@@ -33,3 +33,9 @@ class GeneratorState(TypedDict):
     final_video_path: str | None
     draft_id: str | None
     errors: list[str]
+
+    # QA-петля (video-artifacts)
+    scene_scores: list[dict]      # [{index, take, score, verdict, reasons, path}]
+    qa_retry_budget: int          # глобальный остаток перегенераций на ролик
+    retry_indices: list[int]      # какие сцены перегенерировать (пусто → все)
+    scene_attempts: dict[int, int]  # index → номер попытки
