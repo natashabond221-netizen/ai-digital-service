@@ -208,6 +208,15 @@ def _by_index(items: list[dict], index: int) -> dict | None:
     return None
 
 
+def _base_seed(storyboard_id: str | None, index: int) -> int:
+    """Детерминированный seed от (storyboard_id, index) → воспроизводимость."""
+    import zlib
+    return zlib.crc32(f"{storyboard_id}:{index}".encode()) % 100000
+
+
+_JITTER = ", clean anatomy, stable motion, no distortion"
+
+
 async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     """Видео сцен с развилкой по классу сцены. Graceful посценно.
 
@@ -226,7 +235,19 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     errors = list(state["errors"])
     videos: list[dict] = []
     prev_silent_path: str | None = None   # last-frame берём ТОЛЬКО у немой сцены
+    retry_set = set(state.get("retry_indices") or [])
+    prev_videos = {v["index"]: v for v in state.get("scene_videos", [])}
+    attempts = state.get("scene_attempts") or {}
     for sc in brief.scenes:
+        if retry_set and sc.index not in retry_set:
+            # не в списке на перегенерацию — сохраняем прежний результат
+            if sc.index in prev_videos:
+                videos.append(prev_videos[sc.index])
+            # continuity: прежнее немое видео остаётся источником last-frame
+            old = prev_videos.get(sc.index)
+            if old and old.get("muted") and old.get("path"):
+                prev_silent_path = old["path"]
+            continue
         talking = bool(sc.dialogue)
         try:
             if talking:
@@ -257,11 +278,16 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
                     last = extract_last_frame(prev_silent_path, frame_dest)
                     if last:
                         payload["image_url"] = await upload_file(last)
+                attempt = attempts.get(sc.index, 0)
+                payload["seed"] = _base_seed(state["storyboard_id"], sc.index) + attempt
+                if attempt >= 1:
+                    payload["prompt"] = payload.get("prompt", "") + _JITTER
                 url, task_id = await client.create_and_wait(
                     model=state["video_provider"], input=payload,
                     max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL)
                 muted = True
-            dest = cfg.MEDIA_DIR / state["niche"] / f"scene_{sc.index}.mp4"
+            attempt = attempts.get(sc.index, 0)
+            dest = cfg.MEDIA_DIR / state["niche"] / f"scene_{sc.index}_take{attempt}.mp4"
             await _download(url, dest)
             if not talking:
                 prev_silent_path = str(dest)
