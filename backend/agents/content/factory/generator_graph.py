@@ -41,13 +41,19 @@ def _build_graph(*, client, session_factory):
     g.add_node("ensure_ref_frames", partial(nodes.ensure_ref_frames_node, client=client, session_factory=session_factory))
     g.add_node("generate_scene_frames", partial(nodes.generate_scene_frames_node, client=client))
     g.add_node("generate_videos", partial(nodes.generate_videos_node, client=client))
+    g.add_node("qa_scene", partial(nodes.qa_scene_node,
+                                   judge=nodes.qa_judge.judge_scene,
+                                   extract=nodes.qa_judge.extract_frames))
     g.add_node("generate_music", nodes.generate_music_node)  # Suno внутри, без client
     g.set_entry_point("load_storyboard")
     g.add_edge("load_storyboard", "generate_voices")
     g.add_edge("generate_voices", "ensure_ref_frames")
     g.add_edge("ensure_ref_frames", "generate_scene_frames")
     g.add_edge("generate_scene_frames", "generate_videos")
-    g.add_edge("generate_videos", "generate_music")
+    g.add_edge("generate_videos", "qa_scene")
+    g.add_conditional_edges("qa_scene", nodes._route_after_qa,
+                            {"generate_videos": "generate_videos",
+                             "generate_music": "generate_music"})
     g.add_edge("generate_music", END)
     return g.compile()
 
@@ -99,6 +105,9 @@ def _build_full_graph(*, client, session_factory):
     g.add_node("ensure_ref_frames", partial(nodes.ensure_ref_frames_node, client=client, session_factory=session_factory))
     g.add_node("generate_scene_frames", partial(nodes.generate_scene_frames_node, client=client))
     g.add_node("generate_videos", partial(nodes.generate_videos_node, client=client))
+    g.add_node("qa_scene", partial(nodes.qa_scene_node,
+                                   judge=nodes.qa_judge.judge_scene,
+                                   extract=nodes.qa_judge.extract_frames))
     g.add_node("generate_music", nodes.generate_music_node)
     # B2b — assemble/qa через partial с ЯВНЫМИ run/probe/probe_yavg (ссылка на
     # модульные функции). Голый bnodes.assemble_node связал бы дефолт run=_run в
@@ -114,7 +123,10 @@ def _build_full_graph(*, client, session_factory):
     g.add_edge("generate_voices", "ensure_ref_frames")
     g.add_edge("ensure_ref_frames", "generate_scene_frames")
     g.add_edge("generate_scene_frames", "generate_videos")
-    g.add_edge("generate_videos", "generate_music")
+    g.add_edge("generate_videos", "qa_scene")
+    g.add_conditional_edges("qa_scene", nodes._route_after_qa,
+                            {"generate_videos": "generate_videos",
+                             "generate_music": "generate_music"})
     g.add_edge("generate_music", "assemble")
     g.add_edge("assemble", "qa_brightness")
     g.add_edge("qa_brightness", "persist_prompts")

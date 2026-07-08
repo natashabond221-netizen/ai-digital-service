@@ -26,7 +26,7 @@ def _brief(n_scenes):
     from types import SimpleNamespace
     scenes = [SimpleNamespace(index=i, dialogue=None, motion="m",
                               visual_desc="v", ) for i in range(n_scenes)]
-    return SimpleNamespace(scenes=scenes)
+    return SimpleNamespace(scenes=scenes, cast=[], style_preset="cinematic")
 
 
 async def _fake_download(url, dest):
@@ -75,3 +75,53 @@ def test_seed_varies_with_attempt(monkeypatch, tmp_path):
     state["scene_attempts"] = {0: 2}
     asyncio.run(media_nodes.generate_videos_node(state, client=kie))
     assert "seed" in kie.calls[0]
+
+
+def test_graph_one_retry_then_music(monkeypatch, tmp_path):
+    """qa бракует сцену на take0, пропускает на take1 → music достигнут."""
+    from backend.agents.content.factory import generator_graph, media_nodes
+
+    monkeypatch.setattr(media_nodes, "_download", _fake_download)
+    monkeypatch.setattr(media_nodes.cfg, "MEDIA_DIR", tmp_path)
+    monkeypatch.setattr(media_nodes.qa_judge, "extract_frames", lambda p, n: ["f.png"])
+    monkeypatch.setattr(media_nodes.qa_judge, "frames_to_b64", lambda p: ["QUJD"])
+
+    seen = {"n": 0}
+
+    async def fake_judge(frames, **kw):
+        seen["n"] += 1
+        # первый вызов — reject, дальше ok
+        return ({"score": 3, "verdict": "reject", "reasons": ["x"]}
+                if seen["n"] == 1 else {"score": 9, "verdict": "ok", "reasons": []})
+
+    monkeypatch.setattr(media_nodes.qa_judge, "judge_scene", fake_judge)
+
+    # раскадровка: одна немая сцена (без dialogue/каста) — единственная, что нужно
+    # generate_voices/ensure_ref_frames/generate_scene_frames для прохождения без
+    # сети (пустые brief.cast и dialogue=None → узлы no-op по своей логике).
+    brief = _brief(1)
+
+    def fake_load_approved(*, session_factory, niche, storyboard_id):
+        return {
+            "id": "sb-e2e", "niche": niche, "topic": "topic",
+            "video_provider": "veo", "subtitles_enabled": False,
+            "brief": brief, "scene_prompts": [],
+        }
+
+    monkeypatch.setattr(media_nodes, "load_approved", fake_load_approved)
+
+    async def fake_generate_music_suno(prompt, **kw):
+        return "http://x/music.mp3"
+
+    monkeypatch.setattr(media_nodes, "generate_music_suno", fake_generate_music_suno)
+
+    kie = FakeKie()
+    out = asyncio.run(generator_graph.run(
+        niche="test", storyboard_id="sb-e2e", client=kie, session_factory=lambda: None,
+    ))
+
+    assert out["music_path"] == str(tmp_path / "test" / "music.mp3")
+    by_idx_take = {(s["index"], s["take"]): s["verdict"] for s in out["scene_scores"]}
+    assert by_idx_take[(0, 0)] == "reject"
+    assert by_idx_take[(0, 1)] == "ok"
+    assert seen["n"] == 2
