@@ -229,11 +229,14 @@ def persist_draft_node(
         video_status="ok" if state["final_video_path"] else "failed",
         status="review", errors=state["errors"] or None,
         kie_task_ids=task_ids or None)
-    draft.id = uuid.uuid4()
+    did = uuid.uuid4()
+    draft.id = did
     with session_factory() as s:
         s.add(draft)
         s.commit()
-    draft_id = str(draft.id)
+    # локальный did, НЕ draft.id: после commit объект detached (expire-on-commit),
+    # обращение к draft.id вне сессии = DetachedInstanceError (E2E 2026-07-07).
+    draft_id = str(did)
     if state["storyboard_id"]:
         mark_produced(session_factory=session_factory,
                       storyboard_id=state["storyboard_id"], draft_id=draft_id)
