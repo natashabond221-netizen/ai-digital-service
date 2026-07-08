@@ -84,6 +84,13 @@ def _build_chains() -> dict[str, list[str]]:
         "sow_architect": [
             "openrouter/anthropic/claude-sonnet-4.5",
         ],
+        # VLM-судья QA (артефакты видео). Мультимодальные модели, живые на
+        # OpenRouter (проверка 2026-06-30): gemini-2.5-flash (быстро/дёшево)
+        # → claude-sonnet-4.5 (fallback). Yandex НЕ добавляем — vision не умеет.
+        "vision": [
+            "openrouter/google/gemini-2.5-flash",
+            "openrouter/anthropic/claude-sonnet-4.5",
+        ],
     }
 
     if settings.has_yandex:
@@ -113,7 +120,7 @@ class LLMChainExhaustedError(RuntimeError):
 
 async def _call_openrouter(
     model_id: str,
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     temperature: float,
     max_tokens: int,
     response_format: dict[str, Any] | None = None,
@@ -176,7 +183,7 @@ async def _call_openrouter(
 
 async def _call_litellm(
     model: str,
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     temperature: float,
     max_tokens: int,
     response_format: dict[str, Any] | None = None,
@@ -203,7 +210,7 @@ async def _call_litellm(
 
 async def _call_one(
     model: str,
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     temperature: float,
     max_tokens: int,
     response_format: dict[str, Any] | None = None,
@@ -251,6 +258,7 @@ class LLMRouter:
         metadata: dict[str, Any] | None = None,
         raise_on_exhausted: bool = False,
         timeout_s: float = HTTP_TIMEOUT_S,
+        images: list[str] | None = None,
     ) -> str:
         """Опциональный `response_format` — Pydantic Structured Outputs или
         `{"type": "json_object"}`. Используется Replies-агентом (Sprint 3),
@@ -269,11 +277,24 @@ class LLMRouter:
         `timeout_s` (Sprint 6) — таймаут на один HTTP-вызов. Дефолт 30s
         — для коротких реплик. SoW-Architect передаёт 90s: Claude
         Sonnet 4.5 при генерации длинного JSON-ТЗ может идти 40-60s.
+
+        `images` — список base64-строк PNG (без префикса data-URI). Используется
+        для мультимодальных вызовов (task_type="vision"). При наличии images
+        user-контент станет массивом с text + image_url-объектами; в противном
+        случае поведение прежнее (content — строка).
         """
         chain = MODEL_CHAINS.get(task_type) or MODEL_CHAINS["analyst"]
+        if images:
+            user_content: Any = [{"type": "text", "text": prompt}] + [
+                {"type": "image_url",
+                 "image_url": {"url": f"data:image/png;base64,{b64}"}}
+                for b64 in images
+            ]
+        else:
+            user_content = prompt
         messages = [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": prompt},
+            {"role": "user", "content": user_content},
         ]
 
         last_error: str = "no models tried"
@@ -309,6 +330,7 @@ class LLMRouter:
         metadata: dict[str, Any] | None = None,
         raise_on_exhausted: bool = False,
         timeout_s: float = HTTP_TIMEOUT_S,
+        images: list[str] | None = None,
     ) -> str:
         """Sync-обёртка для скриптов и CLI-агентов (`python -m backend.agents...`)."""
         return asyncio.run(
@@ -322,6 +344,7 @@ class LLMRouter:
                 metadata=metadata,
                 raise_on_exhausted=raise_on_exhausted,
                 timeout_s=timeout_s,
+                images=images,
             )
         )
 
