@@ -44,3 +44,30 @@ def test_choose_calls_repo(monkeypatch):
     r = c.post("/screenwriter/scripts/vg-9/choose", json={"script_id": "sid-7"})
     assert r.status_code == 200
     assert seen == {"vg": "vg-9", "sid": "sid-7"}
+
+
+def test_regenerate_returns_new_group(monkeypatch):
+    async def _fake_run(**kw):
+        return {"variant_group": "vg-new", "scripts": [_script(), _script(), _script()]}
+
+    monkeypatch.setattr("backend.api.screenwriter.screenwriter_run", _fake_run)
+    c = TestClient(app)
+    r = c.post("/screenwriter/scripts/vg-old/regenerate",
+               json={"mode": "sales_reels", "topic": "t", "aspect_ratio": "9:16"})
+    assert r.status_code == 200
+    assert r.json()["variant_group"] == "vg-new"
+
+
+def test_patch_calls_repo(monkeypatch):
+    seen = {}
+
+    def _fake_patch(*, script_id, edits, session_factory=None):
+        seen["sid"] = script_id
+        seen["edits"] = edits
+
+    monkeypatch.setattr("backend.api.screenwriter.patch_script", _fake_patch)
+    c = TestClient(app)
+    r = c.patch("/screenwriter/scripts/sid-5", json={"edits": {"logline": "новый"}})
+    assert r.status_code == 200
+    assert seen["sid"] == "sid-5"
+    assert seen["edits"] == {"logline": "новый"}
