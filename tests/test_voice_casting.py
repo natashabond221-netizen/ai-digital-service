@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from backend.agents.content.factory.voice_casting import assign_voices
 from backend.agents.content.factory import media_config as mc
 
