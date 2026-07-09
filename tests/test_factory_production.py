@@ -65,7 +65,9 @@ import asyncio, json
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 from backend.agents.content.factory import production_nodes as pn
+from backend.agents.content.factory import media_config as mc
 from backend.agents.content.factory.schemas import HeroProfile
+from backend.db.models import ContentHero
 
 
 def _factory(rows=None, count=None):
@@ -92,8 +94,8 @@ def _pstate(**over):
 
 def _cast_json():
     return json.dumps([
-        {"name": "Иван", "role": "мастер", "appearance": "мужчина 40 лет, синяя роба, борода", "voice_desc": "низкий"},
-        {"name": "Пётр", "role": "клиент", "appearance": "парень 25 лет, футболка, улыбка", "voice_desc": "звонкий"},
+        {"name": "Иван", "role": "мастер", "appearance": "мужчина 40 лет, синяя роба, борода", "voice_desc": "низкий", "gender": "male", "age": "adult"},
+        {"name": "Пётр", "role": "клиент", "appearance": "парень 25 лет, футболка, улыбка", "voice_desc": "звонкий", "gender": "male", "age": "young"},
     ])
 
 
@@ -136,6 +138,27 @@ def test_ensure_cast_generates_when_empty():
     out = asyncio.run(pn.ensure_cast_node(
         _pstate(), router=router, session_factory=_factory(rows=[])))
     assert [h.role for h in out["cast"]] == ["мастер", "клиент"]
+
+
+def test_ensure_cast_assigns_voice_ids_on_generate():
+    router = AsyncMock(); router.acomplete.return_value = _cast_json()
+    out = asyncio.run(pn.ensure_cast_node(
+        _pstate(), router=router, session_factory=_factory(rows=[])))
+    ids = [h.voice_id for h in out["cast"]]
+    assert all(ids)                    # у всех есть голос
+    assert len(set(ids)) == len(ids)   # разные голоса (Дефект 3)
+
+
+def test_ensure_cast_backfills_voice_id_on_reuse():
+    # существующий герой без voice_id → backfill при переиспользовании
+    existing = [ContentHero(niche="sto", name="Аня", appearance="a"*25,
+                            voice_desc="v", role="клиент", gender="female",
+                            age="young", voice_id="")]
+    router = AsyncMock()
+    out = asyncio.run(pn.ensure_cast_node(
+        _pstate(), router=router, session_factory=_factory(rows=existing)))
+    router.acomplete.assert_not_called()
+    assert out["cast"][0].voice_id in mc.VOICE_CAST["female_young"]
 
 
 def test_director_retries_then_succeeds():
