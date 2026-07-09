@@ -197,6 +197,19 @@ def test_videos_talking_uses_avatar(monkeypatch):
     assert call.kwargs["input"]["audio_url"] == "https://cdn/voice0.mp3"
 
 
+def test_silent_start_frame_generates_and_uploads(monkeypatch):
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/f.png", "t-f")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/start.png"))
+    url = asyncio.run(mn._silent_start_frame(client, "заезд машины", "sto", 3))
+    assert url == "https://cdn/start.png"
+    call = client.create_and_wait.call_args
+    assert call.kwargs["model"] == mn.cfg.KIE_REF_MODEL
+    assert call.kwargs["input"]["prompt"] == "заезд машины"
+    assert call.kwargs["input"]["output_format"] == "png"
+
+
 def test_videos_silent_uses_text_to_video(monkeypatch):
     brief = _brief([_scene(0, dialogue=None)])
     client = AsyncMock()

@@ -227,6 +227,34 @@ def _run_ffmpeg(cmd: list[str]) -> None:
 _JITTER = ", clean anatomy, stable motion, no distortion"
 
 
+async def _silent_start_frame(client, prompt: str, niche: str, index: int) -> str:
+    """Старт-кадр немой сцены: Nano-Banana text→image по промпту сцены.
+
+    Kling image→video требует обязательный image_url, а немым сценам кадр не
+    генерят (generate_scene_frames_node — только dialogue). Лёгкий кадр (~4 кр)
+    по provider_prompt → анимируем НАШ кадр (не veo с нуля → чинит этничность).
+
+    Args:
+        client: KieClient.
+        prompt: провайдер-промпт сцены.
+        niche: ниша (папка ассетов).
+        index: индекс сцены.
+
+    Returns:
+        Публичный URL кадра для image_url Kling.
+
+    Raises:
+        Exception: сбой генерации/скачивания/загрузки (ловит вызывающий узел).
+    """
+    url, _ = await client.create_and_wait(
+        model=cfg.KIE_REF_MODEL,
+        input={"prompt": prompt, "aspect_ratio": "9:16", "output_format": "png"},
+        max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
+    dest = cfg.MEDIA_DIR / niche / f"silent_start_{index}.png"
+    await _download(url, dest)
+    return await upload_file(str(dest))
+
+
 async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     """Видео сцен с развилкой по классу сцены. Graceful посценно.
 
