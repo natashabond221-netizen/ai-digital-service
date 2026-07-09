@@ -6,9 +6,10 @@ run_produce_job — работник для BackgroundTasks (Task 4).
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from loguru import logger
+from sqlalchemy import update
 
 from backend.agents.content.factory.generator_graph import run_full as generator_run_full
 from backend.agents.content.factory.production_graph import run as director_run
@@ -178,3 +179,34 @@ async def run_produce_job(
         logger.exception("produce job {} упал", job_id)
         _finalize(job_id, session_factory=session_factory, status="failed",
                   error_msg=str(e))
+
+
+def sanate_stale_produce_jobs(
+    stale_after_minutes: int = 25, *, session_factory=get_session,
+) -> int:
+    """Закрыть зависшие running produce-job'ы на старте FastAPI.
+
+    Порог с запасом больше времени одной генерации (одна veo-сцена до 10 мин),
+    чтобы не убить живую задачу. last_seen_at старше порога → процесс мёртв.
+
+    Args:
+        stale_after_minutes: порог в минутах.
+        session_factory: фабрика сессии.
+
+    Returns:
+        Число исправленных строк.
+    """
+    threshold = datetime.now(timezone.utc) - timedelta(minutes=stale_after_minutes)
+    with session_factory() as s:
+        result = s.execute(
+            update(ProduceJob)
+            .where(ProduceJob.status == "running")
+            .where(ProduceJob.last_seen_at < threshold)
+            .values(status="failed", finished_at=datetime.now(timezone.utc),
+                    error_msg="сервер перезапущен, задача не пережила рестарт")
+        )
+        s.commit()
+        count = result.rowcount or 0
+    if count:
+        logger.warning("Produce sanation: %d stale jobs → failed", count)
+    return count
