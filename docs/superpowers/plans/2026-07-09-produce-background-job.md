@@ -25,7 +25,7 @@
 **Files:**
 - Modify: `backend/db/models.py` (добавить класс `ProduceJob` после `HunterJob`, ~строка 508+)
 - Create: `alembic/versions/20260709_1200_produce_jobs.py`
-- Test: `tests/factory/test_produce_job_model.py`
+- Test: `tests/test_produce_job_model.py`
 
 **Interfaces:**
 - Produces: `ProduceJob` (SQLAlchemy model, `__tablename__="produce_jobs"`) с полями:
@@ -36,7 +36,7 @@
 - [ ] **Step 1: Написать падающий тест на модель**
 
 ```python
-# tests/factory/test_produce_job_model.py
+# tests/test_produce_job_model.py
 """Тест ORM-модели ProduceJob (таблица produce_jobs)."""
 import uuid
 from backend.db.models import ProduceJob
@@ -63,7 +63,7 @@ def test_produce_job_defaults_construct():
 
 - [ ] **Step 2: Запустить тест — убедиться, что падает**
 
-Run: `pytest tests/factory/test_produce_job_model.py -v`
+Run: `pytest tests/test_produce_job_model.py -v`
 Expected: FAIL с `ImportError: cannot import name 'ProduceJob'`
 
 - [ ] **Step 3: Добавить модель в models.py**
@@ -114,7 +114,7 @@ class ProduceJob(Base):
 
 - [ ] **Step 4: Запустить тест — убедиться, что проходит**
 
-Run: `pytest tests/factory/test_produce_job_model.py -v`
+Run: `pytest tests/test_produce_job_model.py -v`
 Expected: PASS (3 passed)
 
 - [ ] **Step 5: Создать миграцию**
@@ -171,7 +171,7 @@ Expected: `Running upgrade 20260708_1200 -> 20260709_1200, produce_jobs table`
 - [ ] **Step 7: Commit**
 
 ```bash
-git add backend/db/models.py alembic/versions/20260709_1200_produce_jobs.py tests/factory/test_produce_job_model.py
+git add backend/db/models.py alembic/versions/20260709_1200_produce_jobs.py tests/test_produce_job_model.py
 git commit -m "feat(factory): модель и миграция produce_jobs (журнал задач)"
 ```
 
@@ -181,7 +181,7 @@ git commit -m "feat(factory): модель и миграция produce_jobs (ж�
 
 **Files:**
 - Modify: `backend/agents/content/factory/media_config.py:36-41` (REF/FRAME/VIDEO MAX_WAIT)
-- Test: `tests/factory/test_media_config_env.py`
+- Test: `tests/test_media_config_env.py`
 
 **Interfaces:**
 - Produces: `cfg.REF_MAX_WAIT`, `cfg.FRAME_MAX_WAIT`, `cfg.VIDEO_MAX_WAIT` теперь читаются из env с новыми дефолтами (180/180/600).
@@ -189,7 +189,7 @@ git commit -m "feat(factory): модель и миграция produce_jobs (ж�
 - [ ] **Step 1: Написать падающий тест**
 
 ```python
-# tests/factory/test_media_config_env.py
+# tests/test_media_config_env.py
 """Таймауты медиа-генерации читаются из env с поднятыми дефолтами."""
 import importlib
 import os
@@ -220,7 +220,7 @@ def test_env_override():
 
 - [ ] **Step 2: Запустить тест — убедиться, что падает**
 
-Run: `pytest tests/factory/test_media_config_env.py -v`
+Run: `pytest tests/test_media_config_env.py -v`
 Expected: FAIL (`assert 60 == 180`)
 
 - [ ] **Step 3: Заменить хардкод на чтение из env**
@@ -243,13 +243,13 @@ VIDEO_POLL = 5
 
 - [ ] **Step 4: Запустить тест — убедиться, что проходит**
 
-Run: `pytest tests/factory/test_media_config_env.py -v`
+Run: `pytest tests/test_media_config_env.py -v`
 Expected: PASS (2 passed)
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add backend/agents/content/factory/media_config.py tests/factory/test_media_config_env.py
+git add backend/agents/content/factory/media_config.py tests/test_media_config_env.py
 git commit -m "feat(factory): таймауты ref/frame/video в .env, дефолты 180/180/600"
 ```
 
@@ -259,7 +259,7 @@ git commit -m "feat(factory): таймауты ref/frame/video в .env, дефо
 
 **Files:**
 - Create: `backend/agents/content/factory/produce_job.py` (начинаем модуль с чистой функции)
-- Test: `tests/factory/test_produce_job_summarize.py`
+- Test: `tests/test_produce_job_summarize.py`
 
 **Interfaces:**
 - Produces: `summarize_produce(gstate: dict) -> dict` — возвращает
@@ -272,7 +272,7 @@ git commit -m "feat(factory): таймауты ref/frame/video в .env, дефо
 - [ ] **Step 1: Написать падающий тест**
 
 ```python
-# tests/factory/test_produce_job_summarize.py
+# tests/test_produce_job_summarize.py
 """Подсчёт итога produce из финального GeneratorState."""
 from backend.agents.content.factory.produce_job import summarize_produce
 
@@ -312,7 +312,7 @@ def test_no_final_video_is_failed():
 
 - [ ] **Step 2: Запустить тест — убедиться, что падает**
 
-Run: `pytest tests/factory/test_produce_job_summarize.py -v`
+Run: `pytest tests/test_produce_job_summarize.py -v`
 Expected: FAIL (`ModuleNotFoundError: produce_job`)
 
 - [ ] **Step 3: Написать модуль с функцией**
@@ -360,13 +360,13 @@ def summarize_produce(gstate: dict) -> dict:
 
 - [ ] **Step 4: Запустить тест — убедиться, что проходит**
 
-Run: `pytest tests/factory/test_produce_job_summarize.py -v`
+Run: `pytest tests/test_produce_job_summarize.py -v`
 Expected: PASS (3 passed)
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add backend/agents/content/factory/produce_job.py tests/factory/test_produce_job_summarize.py
+git add backend/agents/content/factory/produce_job.py tests/test_produce_job_summarize.py
 git commit -m "feat(factory): summarize_produce — честный partial-итог"
 ```
 
@@ -376,7 +376,7 @@ git commit -m "feat(factory): summarize_produce — честный partial-ит�
 
 **Files:**
 - Modify: `backend/agents/content/factory/produce_job.py` (добавить работника + heartbeat + create/finalize хелперы)
-- Test: `tests/factory/test_produce_job_worker.py`
+- Test: `tests/test_produce_job_worker.py`
 
 **Interfaces:**
 - Consumes: `summarize_produce` (Task 3), `ProduceJob` (Task 1),
@@ -390,7 +390,7 @@ git commit -m "feat(factory): summarize_produce — честный partial-ит�
 - [ ] **Step 1: Написать падающий тест (работник финализирует job)**
 
 ```python
-# tests/factory/test_produce_job_worker.py
+# tests/test_produce_job_worker.py
 """Работник run_produce_job: прогон, heartbeat, финализация с partial."""
 import uuid
 import pytest
@@ -407,7 +407,7 @@ _SCRIPT_JSON = {
 
 
 @pytest.fixture
-def script_id(db_session_factory):
+def script_id(db_factory):
     """Создаёт chosen ContentScript, возвращает его id (str).
 
     ВАЖНО: aspect_ratio/topic/mode живут ВНУТРИ JSONB-колонки script
@@ -415,7 +415,7 @@ def script_id(db_session_factory):
     Реальные колонки: mode, topic, script, status, variant_group.
     """
     sid = uuid.uuid4()
-    with db_session_factory() as s:
+    with db_factory() as s:
         s.add(ContentScript(id=sid, mode="sales_reels", topic="t",
                             script=_SCRIPT_JSON, status="chosen",
                             variant_group=uuid.uuid4()))
@@ -424,7 +424,7 @@ def script_id(db_session_factory):
 
 
 @pytest.mark.asyncio
-async def test_worker_marks_done_partial(script_id, db_session_factory):
+async def test_worker_marks_done_partial(script_id, db_factory):
     async def fake_director(**kw):
         return {"storyboard_id": "sb-1"}
 
@@ -434,10 +434,10 @@ async def test_worker_marks_done_partial(script_id, db_session_factory):
                 "final_video_path": "final.mp4", "storyboard_id": "sb-1",
                 "draft_id": "d-1"}
 
-    job_id = pj.create_produce_job(script_id, session_factory=db_session_factory)
-    await pj.run_produce_job(job_id, script_id, session_factory=db_session_factory,
+    job_id = pj.create_produce_job(script_id, session_factory=db_factory)
+    await pj.run_produce_job(job_id, script_id, session_factory=db_factory,
                              director=fake_director, generator=fake_generator)
-    with db_session_factory() as s:
+    with db_factory() as s:
         job = s.get(ProduceJob, uuid.UUID(job_id))
         assert job.status == "done_partial"
         assert job.final_video_path == "final.mp4"
@@ -446,22 +446,22 @@ async def test_worker_marks_done_partial(script_id, db_session_factory):
 
 
 @pytest.mark.asyncio
-async def test_worker_no_storyboard_fails(script_id, db_session_factory):
+async def test_worker_no_storyboard_fails(script_id, db_factory):
     async def fake_director(**kw):
         return {"storyboard_id": None}
 
-    job_id = pj.create_produce_job(script_id, session_factory=db_session_factory)
-    await pj.run_produce_job(job_id, script_id, session_factory=db_session_factory,
+    job_id = pj.create_produce_job(script_id, session_factory=db_factory)
+    await pj.run_produce_job(job_id, script_id, session_factory=db_factory,
                              director=fake_director, generator=None)
-    with db_session_factory() as s:
+    with db_factory() as s:
         job = s.get(ProduceJob, uuid.UUID(job_id))
         assert job.status == "failed"
         assert "раскадров" in (job.error_msg or "").lower()
 ```
 
-**Примечание для исполнителя:** фикстура `db_session_factory` должна давать
+**Примечание для исполнителя:** фикстура `db_factory` должна давать
 изолированную тестовую БД-сессию. Если такой фикстуры в `tests/conftest.py` ещё
-нет — проверь, как это делают существующие factory-тесты (`tests/factory/`), и
+нет — проверь, как это делают существующие factory-тесты (`tests/`), и
 переиспользуй их подход (не создавай новый паттерн). Колонки `ContentScript`
 сверены с моделью: `mode, topic, script(JSONB), script_edited, status,
 variant_group, lyrics_final, storyboard_id`. `aspect_ratio` — НЕ колонка, оно
@@ -469,7 +469,7 @@ variant_group, lyrics_final, storyboard_id`. `aspect_ratio` — НЕ колон�
 
 - [ ] **Step 2: Запустить тест — убедиться, что падает**
 
-Run: `pytest tests/factory/test_produce_job_worker.py -v`
+Run: `pytest tests/test_produce_job_worker.py -v`
 Expected: FAIL (`AttributeError: module has no attribute 'create_produce_job'`)
 
 - [ ] **Step 3: Дописать работника в produce_job.py**
@@ -596,13 +596,13 @@ async def run_produce_job(
 
 - [ ] **Step 4: Запустить тест — убедиться, что проходит**
 
-Run: `pytest tests/factory/test_produce_job_worker.py -v`
+Run: `pytest tests/test_produce_job_worker.py -v`
 Expected: PASS (2 passed)
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add backend/agents/content/factory/produce_job.py tests/factory/test_produce_job_worker.py
+git add backend/agents/content/factory/produce_job.py tests/test_produce_job_worker.py
 git commit -m "feat(factory): run_produce_job — фоновый работник produce + heartbeat"
 ```
 
@@ -649,7 +649,7 @@ def test_produce_returns_job_id(client, monkeypatch, seeded_script_id):
 
 
 def test_produce_running_is_idempotent(client, monkeypatch, seeded_script_id,
-                                       db_session_factory):
+                                       db_factory):
     async def noop(*a, **k):
         return None
     monkeypatch.setattr("backend.api.screenwriter.run_produce_job", noop)
@@ -658,9 +658,9 @@ def test_produce_running_is_idempotent(client, monkeypatch, seeded_script_id,
     assert r1.json()["job_id"] == r2.json()["job_id"]
 
 
-def test_get_job_status(client, db_session_factory):
+def test_get_job_status(client, db_factory):
     jid = uuid.uuid4()
-    with db_session_factory() as s:
+    with db_factory() as s:
         s.add(ProduceJob(id=jid, status="done", stats={"scenes_ok": 5},
                         final_video_path="/x/final.mp4"))
         s.commit()
@@ -782,7 +782,7 @@ git commit -m "feat(api): фоновый POST /produce (202+job_id) + GET /produ
 **Files:**
 - Modify: `backend/agents/content/factory/produce_job.py` (добавить `sanate_stale_produce_jobs`)
 - Modify: `backend/main.py:22-30` (вызвать sanation в startup-хуке рядом с hunter)
-- Test: `tests/factory/test_produce_sanation.py`
+- Test: `tests/test_produce_sanation.py`
 
 **Interfaces:**
 - Consumes: `ProduceJob` (Task 1).
@@ -791,7 +791,7 @@ git commit -m "feat(api): фоновый POST /produce (202+job_id) + GET /produ
 - [ ] **Step 1: Написать падающий тест**
 
 ```python
-# tests/factory/test_produce_sanation.py
+# tests/test_produce_sanation.py
 """Sanation: зависший running produce-job на старте → failed."""
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -799,36 +799,36 @@ from backend.agents.content.factory.produce_job import sanate_stale_produce_jobs
 from backend.db.models import ProduceJob
 
 
-def test_stale_running_marked_failed(db_session_factory):
+def test_stale_running_marked_failed(db_factory):
     old = datetime.now(timezone.utc) - timedelta(minutes=60)
     jid = uuid.uuid4()
-    with db_session_factory() as s:
+    with db_factory() as s:
         j = ProduceJob(id=jid, status="running", stats={})
         j.last_seen_at = old
         s.add(j)
         s.commit()
     n = sanate_stale_produce_jobs(stale_after_minutes=25,
-                                  session_factory=db_session_factory)
+                                  session_factory=db_factory)
     assert n == 1
-    with db_session_factory() as s:
+    with db_factory() as s:
         assert s.get(ProduceJob, jid).status == "failed"
 
 
-def test_fresh_running_untouched(db_session_factory):
+def test_fresh_running_untouched(db_factory):
     jid = uuid.uuid4()
-    with db_session_factory() as s:
+    with db_factory() as s:
         s.add(ProduceJob(id=jid, status="running", stats={}))
         s.commit()
     n = sanate_stale_produce_jobs(stale_after_minutes=25,
-                                  session_factory=db_session_factory)
+                                  session_factory=db_factory)
     assert n == 0
-    with db_session_factory() as s:
+    with db_factory() as s:
         assert s.get(ProduceJob, jid).status == "running"
 ```
 
 - [ ] **Step 2: Запустить тест — убедиться, что падает**
 
-Run: `pytest tests/factory/test_produce_sanation.py -v`
+Run: `pytest tests/test_produce_sanation.py -v`
 Expected: FAIL (`ImportError: cannot import name 'sanate_stale_produce_jobs'`)
 
 - [ ] **Step 3: Добавить sanation в produce_job.py**
@@ -869,7 +869,7 @@ def sanate_stale_produce_jobs(
 
 - [ ] **Step 4: Запустить тест — убедиться, что проходит**
 
-Run: `pytest tests/factory/test_produce_sanation.py -v`
+Run: `pytest tests/test_produce_sanation.py -v`
 Expected: PASS (2 passed)
 
 - [ ] **Step 5: Подключить в startup-хук main.py**
@@ -885,13 +885,13 @@ from backend.agents.content.factory.produce_job import sanate_stale_produce_jobs
 
 - [ ] **Step 6: Прогнать весь factory+api набор — регрессия**
 
-Run: `pytest tests/factory/ tests/api/test_produce_endpoints.py -q`
+Run: `pytest tests/ tests/api/test_produce_endpoints.py -q`
 Expected: все зелёные
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add backend/agents/content/factory/produce_job.py backend/main.py tests/factory/test_produce_sanation.py
+git add backend/agents/content/factory/produce_job.py backend/main.py tests/test_produce_sanation.py
 git commit -m "feat(factory): sanation зависших produce-job на старте (порог 25 мин)"
 ```
 
