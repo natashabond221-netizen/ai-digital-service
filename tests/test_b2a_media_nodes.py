@@ -306,7 +306,8 @@ def test_music_success(monkeypatch):
 
 def test_voice_cast_groups_and_fallback():
     # каждая группа — непустой список voice_id (строки)
-    for group in ("female_young", "female_adult", "male_young", "male_adult", "child"):
+    for group in ("female_young", "female_adult", "male_young", "male_adult",
+                  "female_child", "male_child"):
         ids = mc.VOICE_CAST[group]
         assert isinstance(ids, list) and ids and all(isinstance(v, str) and v for v in ids)
     # fallback — конкретный id, входящий в каст (не легаси EkK5)

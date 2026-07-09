@@ -38,3 +38,17 @@ def test_deterministic_same_input_same_output():
     c2 = [_Hero(gender="female", age="young"), _Hero(gender="female", age="young")]
     assign_voices(c1); assign_voices(c2)
     assert [h.voice_id for h in c1] == [h.voice_id for h in c2]
+
+
+def test_female_child_gets_child_voice_not_fallback():
+    cast = [_Hero(gender="female", age="child")]
+    assign_voices(cast)
+    assert cast[0].voice_id in mc.VOICE_CAST["female_child"]
+    assert cast[0].voice_id != mc.VOICE_FALLBACK
+
+
+def test_male_child_gets_child_voice_not_fallback():
+    cast = [_Hero(gender="male", age="child")]
+    assign_voices(cast)
+    assert cast[0].voice_id in mc.VOICE_CAST["male_child"]
+    assert cast[0].voice_id != mc.VOICE_FALLBACK

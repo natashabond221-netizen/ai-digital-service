@@ -45,7 +45,9 @@ VOICE_CAST: dict[str, list[str]] = {
                      "TxGEqnHWrfWFTfGW9XjX"],  # Josh — глубокий
     "male_adult":   ["pNInz6obpgDQGcFmaJgB",   # Adam — глубокий, зрелый
                      "onwK4e9ZLuTAKqWW03F9"],  # Daniel — диктор
-    "child":        ["jBpfuIE2acCO8z3wKNLl",   # Gigi — детский
+    "female_child": ["jBpfuIE2acCO8z3wKNLl",   # Gigi — детский
+                     "zrHiDhphv9ZnVXBqCLjz"],  # Mimi — детский
+    "male_child":   ["jBpfuIE2acCO8z3wKNLl",   # Gigi — детский (нейтральный, муж. детского premade нет)
                      "zrHiDhphv9ZnVXBqCLjz"],  # Mimi — детский
 }
 # fallback при неопределённом поле — нейтральный ИЗ каста (НЕ легаси TTS_VOICE,
