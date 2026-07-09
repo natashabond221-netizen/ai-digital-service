@@ -33,17 +33,18 @@ def test_music_clip_singing_scene_uses_avatar_with_segment(monkeypatch, tmp_path
 
     monkeypatch.setattr(cfg, "MEDIA_DIR", tmp_path)
 
-    calls = {"avatar": 0, "veo": 0, "segments": []}
+    calls = {"avatar": 0, "kling": 0, "segments": []}
 
     class _Client:
         async def create_and_wait(self, *, model, input, **kw):
             if model == cfg.KIE_AVATAR_MODEL:
                 calls["avatar"] += 1
+            elif model == cfg.KIE_SILENT_VIDEO_MODEL:
+                calls["kling"] += 1
             return ("http://cdn/x.mp4", "task-1")
 
-    async def _fake_veo(prompt, **kw):
-        calls["veo"] += 1
-        return "http://cdn/veo.mp4"
+    async def _fake_start_frame(client, prompt, niche, index):
+        return "https://cdn/start.png"
 
     async def _fake_download(url, dest):
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -55,7 +56,7 @@ def test_music_clip_singing_scene_uses_avatar_with_segment(monkeypatch, tmp_path
     def _fake_run_segment(cmd):
         calls["segments"].append(cmd)
 
-    monkeypatch.setattr(mn, "generate_video_veo", _fake_veo)
+    monkeypatch.setattr(mn, "_silent_start_frame", _fake_start_frame)
     monkeypatch.setattr(mn, "_download", _fake_download)
     monkeypatch.setattr(mn, "upload_file", _fake_upload)
     monkeypatch.setattr(mn, "_run_ffmpeg", _fake_run_segment, raising=False)
@@ -84,9 +85,9 @@ def test_music_clip_singing_scene_uses_avatar_with_segment(monkeypatch, tmp_path
     }
     (tmp_path / "track.mp3").write_bytes(b"track")
     out = asyncio.run(mn.generate_videos_node(state, client=_Client()))
-    # поющая сцена (0) → Kling avatar; немая (1) → veo
+    # поющая сцена (0) → Kling avatar; немая (1) → Kling image→video
     assert calls["avatar"] == 1
-    assert calls["veo"] == 1
+    assert calls["kling"] == 1
     # для поющей сцены вырезан сегмент трека
     assert len(calls["segments"]) == 1
     assert out["scene_videos"][0]["path"]

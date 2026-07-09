@@ -19,7 +19,7 @@ from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory import qa_judge
 from backend.agents.content.factory.ffmpeg_util import extract_last_frame
 from backend.agents.content.factory.media_clients import (
-    generate_music_suno, generate_video_veo, upload_file,
+    generate_music_suno, upload_file,
 )
 from backend.agents.content.factory.media_state import GeneratorState
 from backend.agents.content.factory.storyboard_repo import load_approved
@@ -227,12 +227,40 @@ def _run_ffmpeg(cmd: list[str]) -> None:
 _JITTER = ", clean anatomy, stable motion, no distortion"
 
 
+async def _silent_start_frame(client, prompt: str, niche: str, index: int) -> str:
+    """Старт-кадр немой сцены: Nano-Banana text→image по промпту сцены.
+
+    Kling image→video требует обязательный image_url, а немым сценам кадр не
+    генерят (generate_scene_frames_node — только dialogue). Лёгкий кадр (~4 кр)
+    по provider_prompt → анимируем НАШ кадр (не veo с нуля → чинит этничность).
+
+    Args:
+        client: KieClient.
+        prompt: провайдер-промпт сцены.
+        niche: ниша (папка ассетов).
+        index: индекс сцены.
+
+    Returns:
+        Публичный URL кадра для image_url Kling.
+
+    Raises:
+        Exception: сбой генерации/скачивания/загрузки (ловит вызывающий узел).
+    """
+    url, _ = await client.create_and_wait(
+        model=cfg.KIE_REF_MODEL,
+        input={"prompt": prompt, "aspect_ratio": "9:16", "output_format": "png"},
+        max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
+    dest = cfg.MEDIA_DIR / niche / f"silent_start_{index}.png"
+    await _download(url, dest)
+    return await upload_file(str(dest))
+
+
 async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     """Видео сцен с развилкой по классу сцены. Graceful посценно.
 
     Говорящая (dialogue): Kling Avatar (публичные URL scene_frame + voice),
-    звук вшит. Немая: text-to-video из video_provider, muted; continuity →
-    last-frame предыдущей НЕМОЙ сцены как стартовый кадр (ViMax).
+    звук вшит. Немая: Kling v2.5 Turbo image→video (Nano старт-кадр как
+    image_url, continuity → last-frame предыдущей НЕМОЙ как tail_image_url), muted.
 
     Args:
         state: стейт (brief, scene_frames, scene_voices, scene_prompts).
@@ -309,25 +337,31 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
             else:
                 prompt_row = _by_index(state["scene_prompts"], sc.index) or {}
                 prompt = prompt_row.get("provider_prompt", sc.visual_desc)
-                # continuity: last-frame берём только у ПРЕДЫДУЩЕЙ НЕМОЙ сцены
-                # (лицо из avatar-сцены как старт заезда машины = мусор)
-                start_image: str | None = None
+                # QA-retry: Kling seed не принимает — на повторной попытке варьируем
+                # промпт микро-джиттером (страховка из спеки VLM-QA).
+                if attempts.get(sc.index, 0) >= 1:
+                    prompt = prompt + _JITTER
+                # обязательный старт-кадр немой сцены (наш Nano-кадр → чинит
+                # этничность: Kling анимирует НАШ кадр, не генерит человека с нуля)
+                start_url = await _silent_start_frame(
+                    client, prompt, state["niche"], sc.index)
+                kling_input: dict = {
+                    "prompt": prompt, "image_url": start_url, "duration": "5",
+                    "negative_prompt": cfg.KLING_NEGATIVE_PROMPT,
+                    "cfg_scale": cfg.KLING_CFG_SCALE,
+                }
+                # continuity: last-frame ПРЕДЫДУЩЕЙ НЕМОЙ сцены → хвостовой кадр
+                # (Kling tail_image_url, а не костыль veo со стартовым кадром;
+                # лицо из avatar-сцены как хвост заезда машины = мусор → только немые)
                 if prompt_row.get("is_continuity") and prev_silent_path:
                     frame_dest = str(cfg.MEDIA_DIR / state["niche"]
                                      / f"lastframe_{sc.index}.png")
                     last = extract_last_frame(prev_silent_path, frame_dest)
                     if last:
-                        start_image = await upload_file(last)
-                # QA-retry: veo seed не принимает — на повторной попытке варьируем
-                # промпт микро-джиттером (страховка из спеки VLM-QA).
-                if attempts.get(sc.index, 0) >= 1:
-                    prompt = prompt + _JITTER
-                # Veo — отдельный эндпоинт (jobs/createTask отбивает id 422, probe
-                # 2026-07-07). Свой task_id veo не отдаёт в том же виде — трейсим None.
-                url = await generate_video_veo(
-                    prompt, aspect_ratio="9:16", image_url=start_image,
+                        kling_input["tail_image_url"] = await upload_file(last)
+                url, task_id = await client.create_and_wait(
+                    model=cfg.KIE_SILENT_VIDEO_MODEL, input=kling_input,
                     max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL)
-                task_id = None
                 muted = True
             attempt = attempts.get(sc.index, 0)
             dest = cfg.MEDIA_DIR / state["niche"] / f"scene_{sc.index}_take{attempt}.mp4"

@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 KIE_BASE_URL = "https://api.kie.ai"
@@ -15,8 +16,15 @@ KIE_REF_MODEL = "google/nano-banana"            # «паспортное фот�
 KIE_SCENE_FRAME_MODEL = "nano-banana-pro"       # герой в обстановке (image→image)
 KIE_AVATAR_MODEL = "kling/ai-avatar-standard"   # говорящая сцена (image_url+audio_url)
 
-# Провайдер немых text-to-video сцен (Veo3 Fast — доказан в R&D для заездов/сюжетных)
-DEFAULT_VIDEO_PROVIDER = "veo"
+# Немые (b-roll) сцены: Kling v2.5 Turbo image→video (контракт выверен smoke
+# 2026-07-09 — model на jobs/createTask, ответ ложится на KieClient). Анимирует
+# НАШ старт-кадр → чинит этничность (veo генерил людей с нуля, игнорируя кадры).
+KIE_SILENT_VIDEO_MODEL = "kling/v2-5-turbo-image-to-video-pro"
+KLING_NEGATIVE_PROMPT = "blurry, distorted, low quality, deformed, extra limbs"
+KLING_CFG_SCALE = 0.5
+
+# Метка провайдера для prompt_library (на развилку генерации НЕ влияет)
+DEFAULT_VIDEO_PROVIDER = "kling"
 
 # ElevenLabs TTS: модель text-to-dialogue-v3, input = dialogue-МАССИВ + language_code
 # (НЕ tts-multilingual-v2, НЕ {"text","voice"} — доказано, иначе 422)
@@ -37,7 +45,9 @@ REF_MAX_WAIT = 60
 REF_POLL = 3
 FRAME_MAX_WAIT = 90
 FRAME_POLL = 3
-VIDEO_MAX_WAIT = 300
+# Kling генерит ~302с (smoke 2026-07-09) — 300с мало. 600с = 2× запас.
+# env-настройка в едином стиле с job-агентом (ref/frame/video-таймауты в .env).
+VIDEO_MAX_WAIT = int(os.environ.get("VIDEO_MAX_WAIT_S", "600"))
 VIDEO_POLL = 5
 VOICE_MAX_WAIT = 90
 VOICE_POLL = 3
