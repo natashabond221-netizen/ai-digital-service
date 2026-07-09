@@ -17,6 +17,23 @@ def test_media_config_has_models():
         assert isinstance(getattr(mc, name), str) and getattr(mc, name)
 
 
+def test_media_config_has_kling_silent_model():
+    assert mc.KIE_SILENT_VIDEO_MODEL == "kling/v2-5-turbo-image-to-video-pro"
+    assert isinstance(mc.KLING_NEGATIVE_PROMPT, str) and mc.KLING_NEGATIVE_PROMPT
+    assert 0.0 <= mc.KLING_CFG_SCALE <= 1.0
+    assert mc.DEFAULT_VIDEO_PROVIDER == "kling"
+
+
+def test_video_max_wait_from_env(monkeypatch):
+    monkeypatch.setenv("VIDEO_MAX_WAIT_S", "777")
+    import importlib
+    importlib.reload(mc)
+    assert mc.VIDEO_MAX_WAIT == 777
+    monkeypatch.delenv("VIDEO_MAX_WAIT_S", raising=False)
+    importlib.reload(mc)
+    assert mc.VIDEO_MAX_WAIT == 600
+
+
 def test_tts_contract_constants():
     # доказанный контракт ElevenLabs: dialogue-модель + конкретный voice_id + язык
     assert mc.TTS_MODEL == "elevenlabs/text-to-dialogue-v3"
