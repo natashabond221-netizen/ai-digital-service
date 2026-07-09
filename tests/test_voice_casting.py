@@ -1,0 +1,40 @@
+from dataclasses import dataclass, field
+from backend.agents.content.factory.voice_casting import assign_voices
+from backend.agents.content.factory import media_config as mc
+
+
+@dataclass
+class _Hero:
+    gender: str = ""
+    age: str = "adult"
+    voice_id: str = ""
+    role: str = ""
+
+
+def test_two_same_group_get_different_voices():
+    cast = [_Hero(gender="male", age="young", role="мастер"),
+            _Hero(gender="male", age="young", role="клиент")]
+    assign_voices(cast)
+    assert cast[0].voice_id and cast[1].voice_id
+    assert cast[0].voice_id != cast[1].voice_id  # Дефект 3: разные голоса
+
+
+def test_group_exhaustion_cycles_within_group():
+    # female_adult имеет 1 голос — двое получат один и тот же (цикл в группе, не чужой пол)
+    cast = [_Hero(gender="female", age="adult"), _Hero(gender="female", age="adult")]
+    assign_voices(cast)
+    assert cast[0].voice_id == cast[1].voice_id
+    assert cast[0].voice_id in mc.VOICE_CAST["female_adult"]
+
+
+def test_unknown_group_uses_fallback():
+    cast = [_Hero(gender="", age="adult")]
+    assign_voices(cast)
+    assert cast[0].voice_id == mc.VOICE_FALLBACK
+
+
+def test_deterministic_same_input_same_output():
+    c1 = [_Hero(gender="female", age="young"), _Hero(gender="female", age="young")]
+    c2 = [_Hero(gender="female", age="young"), _Hero(gender="female", age="young")]
+    assign_voices(c1); assign_voices(c2)
+    assert [h.voice_id for h in c1] == [h.voice_id for h in c2]
