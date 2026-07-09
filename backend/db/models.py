@@ -727,6 +727,9 @@ class ContentHero(Base):
     voice_desc: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
     ref_image_path: Mapped[str | None] = mapped_column(Text)
+    gender: Mapped[str] = mapped_column(String(16), nullable=False, server_default="")
+    age: Mapped[str] = mapped_column(String(16), nullable=False, server_default="adult")
+    voice_id: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
 
 
 class PromptLibrary(Base):

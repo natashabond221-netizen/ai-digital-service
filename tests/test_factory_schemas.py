@@ -39,3 +39,12 @@ def test_scene_requires_duration():
         Scene(index=0, visual_desc="a", motion="b", shot_type="общий",
               dialogue=None, subtitle_ru="", sfx=None,
               continuity_from_prev=False, last_frame_desc="c")  # нет duration_sec
+
+
+def test_hero_profile_has_voice_fields():
+    from backend.agents.content.factory.schemas import HeroProfile
+    h = HeroProfile(name="И", appearance="a"*25, voice_desc="v", role="мастер")
+    assert h.gender == "" and h.age == "adult" and h.voice_id == ""
+    h2 = HeroProfile(name="И", appearance="a"*25, voice_desc="v", role="клиент",
+                     gender="female", age="young", voice_id="X1")
+    assert h2.gender == "female" and h2.age == "young" and h2.voice_id == "X1"

@@ -18,6 +18,9 @@ class HeroProfile(BaseModel):
             verbatim в промпт каждой сцены (паттерн KupkaProd).
         voice_desc: тембр/манера речи для TTS.
         role: роль в касте (мастер | приёмщик | клиент).
+        gender: пол роли ("male" | "female" | "") — для подбора голоса.
+        age: возраст роли ("young" | "adult" | "child") — для подбора голоса.
+        voice_id: назначенный voice_id ElevenLabs (консистентен между сценами).
         ref_image_path: путь к reference-кадру («паспортное фото»), first-frame.
     """
 
@@ -25,6 +28,9 @@ class HeroProfile(BaseModel):
     appearance: str
     voice_desc: str
     role: str = ""
+    gender: str = ""
+    age: str = "adult"
+    voice_id: str = ""
     ref_image_path: str | None = None
 
 
