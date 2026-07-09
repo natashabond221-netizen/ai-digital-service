@@ -5,6 +5,17 @@ run_produce_job — работник для BackgroundTasks (Task 4).
 """
 from __future__ import annotations
 
+import uuid
+from datetime import datetime, timezone
+
+from loguru import logger
+
+from backend.agents.content.factory.generator_graph import run_full as generator_run_full
+from backend.agents.content.factory.production_graph import run as director_run
+from backend.agents.content.factory.script_repo import effective_script
+from backend.db.models import ContentScript, ProduceJob, Storyboard
+from backend.db.session import get_session
+
 
 def summarize_produce(gstate: dict) -> dict:
     """Считает итог produce из финального GeneratorState.
@@ -35,3 +46,135 @@ def summarize_produce(gstate: dict) -> dict:
     else:
         status = "done"
     return {"status": status, "stats": stats, "final_video_path": final_path}
+
+
+def create_produce_job(script_id: str, *, session_factory=get_session) -> str:
+    """Создаёт running produce-job, возвращает job_id.
+
+    Args:
+        script_id: UUID выбранного сценария.
+        session_factory: фабрика сессии.
+
+    Returns:
+        str(job_id) свежесозданной строки в статусе running.
+    """
+    jid = uuid.uuid4()
+    with session_factory() as s:
+        s.add(ProduceJob(id=jid, status="running",
+                         script_id=uuid.UUID(script_id), stats={}))
+        s.commit()
+    return str(jid)
+
+
+def touch_job(job_id: str, *, session_factory=get_session) -> None:
+    """Обновляет last_seen_at job (heartbeat против sanation).
+
+    Args:
+        job_id: UUID job'а.
+        session_factory: фабрика сессии.
+    """
+    with session_factory() as s:
+        job = s.get(ProduceJob, uuid.UUID(job_id))
+        if job is not None:
+            job.last_seen_at = datetime.now(timezone.utc)
+            s.commit()
+
+
+def _finalize(job_id: str, *, session_factory, status: str,
+              stats: dict | None = None, final_video_path: str | None = None,
+              error_msg: str | None = None) -> None:
+    """Проставляет терминальный статус job.
+
+    Args:
+        job_id: UUID job'а.
+        session_factory: фабрика сессии.
+        status: терминальный статус (done|done_partial|failed).
+        stats: статистика по сценам (если есть).
+        final_video_path: путь к финальному mp4 (если есть).
+        error_msg: текст ошибки (обрезается до 512 символов).
+    """
+    with session_factory() as s:
+        job = s.get(ProduceJob, uuid.UUID(job_id))
+        if job is None:
+            return
+        job.status = status
+        job.finished_at = datetime.now(timezone.utc)
+        if stats is not None:
+            job.stats = stats
+        if final_video_path is not None:
+            job.final_video_path = final_video_path
+        if error_msg is not None:
+            job.error_msg = error_msg[:512]
+        s.commit()
+
+
+async def run_produce_job(
+    job_id: str, script_id: str, *,
+    session_factory=get_session,
+    director=director_run, generator=generator_run_full,
+) -> None:
+    """Фоновый прогон produce: Режиссёр → storyboard → линия B2 → финализация.
+
+    Любой сбой → status=failed + error_msg (система не падает).
+
+    Args:
+        job_id: id produce-job (running-row уже создан).
+        script_id: id выбранного сценария.
+        session_factory: фабрика сессии.
+        director: production_graph.run (инъекция для тестов).
+        generator: generator_graph.run_full (инъекция для тестов).
+    """
+    try:
+        with session_factory() as s:
+            row = s.get(ContentScript, uuid.UUID(script_id))
+            if row is None:
+                _finalize(job_id, session_factory=session_factory,
+                          status="failed", error_msg="Сценарий не найден")
+                return
+            script = effective_script(row)
+        niche = script.mode
+        # 1) Режиссёр → раскадровка
+        dstate = await director(niche=niche, forced_topic=script.topic,
+                                script=script, aspect_ratio=script.aspect_ratio,
+                                subtitles_enabled=False)
+        storyboard_id = dstate.get("storyboard_id")
+        if storyboard_id is None:
+            _finalize(job_id, session_factory=session_factory, status="failed",
+                      error_msg="Режиссёр не создал раскадровку")
+            return
+        touch_job(job_id, session_factory=session_factory)
+        # 2) draft → approved (сбой лукапа не должен ронять весь прогон —
+        # генерация (шаг 3) работает по storyboard_id напрямую)
+        try:
+            with session_factory() as s:
+                sb = s.get(Storyboard, uuid.UUID(storyboard_id))
+                if sb is not None:
+                    sb.status = "approved"
+                    s.commit()
+        except ValueError:
+            logger.warning("produce job {}: storyboard_id {!r} не UUID, "
+                           "approve пропущен", job_id, storyboard_id)
+        # 3) линия B2 (долгая; heartbeat до старта — генерация одним вызовом)
+        touch_job(job_id, session_factory=session_factory)
+        gstate = await generator(niche=niche, storyboard_id=storyboard_id,
+                                 aspect_ratio=script.aspect_ratio, mode=script.mode)
+        # 4) замкнуть скрипт на storyboard
+        with session_factory() as s:
+            row2 = s.get(ContentScript, uuid.UUID(script_id))
+            if row2 is not None:
+                row2.status = "produced"
+                try:
+                    row2.storyboard_id = uuid.UUID(storyboard_id)
+                except ValueError:
+                    logger.warning("produce job {}: storyboard_id {!r} не UUID, "
+                                   "поле не проставлено", job_id, storyboard_id)
+                s.commit()
+        # 5) итог
+        summary = summarize_produce({**gstate, "storyboard_id": storyboard_id})
+        _finalize(job_id, session_factory=session_factory,
+                  status=summary["status"], stats=summary["stats"],
+                  final_video_path=summary["final_video_path"])
+    except Exception as e:  # noqa: BLE001 — система не падает
+        logger.exception("produce job {} упал", job_id)
+        _finalize(job_id, session_factory=session_factory, status="failed",
+                  error_msg=str(e))
