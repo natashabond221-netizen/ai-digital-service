@@ -77,3 +77,33 @@ services:
       AIDS_API_BASE: "http://backend:8001"
     ports:
       - "127.0.0.1:8501:8501"   # nginx на хосте проксирует app.aidigitalservice.ru сюда
+
+  # Панель Сценариста / Фабрики контента. Тот же образ, что Inbox (frontend/
+  # целиком внутри), но command переопределён на screenwriter_app.py и порт 8502.
+  screenwriter-ui:
+    image: ai-sdr-streamlit:latest
+    container_name: ai-sdr-screenwriter
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      AIDS_API_BASE: "http://backend:8001"
+    command:
+      - streamlit
+      - run
+      - frontend/screenwriter_app.py
+      - --server.port=8502
+      - --server.address=0.0.0.0
+      - --server.headless=true
+      - --server.enableCORS=false
+      - --server.enableXsrfProtection=false
+      - --browser.gatherUsageStats=false
+    healthcheck:   # образ проверяет 8501, а мы на 8502 — переопределяем
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8502/_stcore/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    ports:
+      - "127.0.0.1:8502:8502"   # nginx проксирует сюда (маршрут добавить отдельно)

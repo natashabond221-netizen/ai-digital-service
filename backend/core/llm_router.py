@@ -46,9 +46,10 @@ def _build_chains() -> dict[str, list[str]]:
     claude_sonnet = (
         "anthropic/claude-sonnet-4-6"
         if settings.has_anthropic_direct
-        # claude-3.5-sonnet снят с OpenRouter (404, проверено 2026-07-07);
-        # sonnet-4.5 — живая (200 OK), её же использует sow_architect.
-        else "openrouter/anthropic/claude-sonnet-4.5"
+        # sonnet-3.5/4.5 сняты с OpenRouter (403 "Access denied by security
+        # policy", проверено 2026-07-09 — deprecated). Живая: claude-sonnet-5
+        # (200 OK на VPS через прокси 2026-07-09).
+        else "openrouter/anthropic/claude-sonnet-5"
     )
 
     # Замечание (2026-05-08): `google/gemini-flash-1.5` снят с OpenRouter
@@ -84,20 +85,20 @@ def _build_chains() -> dict[str, list[str]]:
         # слабую модель опаснее, чем явный fail с записью в Inbox для
         # ручной перегенерации. Вызывать через raise_on_exhausted=True.
         "sow_architect": [
-            "openrouter/anthropic/claude-sonnet-4.5",
+            "openrouter/anthropic/claude-sonnet-5",
         ],
         # VLM-судья QA (артефакты видео). Мультимодальные модели, живые на
         # OpenRouter (проверка 2026-06-30): gemini-2.5-flash (быстро/дёшево)
-        # → claude-sonnet-4.5 (fallback). Yandex НЕ добавляем — vision не умеет.
+        # → claude-sonnet-5 (fallback). Yandex НЕ добавляем — vision не умеет.
         "vision": [
             "openrouter/google/gemini-2.5-flash",
-            "openrouter/anthropic/claude-sonnet-4.5",
+            "openrouter/anthropic/claude-sonnet-5",
         ],
         # Контент-фабрика B1 (Режиссёр/Промпт-инженер): строгий структурированный
-        # JSON раскадровки (hero+cast+6 сцен). Живая claude-sonnet-4.5 (проверено
-        # 2026-07-07: 200 OK) тянет контракт; deepseek — fallback другого провайдера.
+        # JSON раскадровки (hero+cast+6 сцен). Живая claude-sonnet-5 (проверено
+        # 2026-07-09: 200 OK) тянет контракт; deepseek — fallback другого провайдера.
         "content": [
-            "openrouter/anthropic/claude-sonnet-4.5",
+            "openrouter/anthropic/claude-sonnet-5",
             "openrouter/deepseek/deepseek-chat",
         ],
     }

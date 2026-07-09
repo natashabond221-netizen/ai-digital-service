@@ -8,11 +8,11 @@
 from backend.core.llm_router import _build_chains
 
 
-def test_content_chain_exists_and_leads_with_sonnet_45():
+def test_content_chain_exists_and_leads_with_sonnet():
     chains = _build_chains()
     assert "content" in chains, "нет цепочки content — режиссёр падает на analyst"
-    assert chains["content"][0] == "openrouter/anthropic/claude-sonnet-4.5", (
-        "первой моделью content должна быть живая claude-sonnet-4.5"
+    assert chains["content"][0] == "openrouter/anthropic/claude-sonnet-5", (
+        "первой моделью content должна быть живая claude-sonnet-5"
     )
     # fallback другого провайдера обязателен (иначе тихий провал при снятии модели)
     assert len(chains["content"]) >= 2
