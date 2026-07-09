@@ -41,6 +41,13 @@ def _patch(path: str, body: dict) -> Any:
         return r.json()
 
 
+def _api_get(path: str) -> Any:
+    with httpx.Client(timeout=TIMEOUT_S) as c:
+        r = c.get(f"{API_BASE}{path}")
+        r.raise_for_status()
+        return r.json()
+
+
 def _beats_to_text(beats: list[dict]) -> str:
     """Реплики битов → редактируемый многострочник (одна реплика на строку)."""
     return "\n".join((b.get("line") or "") for b in beats)
@@ -149,12 +156,36 @@ if chosen:
             st.error(f"Не удалось зафиксировать лирику: {e}")
 
     if st.button("🚀 Запустить производство", type="primary"):
-        with st.spinner("Режиссёр → раскадровка → генерация → монтаж…"):
+        try:
+            res = _post(f"/screenwriter/scripts/{sid}/produce", {})
+            jid = res.get("job_id")
+            st.session_state["produce_job_id"] = jid
+            st.success(f"▶️ Задача запущена: `{jid[:8]}`. Работаю в фоне — "
+                       f"нажми «Обновить статус» позже.")
+        except httpx.HTTPError as e:
+            st.error(f"Не удалось запустить: {e}")
+
+    jid = st.session_state.get("produce_job_id")
+    if jid:
+        if st.button("🔄 Обновить статус"):
             try:
-                res = _post(f"/screenwriter/scripts/{sid}/produce", {},
-                            timeout=PRODUCE_TIMEOUT_S)
-                st.success(f"Готово. Раскадровка: {res.get('storyboard_id')}")
-                if res.get("final_video_path"):
-                    st.write(f"Видео: `{res['final_video_path']}`")
-            except httpx.HTTPError as e:
-                st.error(f"Производство упало: {e}")
+                job = _api_get(f"/screenwriter/produce-jobs/{jid}")
+            except Exception:  # noqa: BLE001
+                job = None
+            if not job:
+                st.warning("Статус недоступен.")
+            elif job["status"] == "running":
+                st.info("⏳ Ещё идёт…")
+            elif job["status"] in ("done", "done_partial"):
+                s = job.get("stats") or {}
+                ok, total = s.get("scenes_ok", "?"), s.get("scenes_total", "?")
+                if job["status"] == "done":
+                    st.success(f"✅ Готово. Сцен {ok} из {total}.")
+                else:
+                    failed = s.get("scenes_failed") or []
+                    st.warning(f"⚠️ Готово частично. Сцен {ok} из {total} "
+                               f"(не вышли: {failed}).")
+                if job.get("final_video_path"):
+                    st.write(f"Файл: `{job['final_video_path']}`")
+            elif job["status"] == "failed":
+                st.error(f"❌ Упало: {job.get('error_msg') or 'unknown'}")
