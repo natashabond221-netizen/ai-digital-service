@@ -19,7 +19,7 @@ from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory import qa_judge
 from backend.agents.content.factory.ffmpeg_util import extract_last_frame
 from backend.agents.content.factory.media_clients import (
-    generate_music_suno, generate_video_veo, upload_file,
+    generate_music_suno, upload_file,
 )
 from backend.agents.content.factory.media_state import GeneratorState
 from backend.agents.content.factory.storyboard_repo import load_approved
@@ -259,8 +259,8 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     """Видео сцен с развилкой по классу сцены. Graceful посценно.
 
     Говорящая (dialogue): Kling Avatar (публичные URL scene_frame + voice),
-    звук вшит. Немая: text-to-video из video_provider, muted; continuity →
-    last-frame предыдущей НЕМОЙ сцены как стартовый кадр (ViMax).
+    звук вшит. Немая: Kling v2.5 Turbo image→video (Nano старт-кадр как
+    image_url, continuity → last-frame предыдущей НЕМОЙ как tail_image_url), muted.
 
     Args:
         state: стейт (brief, scene_frames, scene_voices, scene_prompts).

@@ -27,7 +27,7 @@ def test_full_run_reaches_draft(monkeypatch):
         "subtitles_enabled": False, "brief": _brief(),
         "scene_prompts": [{"index": 0, "provider_prompt": "P", "is_continuity": False}]})
     monkeypatch.setattr(mn, "_download", AsyncMock())
-    monkeypatch.setattr(mn, "generate_video_veo", AsyncMock(return_value="http://x/a.mp4"))
+    monkeypatch.setattr(mn, "_silent_start_frame", AsyncMock(return_value="https://cdn/start.png"))
     monkeypatch.setattr(mn, "generate_music_suno", AsyncMock(return_value="http://x/m.mp3"))
     # монтаж на моках: не запускаем реальный ffmpeg
     monkeypatch.setattr(an, "_run", lambda c: None)

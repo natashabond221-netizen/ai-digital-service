@@ -248,7 +248,7 @@ def test_persist_storyboard_video_provider_not_promo_provider(monkeypatch):
                                shot_type="общий", duration_sec=2.0,
                                cast_in_scene=["мастер"])])
     # provider намеренно НЕ равен video-провайдеру — если бы узел ещё брал
-    # video_provider из state["provider"], тест поймал бы "grok" вместо "veo".
+    # video_provider из state["provider"], тест поймал бы "grok".
     st = _pstate(brief=brief, provider="grok",
                  scene_prompts=[{"index": 0, "provider_prompt": "p"}])
 
@@ -262,7 +262,8 @@ def test_persist_storyboard_video_provider_not_promo_provider(monkeypatch):
     out = pn.persist_storyboard_node(st, session_factory=_factory(rows=[]))
 
     assert out["storyboard_id"] == "fake-id"
-    assert captured["video_provider"] == media_config.DEFAULT_VIDEO_PROVIDER == "veo"
+    assert captured["video_provider"] == media_config.DEFAULT_VIDEO_PROVIDER
+    assert captured["video_provider"] != "grok"   # не promo-provider из state
     assert captured["video_provider"] != st["provider"]
 
 
