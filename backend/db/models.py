@@ -554,6 +554,47 @@ class HunterJob(Base):
         return f"<HunterJob {self.id} status={self.status}>"
 
 
+class ProduceJob(Base):
+    """Один запуск produce контент-фабрики — статус, статистика, heartbeat.
+
+    Зеркалит HunterJob. `last_seen_at` обновляется работником в узловых
+    точках; sanation на старте FastAPI закрывает зависшие running-job'ы.
+    """
+
+    __tablename__ = "produce_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    # 'running' / 'done' / 'done_partial' / 'failed'
+    script_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("content_scripts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    stats: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    # {scenes_total, scenes_ok, scenes_failed:[idx], storyboard_id}
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    error_msg: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    final_video_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'done', 'done_partial', 'failed')",
+            name="ck_produce_jobs_status",
+        ),
+    )
+
+
 class Region(Base):
     """Справочник субъектов РФ для dropdown в Hunter UI."""
     __tablename__ = "regions"
