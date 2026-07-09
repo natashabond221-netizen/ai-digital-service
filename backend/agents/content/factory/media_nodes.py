@@ -92,11 +92,15 @@ async def generate_voices_node(state: GeneratorState, *, client) -> dict:
             voices.append({"index": sc.index, "path": None})
             continue
         try:
+            # голос по говорящему сцены (cast_in_scene[0]); fallback — нейтральный из каста
+            role = sc.cast_in_scene[0] if sc.cast_in_scene else None
+            speaker = next((h for h in brief.cast if h.role == role), None)
+            voice = speaker.voice_id if (speaker and speaker.voice_id) else cfg.VOICE_FALLBACK
             # ElevenLabs text-to-dialogue-v3: input = dialogue-МАССИВ + язык
             # (доказано R&D; {"text","voice"} даёт 422)
             url, _ = await client.create_and_wait(
                 model=cfg.TTS_MODEL,
-                input={"dialogue": [{"text": sc.dialogue, "voice": cfg.TTS_VOICE}],
+                input={"dialogue": [{"text": sc.dialogue, "voice": voice}],
                        "language_code": cfg.TTS_LANGUAGE},
                 max_wait=cfg.VOICE_MAX_WAIT, poll_interval=cfg.VOICE_POLL)
             dest = cfg.MEDIA_DIR / state["niche"] / f"voice_{sc.index}.mp3"
