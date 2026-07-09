@@ -302,3 +302,14 @@ def test_music_success(monkeypatch):
     monkeypatch.setattr(mn, "_download", AsyncMock())
     out = asyncio.run(mn.generate_music_node(_gstate(brief=brief)))
     assert out["music_path"]
+
+
+def test_voice_cast_groups_and_fallback():
+    # каждая группа — непустой список voice_id (строки)
+    for group in ("female_young", "female_adult", "male_young", "male_adult", "child"):
+        ids = mc.VOICE_CAST[group]
+        assert isinstance(ids, list) and ids and all(isinstance(v, str) and v for v in ids)
+    # fallback — конкретный id, входящий в каст (не легаси EkK5)
+    all_ids = {v for ids in mc.VOICE_CAST.values() for v in ids}
+    assert mc.VOICE_FALLBACK in all_ids
+    assert mc.VOICE_FALLBACK != mc.TTS_VOICE
