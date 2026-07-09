@@ -18,7 +18,8 @@ import streamlit as st
 
 API_BASE = os.environ.get("AIDS_API_BASE", "http://127.0.0.1:8001")
 TIMEOUT_S = 15.0
-GEN_TIMEOUT_S = 120.0  # генерация сценариев/производство — LLM/медиа думают долго
+GEN_TIMEOUT_S = 120.0  # генерация сценариев — LLM думает долго
+PRODUCE_TIMEOUT_S = 900.0  # полный ролик (Режиссёр→Оператор→Монтажёр) — 5-10 мин
 
 # Режимы Сценариста и их дефолтная ориентация. Копия реестра (тонкий UI не
 # импортирует backend). При правке mode_registry.MODES синхронизировать.
@@ -151,7 +152,7 @@ if chosen:
         with st.spinner("Режиссёр → раскадровка → генерация → монтаж…"):
             try:
                 res = _post(f"/screenwriter/scripts/{sid}/produce", {},
-                            timeout=GEN_TIMEOUT_S)
+                            timeout=PRODUCE_TIMEOUT_S)
                 st.success(f"Готово. Раскадровка: {res.get('storyboard_id')}")
                 if res.get("final_video_path"):
                     st.write(f"Видео: `{res['final_video_path']}`")
