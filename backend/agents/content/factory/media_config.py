@@ -32,6 +32,28 @@ TTS_MODEL = "elevenlabs/text-to-dialogue-v3"
 TTS_VOICE = "EkK5I93UQWFDigLMpZcX"              # конкретный voice_id (НЕ "default")
 TTS_LANGUAGE = "ru"
 
+# Каст голосов ElevenLabs (premade voice_id, мультиязычны — русский через v3).
+# Группировка пол+возраст. voice_id выверены по докам ElevenLabs, живая проверка
+# на VPS постдеплойно (KIE-обёртка должна принять premade-id; legacy EkK5 — community-голос).
+VOICE_CAST: dict[str, list[str]] = {
+    "female_young": ["21m00Tcm4TlvDq8ikWAM",   # Rachel — спокойный
+                     "EXAVITQu4vr4xnSDxMaL",   # Bella — мягкий
+                     "XrExE9yKIg1WjnnlVkGX"],  # Matilda — тёплый
+    "female_adult": ["pMsXgVXv3BLzUgSXRplE"],  # Serena — приятный, зрелый
+    "male_young":   ["ErXwobaYiN019PkySvjV",   # Antoni — универсальный
+                     "TX3LPaxmHKxFdv7VOQHJ",   # Liam — нейтральный
+                     "TxGEqnHWrfWFTfGW9XjX"],  # Josh — глубокий
+    "male_adult":   ["pNInz6obpgDQGcFmaJgB",   # Adam — глубокий, зрелый
+                     "onwK4e9ZLuTAKqWW03F9"],  # Daniel — диктор
+    "female_child": ["jBpfuIE2acCO8z3wKNLl",   # Gigi — детский
+                     "zrHiDhphv9ZnVXBqCLjz"],  # Mimi — детский
+    "male_child":   ["jBpfuIE2acCO8z3wKNLl",   # Gigi — детский (нейтральный, муж. детского premade нет)
+                     "zrHiDhphv9ZnVXBqCLjz"],  # Mimi — детский
+}
+# fallback при неопределённом поле — нейтральный ИЗ каста (НЕ легаси TTS_VOICE,
+# он мужской → ломал бы женских персонажей со старыми записями)
+VOICE_FALLBACK = "ErXwobaYiN019PkySvjV"  # Antoni
+
 # Suno: ОТДЕЛЬНЫЙ эндпоинт /api/v1/generate (НЕ jobs/createTask), нужен callBackUrl
 # (см. media_clients.generate_music_suno). model=V4, результат в sunoData[].audioUrl.
 SUNO_MODEL = "V4"

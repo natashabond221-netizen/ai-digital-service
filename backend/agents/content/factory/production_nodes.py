@@ -25,6 +25,7 @@ from backend.agents.content.factory.production_state import ProductionState
 from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
 from backend.agents.content.factory.storyboard_repo import save_storyboard
 from backend.agents.content.factory.validation import validate_brief
+from backend.agents.content.factory.voice_casting import assign_voices
 from backend.db.models import ContentHero, ContentPlan, PromptLibrary
 from backend.db.session import get_session
 
@@ -113,9 +114,22 @@ async def ensure_cast_node(
     if rows:
         cast = [
             HeroProfile(name=r.name, appearance=r.appearance,
-                        voice_desc=r.voice_desc, role=r.role)
+                        voice_desc=r.voice_desc, role=r.role,
+                        gender=r.gender, age=r.age, voice_id=r.voice_id)
             for r in rows
         ]
+        # backfill: старые записи без voice_id (после миграции) — добираем и пишем в БД
+        if any(not h.voice_id for h in cast):
+            assign_voices(cast)
+            with session_factory() as s:
+                for h in cast:
+                    for row in s.execute(
+                        select(ContentHero)
+                        .where(ContentHero.niche == state["niche"])
+                        .where(ContentHero.role == h.role)
+                    ).scalars().all():
+                        row.voice_id = h.voice_id
+                s.commit()
         logger.info("ensure_cast: reuse {} heroes for {}", len(cast), state["niche"])
         return {"cast": cast}
 
@@ -126,14 +140,17 @@ async def ensure_cast_node(
     data = json.loads(_strip_json(raw))
     cast = [
         HeroProfile(name=d["name"], appearance=d["appearance"],
-                    voice_desc=d["voice_desc"], role=d["role"])
+                    voice_desc=d["voice_desc"], role=d["role"],
+                    gender=d.get("gender", ""), age=d.get("age", "adult"))
         for d in data
     ]
+    assign_voices(cast)
     with session_factory() as s:
         for h in cast:
             row = ContentHero(
                 niche=state["niche"], name=h.name, appearance=h.appearance,
                 voice_desc=h.voice_desc, role=h.role,
+                gender=h.gender, age=h.age, voice_id=h.voice_id,
             )
             row.id = uuid.uuid4()
             s.add(row)

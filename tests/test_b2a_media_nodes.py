@@ -302,3 +302,49 @@ def test_music_success(monkeypatch):
     monkeypatch.setattr(mn, "_download", AsyncMock())
     out = asyncio.run(mn.generate_music_node(_gstate(brief=brief)))
     assert out["music_path"]
+
+
+def test_voice_cast_groups_and_fallback():
+    # каждая группа — непустой список voice_id (строки)
+    for group in ("female_young", "female_adult", "male_young", "male_adult",
+                  "female_child", "male_child"):
+        ids = mc.VOICE_CAST[group]
+        assert isinstance(ids, list) and ids and all(isinstance(v, str) and v for v in ids)
+    # fallback — конкретный id, входящий в каст (не легаси EkK5)
+    all_ids = {v for ids in mc.VOICE_CAST.values() for v in ids}
+    assert mc.VOICE_FALLBACK in all_ids
+    assert mc.VOICE_FALLBACK != mc.TTS_VOICE
+
+
+def test_voices_use_speaker_voice_id(monkeypatch):
+    # два разных говорящих в соседних сценах → два разных voice (Дефект 3)
+    fem = HeroProfile(name="Аня", appearance="a"*25, voice_desc="v", role="клиент",
+                      gender="female", age="young", voice_id="FEM1")
+    male = HeroProfile(name="Иван", appearance="b"*25, voice_desc="v", role="мастер",
+                       gender="male", age="adult", voice_id="MALE1")
+    s0 = Scene(index=0, visual_desc="v", motion="m", shot_type="общий",
+               duration_sec=2.0, dialogue="Здравствуйте", cast_in_scene=["мастер"])
+    s1 = Scene(index=1, visual_desc="v", motion="m", shot_type="общий",
+               duration_sec=2.0, dialogue="Добрый день", cast_in_scene=["клиент"])
+    brief = VideoBrief(niche="sto", topic="ТО", hero=male, world="W",
+                       style_preset="cinematic", cast=[male, fem], scenes=[s0, s1])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/v.mp3", "t")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    asyncio.run(mn.generate_voices_node(_gstate(brief=brief, niche="sto"), client=client))
+    used = [c.kwargs["input"]["dialogue"][0]["voice"]
+            for c in client.create_and_wait.call_args_list]
+    assert used == ["MALE1", "FEM1"]  # голос по говорящему каждой сцены
+
+
+def test_voices_fallback_when_no_voice_id(monkeypatch):
+    hero = HeroProfile(name="X", appearance="a"*25, voice_desc="v", role="мастер")  # voice_id=""
+    s0 = Scene(index=0, visual_desc="v", motion="m", shot_type="общий",
+               duration_sec=2.0, dialogue="Тест", cast_in_scene=["мастер"])
+    brief = VideoBrief(niche="sto", topic="ТО", hero=hero, world="W",
+                       style_preset="cinematic", cast=[hero], scenes=[s0])
+    client = AsyncMock(); client.create_and_wait.return_value = ("http://x/v.mp3", "t")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    asyncio.run(mn.generate_voices_node(_gstate(brief=brief, niche="sto"), client=client))
+    voice = client.create_and_wait.call_args.kwargs["input"]["dialogue"][0]["voice"]
+    assert voice == mc.VOICE_FALLBACK
