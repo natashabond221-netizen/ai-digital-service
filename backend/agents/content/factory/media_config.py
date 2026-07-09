@@ -40,14 +40,14 @@ SUNO_CALLBACK_URL = "https://api.aidigitalservice.ru/webhooks/suno-noop"  # за
 # Скачивание с CDN KIE (aiquickdraw/redpandaai) требует User-Agent, иначе 403
 DOWNLOAD_UA = "Mozilla/5.0 (compatible; AiDigitalService/1.0)"
 
-# Тайминги polling (сек)
-REF_MAX_WAIT = 60
+# Тайминги polling (сек). MAX_WAIT — из env (крутить на VPS без пересборки образа).
+REF_MAX_WAIT = int(os.environ.get("FACTORY_REF_MAX_WAIT", "180"))
 REF_POLL = 3
-FRAME_MAX_WAIT = 90
+FRAME_MAX_WAIT = int(os.environ.get("FACTORY_FRAME_MAX_WAIT", "180"))
 FRAME_POLL = 3
 # Kling генерит ~302с (smoke 2026-07-09) — 300с мало. 600с = 2× запас.
-# env-настройка в едином стиле с job-агентом (ref/frame/video-таймауты в .env).
-VIDEO_MAX_WAIT = int(os.environ.get("VIDEO_MAX_WAIT_S", "600"))
+# env-настройка в едином стиле с ref/frame-таймаутами (префикс FACTORY_).
+VIDEO_MAX_WAIT = int(os.environ.get("FACTORY_VIDEO_MAX_WAIT", "600"))
 VIDEO_POLL = 5
 VOICE_MAX_WAIT = 90
 VOICE_POLL = 3
