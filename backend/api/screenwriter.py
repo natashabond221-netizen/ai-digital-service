@@ -5,22 +5,24 @@
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from loguru import logger
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import uuid
 
-from backend.agents.content.factory.generator_graph import run_full as generator_run_full
 from backend.agents.content.factory.mode_registry import MODES
-from backend.agents.content.factory.production_graph import run as director_run
+from backend.agents.content.factory.produce_job import (
+    create_produce_job, run_produce_job,
+)
 from backend.agents.content.factory.screenwriter_graph import run as screenwriter_run
 from backend.agents.content.factory.script_repo import (
-    choose_script, effective_script, patch_script, set_lyrics_final,
+    choose_script, patch_script, set_lyrics_final,
 )
 from backend.db import session as _session_module
-from backend.db.models import ContentScript, Storyboard
+from backend.db.models import ContentScript, ProduceJob
 
 router = APIRouter(prefix="/screenwriter", tags=["screenwriter"])
 
@@ -168,20 +170,22 @@ async def regenerate(variant_group: str, body: ScriptsIn) -> dict:
     return _scripts_payload(out)
 
 
-@router.post("/scripts/{script_id}/produce")
-async def produce(script_id: str, db: Session = Depends(get_db)) -> dict:
-    """Запускает производство ролика из выбранного сценария.
+@router.post("/scripts/{script_id}/produce", status_code=202)
+async def produce(script_id: str, background: BackgroundTasks,
+                  db: Session = Depends(get_db)) -> dict:
+    """Ставит производство ролика в фоновую очередь.
 
-    Режиссёр раскладывает Script в раскадровку → storyboard → approve →
-    линия B2 (генерация+монтаж). Для music_clip lyrics_final уже зафиксирована,
-    трек генерится внутри B2 (ведёт клип).
+    Возвращает job_id мгновенно; работа идёт в BackgroundTasks. Статус —
+    через GET /produce-jobs/{job_id}. Идемпотентно: если для script уже
+    есть running-job, возвращает его.
 
     Args:
-        script_id: UUID выбранного (chosen) варианта.
+        script_id: UUID выбранного варианта.
+        background: FastAPI BackgroundTasks.
         db: сессия БД.
 
     Returns:
-        dict с storyboard_id, final_video_path, draft_id.
+        dict {job_id}.
 
     Raises:
         HTTPException 404: вариант не найден.
@@ -189,33 +193,39 @@ async def produce(script_id: str, db: Session = Depends(get_db)) -> dict:
     row = db.get(ContentScript, uuid.UUID(script_id))
     if row is None:
         raise HTTPException(status_code=404, detail="Сценарий не найден")
-    script = effective_script(row)
-    # niche для универсальных режимов — сам режим (у клипа/мультфильма ниши нет)
-    niche = script.mode
-    # 1) Режиссёр: Script → раскадровка (persist draft внутри графа)
-    dstate = await director_run(
-        niche=niche, forced_topic=script.topic, script=script,
-        aspect_ratio=script.aspect_ratio, subtitles_enabled=False)
-    storyboard_id = dstate.get("storyboard_id")
-    if storyboard_id is None:
-        raise HTTPException(status_code=500, detail="Режиссёр не создал раскадровку")
-    # 2) storyboard draft → approved (линия B2 читает только approved)
-    sb = db.get(Storyboard, uuid.UUID(storyboard_id))
-    if sb is not None:
-        sb.status = "approved"
-        db.commit()
-    # 3) линия B2: генерация + монтаж (mode ведёт music_clip-ветку)
-    gstate = await generator_run_full(
-        niche=niche, storyboard_id=storyboard_id,
-        aspect_ratio=script.aspect_ratio, mode=script.mode)
-    # 4) замкнуть скрипт на storyboard
-    row2 = db.get(ContentScript, uuid.UUID(script_id))
-    if row2 is not None:
-        row2.status = "produced"
-        row2.storyboard_id = uuid.UUID(storyboard_id)
-        db.commit()
+    existing = db.execute(
+        select(ProduceJob)
+        .where(ProduceJob.script_id == uuid.UUID(script_id))
+        .where(ProduceJob.status == "running")
+    ).scalars().first()
+    if existing is not None:
+        return {"job_id": str(existing.id)}
+    job_id = create_produce_job(script_id)
+    background.add_task(run_produce_job, job_id, script_id)
+    return {"job_id": job_id}
+
+
+@router.get("/produce-jobs/{job_id}")
+def produce_job_status(job_id: str, db: Session = Depends(get_db)) -> dict:
+    """Статус фонового produce-job.
+
+    Args:
+        job_id: UUID job'а.
+        db: сессия БД.
+
+    Returns:
+        dict со status/stats/final_video_path/error_msg/временами.
+
+    Raises:
+        HTTPException 404: job не найден.
+    """
+    job = db.get(ProduceJob, uuid.UUID(job_id))
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job не найден")
     return {
-        "storyboard_id": storyboard_id,
-        "final_video_path": gstate.get("final_video_path"),
-        "draft_id": gstate.get("draft_id"),
+        "status": job.status, "stats": job.stats,
+        "final_video_path": job.final_video_path,
+        "error_msg": job.error_msg,
+        "started_at": job.started_at.isoformat() if job.started_at else None,
+        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
     }

@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from backend.agents.content.config import MEDIA_DIR
+from backend.agents.content.factory.produce_job import sanate_stale_produce_jobs
 from backend.agents.hunter.jobs import sanate_stale_jobs
 from backend.api.admin import router as admin_router
 from backend.api.chat import router as chat_router
@@ -24,6 +25,7 @@ async def _sanate_hunter_jobs_on_startup() -> None:
     """При старте FastAPI санируем зависшие Hunter-задачи."""
     try:
         sanate_stale_jobs()
+        sanate_stale_produce_jobs()
     except Exception:
         # Не блокируем старт сервиса, если БД временно недоступна.
         from loguru import logger

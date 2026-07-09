@@ -1,0 +1,85 @@
+"""Работник run_produce_job: прогон, heartbeat, финализация с partial."""
+from __future__ import annotations
+
+import asyncio
+import uuid
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from backend.agents.content.factory import produce_job as pj
+from backend.db.models import Base, ContentScript, ProduceJob
+from tests.conftest import register_sqlite_json_merge
+
+
+@pytest.fixture()
+def db_factory():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    register_sqlite_json_merge(engine)
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine, autocommit=False, autoflush=False)
+
+
+# Валидный Script-JSONB (поля из script_schemas.Script: mode/topic/logline/
+# tone/message/beats/aspect_ratio — сверено с реальной схемой).
+_SCRIPT_JSON = {
+    "mode": "sales_reels", "topic": "t", "logline": "l", "tone": "ok",
+    "message": "m", "beats": [], "aspect_ratio": "9:16",
+}
+
+
+@pytest.fixture
+def script_id(db_factory):
+    """Создаёт chosen ContentScript, возвращает его id (str).
+
+    ВАЖНО: aspect_ratio/topic/mode живут ВНУТРИ JSONB-колонки script
+    (effective_script парсит Script из неё), НЕ отдельными колонками.
+    Реальные колонки: mode, topic, script, status, variant_group.
+    """
+    sid = uuid.uuid4()
+    with db_factory() as s:
+        s.add(ContentScript(id=sid, mode="sales_reels", topic="t",
+                            script=_SCRIPT_JSON, status="chosen",
+                            variant_group=uuid.uuid4()))
+        s.commit()
+    return str(sid)
+
+
+def test_worker_marks_done_partial(script_id, db_factory):
+    async def fake_director(**kw):
+        return {"storyboard_id": "sb-1"}
+
+    async def fake_generator(**kw):
+        return {"scene_videos": [{"index": 0, "path": "a.mp4", "status": "ok"},
+                                 {"index": 1, "path": None, "status": "failed"}],
+                "final_video_path": "final.mp4", "storyboard_id": "sb-1",
+                "draft_id": "d-1"}
+
+    job_id = pj.create_produce_job(script_id, session_factory=db_factory)
+    asyncio.run(pj.run_produce_job(job_id, script_id, session_factory=db_factory,
+                                   director=fake_director, generator=fake_generator))
+    with db_factory() as s:
+        job = s.get(ProduceJob, uuid.UUID(job_id))
+        assert job.status == "done_partial"
+        assert job.final_video_path == "final.mp4"
+        assert job.stats["scenes_failed"] == [1]
+        assert job.finished_at is not None
+
+
+def test_worker_no_storyboard_fails(script_id, db_factory):
+    async def fake_director(**kw):
+        return {"storyboard_id": None}
+
+    job_id = pj.create_produce_job(script_id, session_factory=db_factory)
+    asyncio.run(pj.run_produce_job(job_id, script_id, session_factory=db_factory,
+                                   director=fake_director, generator=None))
+    with db_factory() as s:
+        job = s.get(ProduceJob, uuid.UUID(job_id))
+        assert job.status == "failed"
+        assert "раскадров" in (job.error_msg or "").lower()
