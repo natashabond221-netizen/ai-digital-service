@@ -29,30 +29,32 @@ DEFAULT_VIDEO_PROVIDER = "kling"
 # ElevenLabs TTS: модель text-to-dialogue-v3, input = dialogue-МАССИВ + language_code
 # (НЕ tts-multilingual-v2, НЕ {"text","voice"} — доказано, иначе 422)
 TTS_MODEL = "elevenlabs/text-to-dialogue-v3"
-TTS_VOICE = "EkK5I93UQWFDigLMpZcX"              # конкретный voice_id (НЕ "default")
+TTS_VOICE = "Adam"                              # конкретный voice (НЕ "default")
 TTS_LANGUAGE = "ru"
 
-# Каст голосов ElevenLabs (premade voice_id, мультиязычны — русский через v3).
-# Группировка пол+возраст. voice_id выверены по докам ElevenLabs, живая проверка
-# на VPS постдеплойно (KIE-обёртка должна принять premade-id; legacy EkK5 — community-голос).
+# Каст голосов ElevenLabs v3 (text-to-dialogue-v3 принимает ИМЕНА своего дефолт-
+# каталога, НЕ 22-символьные premade-id — те отбивались 422). Группировка пол+возраст.
+# Значения ВЫВЕРЕНЫ probe'ом к KIE 2026-07-10 (createTask без 422 = валиден);
+# см. scripts/probe_tts_voices.py. Детского голоса в каталоге v3 нет → child = самый
+# лёгкий/молодой женский (Lily), логика каста это допускает.
 VOICE_CAST: dict[str, list[str]] = {
-    "female_young": ["21m00Tcm4TlvDq8ikWAM",   # Rachel — спокойный
-                     "EXAVITQu4vr4xnSDxMaL",   # Bella — мягкий
-                     "XrExE9yKIg1WjnnlVkGX"],  # Matilda — тёплый
-    "female_adult": ["pMsXgVXv3BLzUgSXRplE"],  # Serena — приятный, зрелый
-    "male_young":   ["ErXwobaYiN019PkySvjV",   # Antoni — универсальный
-                     "TX3LPaxmHKxFdv7VOQHJ",   # Liam — нейтральный
-                     "TxGEqnHWrfWFTfGW9XjX"],  # Josh — глубокий
-    "male_adult":   ["pNInz6obpgDQGcFmaJgB",   # Adam — глубокий, зрелый
-                     "onwK4e9ZLuTAKqWW03F9"],  # Daniel — диктор
-    "female_child": ["jBpfuIE2acCO8z3wKNLl",   # Gigi — детский
-                     "zrHiDhphv9ZnVXBqCLjz"],  # Mimi — детский
-    "male_child":   ["jBpfuIE2acCO8z3wKNLl",   # Gigi — детский (нейтральный, муж. детского premade нет)
-                     "zrHiDhphv9ZnVXBqCLjz"],  # Mimi — детский
+    "female_young": ["Sarah",     # мягкий, молодой
+                     "Alice",     # тёплый
+                     "Lily"],     # светлый, молодой
+    "female_adult": ["Laura"],    # приятный, зрелый
+    "male_young":   ["Liam",      # нейтральный, молодой
+                     "Charlie",   # энергичный
+                     "Callum"],   # характерный
+    "male_adult":   ["Adam",      # глубокий, зрелый
+                     "Daniel"],   # диктор
+    "female_child": ["Lily",      # самый молодой/лёгкий (детского в v3 нет)
+                     "Matilda"],  # мягкий, молодой
+    "male_child":   ["Lily",      # детского муж. в v3 нет → лёгкий женский
+                     "Matilda"],
 }
-# fallback при неопределённом поле — нейтральный ИЗ каста (НЕ легаси TTS_VOICE,
-# он мужской → ломал бы женских персонажей со старыми записями)
-VOICE_FALLBACK = "ErXwobaYiN019PkySvjV"  # Antoni
+# fallback при неопределённом поле — нейтральный ИЗ каталога (River — андрогинный,
+# не ломает ни мужских, ни женских персонажей)
+VOICE_FALLBACK = "River"
 
 # Suno: ОТДЕЛЬНЫЙ эндпоинт /api/v1/generate (НЕ jobs/createTask), нужен callBackUrl
 # (см. media_clients.generate_music_suno). model=V4, результат в sunoData[].audioUrl.
