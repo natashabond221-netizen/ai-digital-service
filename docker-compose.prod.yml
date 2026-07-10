@@ -27,6 +27,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - /var/lib/ai-sdr/outputs:/app/outputs   # SoW PDF переживают рестарт
+      - /var/lib/ai-sdr/media:/app/media       # ролики фабрики/контентщика переживают пересбор
       - /var/log/ai-sdr:/app/logs              # логи на хост — для journalctl/tail
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8001/health"]
