@@ -28,19 +28,55 @@ upload в Kling Avatar, без проверки.
 
 ## Выбор STT-канала (R&D 2026-07-11)
 
-**Итог: локальный faster-whisper в образе.** Обоснование — живой probe:
+**Итог: гибрид — faster-whisper основной (оффлайн) + OpenRouter фолбэк.** Оба
+канала подтверждены живым probe:
 
+- **faster-whisper — основной.** Модель `small`, `device=cpu`, `compute_type=int8`:
+  русский `p=1.00`, транскрипция 1.6с на короткой реплике, размер модели ~484МБ.
+  Оффлайн → никакого ТСПУ-риска, никакой сетевой латентности/кредитов. ffmpeg уже
+  в образе.
+- **OpenRouter `google/gemini-2.5-flash` — фолбэк.** Включается ТОЛЬКО когда
+  whisper-компонент недоступен (пакет не установлен / модель не загрузилась /
+  OOM на VPS). Probe 2026-07-11: аудио проходит через **chat/completions**
+  (`input_audio`, base64-mp3) → HTTP 200, русский распознан («Проверка связи. 1 2
+  3.» на эталон «Проверка связи, один два три.»). Тот же ключ/паттерн, что
+  LLMRouter; в проде — через CF-прокси (обход ТСПУ). Минус: сеть + кредиты + прокси
+  волнами режется — поэтому именно фолбэк, а не основной.
 - **KIE `elevenlabs/speech-to-text` — отвергнут.** Единственная STT-модель, которую
   KIE признаёт (перебраны 10 кандидатов: whisper/deepgram/groq/scribe/gpt-4o-
   transcribe — все `not supported`). Но 5 probe-задач: 3 `fail: upstream API
-  service timed out`, 2 вечный `waiting` >12 мин. **0/5 успешных.** Это не ТСПУ
-  (KIE отвечает 200 на createTask) — неработоспособность upstream. Строить QA,
-  отрабатывающую на каждой говорящей сцене, на таком канале нельзя.
-- **OpenRouter CF-прокси — не берём.** OpenRouter STT — отдельный эндпоинт (не
-  chat/completions), LLMRouter его не умеет; плюс прокси волнами режется ТСПУ.
-- **faster-whisper — подтверждён probe.** Модель `small`, `device=cpu`,
-  `compute_type=int8`: русский `p=1.00`, транскрипция 1.6с на короткой реплике,
-  размер модели ~484МБ. Оффлайн → никакого ТСПУ-риска. ffmpeg уже в образе.
+  service timed out`, 2 вечный `waiting` >12 мин. **0/5 успешных.** Не ТСПУ
+  (KIE отвечает 200 на createTask) — неработоспособность upstream.
+
+**Порядок фолбэка:** `transcribe()` пробует whisper; при недоступности
+whisper-компонента (ImportError / модель не грузится / исключение инференса) →
+OpenRouter gemini-2.5-flash; при недоступности и его → `None` → судья трактует
+сцену как `ok` (graceful passthrough, не блокируем ролик).
+
+### Вес модели в образе (принятый компромисс)
+
++484МБ (`small`) в образ — **принято** как цена оффлайн-надёжности и нулевого
+ТСПУ-риска. Проверено против VPS (Timeweb: 2 vCPU / **4 GB RAM** / 50 GB SSD):
+- Диск: +484МБ на 50ГБ — незначительно.
+- RAM: whisper small int8 ~1–1.5ГБ в пике инференса. На 4ГБ, где уже backend+imap+
+  2×streamlit, это **впритык**. Транскрипция короткая (1.6с) и последовательная,
+  но при одновременном пике (whisper + Kling upload) возможен OOM. **Именно здесь
+  срабатывает гибрид:** OOM/недоступность whisper → фолбэк на OpenRouter. Если RAM
+  окажется критичной — модель понижается до `base` (~145МБ, ~0.5ГБ RAM) сменой
+  `WHISPER_MODEL` в конфиге, без правки кода.
+
+### Калибровка порога (difflib.SequenceMatcher.ratio на нормализованном тексте)
+
+| Случай | ratio |
+|---|---|
+| Идеал (текст совпал) | 1.00 |
+| Пунктуация отличается | 1.00 |
+| Годная озвучка (цифры прописью vs «1-2-3») | 0.72 |
+| Каша/пение | 0.19 |
+| whisper ничего не распознал (пусто) | 0.00 |
+
+**Порог 0.6** уверенно разделяет годное (0.72+) от брака (0.19 и ниже).
+Нормализация: `lower()` + убрать пунктуацию + схлопнуть пробелы.
 
 ### Калибровка порога (difflib.SequenceMatcher.ratio на нормализованном тексте)
 
@@ -77,8 +113,12 @@ ref-кадров).
 
 ### Компоненты (новые файлы, по образцу qa_judge)
 
-- **`stt_client.py`** — обёртка faster-whisper: `transcribe(audio_path) -> str | None`.
-  Ленивая загрузка модели (один инстанс на процесс). Graceful: сбой → `None`.
+- **`stt_client.py`** — гибридный STT: `transcribe(audio_path) -> str | None`.
+  Пробует faster-whisper (ленивая загрузка модели, один инстанс на процесс); при
+  недоступности whisper-компонента (ImportError / модель не грузится / исключение
+  инференса) → фолбэк на OpenRouter `google/gemini-2.5-flash` через
+  chat/completions (`input_audio` base64). Оба недоступны → `None`. Graceful на
+  каждом шаге.
 - **`audio_qa.py`** — судья: `judge_voice(audio_path, expected_text, *, transcribe,
   threshold) -> dict`. Нормализует оба текста, `difflib.ratio` →
   `{"score": float, "verdict": "ok"|"reject", "transcript": str}`. STT-функция
@@ -133,12 +173,15 @@ WHISPER_MODEL = "small"            # faster-whisper: баланс качеств
 WHISPER_DEVICE = "cpu"             # VPS без GPU
 WHISPER_COMPUTE = "int8"           # квантизация под CPU
 WHISPER_LANGUAGE = "ru"            # язык распознавания (= TTS_LANGUAGE)
+AUDIO_QA_STT_FALLBACK_MODEL = "google/gemini-2.5-flash"  # OpenRouter-фолбэк при недоступности whisper
 ```
 
 ## Обработка ошибок (CLAUDE.md)
 
 - whisper недоступен/упал (модель не загрузилась, битый mp3, исключение) →
-  `transcribe` возвращает `None`, `judge_voice` трактует как `ok` (graceful).
+  `transcribe` пробует OpenRouter-фолбэк; оба недоступны → `None`, `judge_voice`
+  трактует как `ok` (graceful).
+- OpenRouter-фолбэк (сеть) — в `try-except`; 403/timeout (ТСПУ волной) → `None`.
 - `voice_N.mp3` отсутствует (сцена упала на TTS, path=None) → пропускаем.
 - сцена без dialogue → пропускаем.
 - `logger.warning` на каждом сбое (канон qa_judge).
@@ -156,13 +199,19 @@ WHISPER_LANGUAGE = "ru"            # язык распознавания (= TTS_
 6. `test_disabled_passthrough` — `AUDIO_QA_ENABLED=False` → passthrough.
 7. `test_scene_without_dialogue_skipped` / `test_missing_voice_path_skipped`.
 
+**`stt_client` гибрид (мок обоих каналов):**
+8. `test_whisper_used_when_available` — whisper вернул текст → фолбэк не зовётся.
+9. `test_fallback_to_openrouter_when_whisper_unavailable` — whisper бросил
+   ImportError/исключение → зовётся OpenRouter, вернулся его текст.
+10. `test_both_unavailable_returns_none` — whisper и OpenRouter упали → `None`.
+
 **Правка `generate_voices_node`:**
-8. `test_voices_retry_only_marked_indices` — `audio_retry_indices=[2]` → TTS
-   зовётся только для сцены 2, остальные voice сохранены.
+11. `test_voices_retry_only_marked_indices` — `audio_retry_indices=[2]` → TTS
+    зовётся только для сцены 2, остальные voice сохранены.
 
 **Граф:**
-9. `test_route_after_audio_qa` — непустой retry → `generate_voices`, пустой →
-   `ensure_ref_frames`.
+12. `test_route_after_audio_qa` — непустой retry → `generate_voices`, пустой →
+    `ensure_ref_frames`.
 
 **Live smoke** (не в pytest, как probe voice): реальный faster-whisper на годном
 mp3 → ratio высокий; проверяет, что модель грузится и распознаёт русский.
@@ -174,6 +223,15 @@ mp3 → ratio высокий; проверяет, что модель грузи
 - Только: новый блок конфига + новые поля state + новые файлы
   (`stt_client.py`, `audio_qa.py`) + правка `generate_voices_node` / графа + тесты.
 
+## Порядок мержа (ВАЖНО)
+
+**Аудио-QA мержится ПЕРВЫМ; multi-line-диалоги (ветка, меняющая формат
+`dialogue`) адаптируются под него.** Обе ветки правят `generate_voices_node` и
+структуру `sc.dialogue` — если сначала влить multi-line, аудио-QA придётся
+переписывать под новый формат реплики. Аудио-QA работает с текущим строковым
+`sc.dialogue`; multi-line-ветка, вливаясь после, учтёт `audio_retry_indices` и
+собирает `expected_text` для сверки из своих строк диалога.
+
 ## Инфраструктура (для деплоя, действие Михаила)
 
 faster-whisper требует установки в образ:
@@ -181,10 +239,14 @@ faster-whisper требует установки в образ:
 - Модель `small` предзагрузить при сборке образа (иначе первый прогон качает
   ~484МБ с HF в рантайме). Кладётся в кэш образа; в рантайме грузится с диска
   за ~1-2с. Конкретика — в плане реализации (Dockerfile).
+- **RAM VPS 4ГБ — впритык** (см. «Вес модели»). При OOM: либо гибрид уводит на
+  OpenRouter-фолбэк автоматически, либо понизить `WHISPER_MODEL="base"` в конфиге.
+- OpenRouter-фолбэк доп. инфры НЕ требует — использует существующие
+  `OPENROUTER_API_KEY` / `OPENROUTER_BASE_URL` (CF-прокси) из прод-`.env`.
 
 ## Критерий успеха
 
-- Все 9 pytest-тестов зелёные (инъекция STT, без сети).
+- Все 12 pytest-тестов зелёные (инъекция STT, без сети).
 - Live smoke: faster-whisper распознаёт русский годный mp3, ratio ≥ 0.6.
 - `audio_qa` в графе между `generate_voices` и `ensure_ref_frames`, петля retry
   замыкается на `generate_voices`.
