@@ -56,6 +56,11 @@ VOICE_CAST: dict[str, list[str]] = {
 # не ломает ни мужских, ни женских персонажей)
 VOICE_FALLBACK = "River"
 
+# Единый бренд-голос AI-ассистента для закадровых реплик (voice-over). Имя из
+# выверенного каталога ElevenLabs v3 (probe 2026-07-10), НЕ hex-id (иначе 422).
+# Adam — глубокий, зрелый мужской, читается «системно».
+ASSISTANT_VOICE_ID = "Adam"
+
 # Suno: ОТДЕЛЬНЫЙ эндпоинт /api/v1/generate (НЕ jobs/createTask), нужен callBackUrl
 # (см. media_clients.generate_music_suno). model=V4, результат в sunoData[].audioUrl.
 SUNO_MODEL = "V4"

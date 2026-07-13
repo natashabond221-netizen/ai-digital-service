@@ -348,3 +348,10 @@ def test_voices_fallback_when_no_voice_id(monkeypatch):
     asyncio.run(mn.generate_voices_node(_gstate(brief=brief, niche="sto"), client=client))
     voice = client.create_and_wait.call_args.kwargs["input"]["dialogue"][0]["voice"]
     assert voice == mc.VOICE_FALLBACK
+
+
+def test_assistant_voice_id_is_catalog_name():
+    # бренд-голос ассистента — ИМЯ из выверенного каталога, НЕ hex-id (иначе 422)
+    all_names = {n for names in mc.VOICE_CAST.values() for n in names}
+    all_names.add(mc.VOICE_FALLBACK)
+    assert mc.ASSISTANT_VOICE_ID in all_names
