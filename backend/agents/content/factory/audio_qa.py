@@ -37,7 +37,7 @@ def judge_voice(
 
     Args:
         audio_path: путь к voice_N.mp3.
-        expected_text: исходная реплика сцены (sc.dialogue).
+        expected_text: исходный текст реплики сцены (Line.text).
         transcribe: STT-функция audio_path → текст|None (инъекция).
         threshold: ratio ниже → reject.
 
