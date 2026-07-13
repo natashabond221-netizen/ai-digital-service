@@ -80,6 +80,9 @@ def transcribe(
 ) -> str | None:
     """Гибридное распознавание: whisper → OpenRouter-фолбэк → None. Graceful.
 
+    При cfg.WHISPER_ENABLED=False whisper НЕ вызывается вовсе (иначе он потянет
+    модель с недоступного HF и повиснет по таймауту на РФ-VPS) — сразу фолбэк.
+
     Args:
         audio_path: путь к mp3.
         whisper: основной STT-канал (инъекция для тестов).
@@ -88,10 +91,11 @@ def transcribe(
     Returns:
         Распознанный текст, либо None если оба канала недоступны.
     """
-    try:
-        return whisper(audio_path)
-    except Exception as e:  # noqa: BLE001 — whisper недоступен → фолбэк
-        logger.warning("stt whisper недоступен ({}), пробую OpenRouter-фолбэк", e)
+    if cfg.WHISPER_ENABLED:
+        try:
+            return whisper(audio_path)
+        except Exception as e:  # noqa: BLE001 — whisper недоступен → фолбэк
+            logger.warning("stt whisper недоступен ({}), пробую OpenRouter-фолбэк", e)
     try:
         return fallback(audio_path)
     except Exception as e:  # noqa: BLE001 — оба канала мертвы → graceful None

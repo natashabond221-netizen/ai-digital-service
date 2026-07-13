@@ -32,6 +32,7 @@ def test_audio_qa_config_defaults():
     assert cfg.AUDIO_QA_THRESHOLD == 0.6
     assert cfg.AUDIO_QA_RETRY_BUDGET == 3
     assert cfg.AUDIO_QA_MAX_ATTEMPTS_PER_SCENE == 2
+    assert cfg.WHISPER_ENABLED is False          # РФ-VPS: whisper выкл, аудио-QA на OpenRouter
     assert cfg.WHISPER_MODEL == "small"
     assert cfg.WHISPER_LANGUAGE == "ru"
     assert cfg.AUDIO_QA_STT_FALLBACK_MODEL == "google/gemini-2.5-flash"

@@ -36,13 +36,12 @@ WORKDIR /app
 COPY backend/requirements.txt /app/backend/requirements.txt
 RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 
-# Предзагрузка faster-whisper small в образ (аудио-QA). Качается один раз при
-# сборке; в рантайме грузится с диска (~1-2с), без сети — важно на РФ-VPS (ТСПУ).
-# HF_HOME=/opt/hf-cache задан ДО предзагрузки и ДО создания юзера app, поэтому
-# кэш кладётся вне /root и /home/app — build-time (root) и рантайм (USER app,
-# см. ниже) резолвят один и тот же путь через unset наследуемый ENV.
+# Аудио-QA STT: whisper выключен флагом WHISPER_ENABLED=False (РФ-VPS, HF режется
+# ТСПУ → предзагрузка модели висла по таймауту и морозила сборку ~40 мин). Аудио-QA
+# идёт на OpenRouter-фолбэк. HF_HOME оставлен на будущее (безвреден): если whisper
+# вернут при GPU/HF-доступе, кэш ляжет вне /root и /home/app — общий путь для
+# build-time (root) и рантайма (USER app, см. ниже).
 ENV HF_HOME=/opt/hf-cache
-RUN python3 -c "from faster_whisper import WhisperModel; WhisperModel('small', device='cpu', compute_type='int8')"
 
 # Код приложения и alembic для миграций.
 COPY backend/ /app/backend/
@@ -58,7 +57,7 @@ COPY scripts/ /app/scripts/
 RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --home-dir /home/app --create-home --shell /sbin/nologin app \
     && mkdir -p /app/outputs/sow /app/logs \
-    && chown -R app:app /app /home/app /opt/hf-cache
+    && chown -R app:app /app /home/app
 
 USER app
 

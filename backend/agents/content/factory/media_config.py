@@ -99,6 +99,7 @@ AUDIO_QA_ENABLED = True              # мастер-выключатель; Fals
 AUDIO_QA_THRESHOLD = 0.6             # difflib ratio < порога → брак → retry голоса
 AUDIO_QA_RETRY_BUDGET = 3            # глобальный лимит перегенераций голоса на ролик
 AUDIO_QA_MAX_ATTEMPTS_PER_SCENE = 2  # лимит попыток на одну сцену
+WHISPER_ENABLED = False              # РФ-VPS: HF недоступен (ТСПУ) → whisper выкл, аудио-QA идёт на OpenRouter-фолбэк. True вернуть при GPU/HF-доступе.
 WHISPER_MODEL = "small"              # faster-whisper: баланс качество/размер (~484МБ)
 WHISPER_DEVICE = "cpu"               # VPS без GPU
 WHISPER_COMPUTE = "int8"             # квантизация под CPU
