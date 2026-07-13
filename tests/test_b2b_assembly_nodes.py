@@ -119,3 +119,16 @@ def test_persist_draft_video_status_failed_when_no_final(monkeypatch):
                  scene_videos=[{"index": 0, "path": None, "status": "failed", "muted": True}])
     out = an.persist_draft_node(st, session_factory=_factory())
     assert out["draft_id"]      # черновик создаётся даже при провале (на ревью)
+
+
+def test_voiceover_events_collects_offscreen_lines():
+    # scene_voices: сцена 0 с закадровой репликой и on_screen-репликой
+    scene_voices = [{"index": 0, "lines": [
+        {"role": "assistant", "on_screen": False, "path": "vo0.mp3"},
+        {"role": "клиент", "on_screen": True, "path": "v0_1.mp3"},
+    ]}]
+    survived = [{"index": 0, "path": "scene0.mp4"}]
+    scene_starts = [0.0]
+    events = an._voiceover_events(scene_voices, survived, scene_starts)
+    # только закадровая идёт в overlay, с offset начала сцены
+    assert events == [("vo0.mp3", 0.0)]

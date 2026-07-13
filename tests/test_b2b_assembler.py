@@ -93,3 +93,19 @@ def test_build_ass_escapes_special_chars():
     # перевод строки внутри реплики заменён на ASS-перенос \N (не голый \n, ломающий Dialogue)
     dialogue_lines = [l for l in ass.splitlines() if l.startswith("Dialogue:")]
     assert len(dialogue_lines) == 1  # реплика осталась ОДНОЙ строкой Dialogue
+
+
+def test_voiceover_mix_delays_each_line_by_offset():
+    cmd = asm.build_voiceover_mix_cmd(
+        "concat.mp4", [("vo0.mp3", 0.0), ("vo1.mp3", 1.5)], "out.mp4")
+    joined = " ".join(cmd)
+    assert "adelay=0|0" in joined       # первая реплика с начала
+    assert "adelay=1500|1500" in joined  # вторая — через 1.5с
+    assert "amix" in joined              # смешение с дорожкой видео
+    assert cmd[0] == "ffmpeg"
+
+
+def test_voiceover_mix_empty_is_passthrough_or_copy():
+    # нет закадровых реплик — команда не падает (пустой список даёт copy видео)
+    cmd = asm.build_voiceover_mix_cmd("concat.mp4", [], "out.mp4")
+    assert "concat.mp4" in cmd

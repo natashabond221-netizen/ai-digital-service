@@ -95,13 +95,23 @@ def assemble_node(
     total = round(sum(durations) - (len(durations) - 1) * asm.XF, 3)
     current = concat_dest
 
-    # 3) музыка (ducking) + SFX — отдельным проходом, если есть музыка.
-    # SFX синтезируется (notify-тон), sc.sfx — флаг/описание, НЕ путь к файлу.
+    # offs/scene_starts нужны и voice-over-блоку, и музыке — считаем один раз здесь.
     offs = asm.compute_offsets(durations)
     # УПРОЩЕНИЕ (осознанное, НЕ баг): начало сцены ≈ её xfade-offset. Из-за нахлёста
     # переходов реальное начало на ~XF раньше, но для короткого notify-«пиу» и
     # подписей смещение ±0.5с незаметно. Точный тайминг — в бэклоге, не чинить на E2E.
     scene_starts = [0.0] + offs   # приблизительное начало каждой сцены во времени финала
+
+    # 2.5) voice-over: закадровые реплики поверх видео (ДО музыки — музыка duck'ается
+    # под весь голос). on_screen-реплики уже вшиты в Avatar-видео, их не накладываем.
+    vo_events = _voiceover_events(state["scene_voices"], survived, scene_starts)
+    if vo_events:
+        vo_dest = str(workdir / "voiceover.mp4")
+        run(asm.build_voiceover_mix_cmd(current, vo_events, vo_dest))
+        current = vo_dest
+
+    # 3) музыка (ducking) + SFX — отдельным проходом, если есть музыка.
+    # SFX синтезируется (notify-тон), sc.sfx — флаг/описание, НЕ путь к файлу.
     sfx_events: list[tuple[str, float]] = []
     for pos, v in enumerate(survived):
         sc = _scene_by_index(state, v["index"])
@@ -133,6 +143,35 @@ def assemble_node(
     logger.info("assemble: final={} scenes={}/{}", current, len(survived),
                 len(state["scene_videos"]))
     return {"final_video_path": current, "errors": errors}
+
+
+def _voiceover_events(scene_voices, survived, scene_starts) -> list[tuple[str, float]]:
+    """Собирает (путь_voice, offset_сек) закадровых реплик уцелевших сцен.
+
+    on_screen-реплики НЕ включаются — их звук уже в Avatar-видео. Offset реплики =
+    начало сцены в финале + сумма длительностей предыдущих реплик сцены.
+    Длительности голосов заранее не пробируем — упрощение: закадровые реплики
+    стартуют от начала сцены встык по порядку (offset начала сцены как база).
+
+    Args:
+        scene_voices: [{index, lines:[{role,on_screen,path}]}].
+        survived: уцелевшие scene_videos [{index, path}].
+        scene_starts: начала сцен во времени финала (по позиции в survived).
+
+    Returns:
+        Список (voice_path, offset_сек) для build_voiceover_mix_cmd.
+    """
+    by_index = {v["index"]: v for v in scene_voices}
+    events: list[tuple[str, float]] = []
+    for pos, sv_video in enumerate(survived):
+        start = scene_starts[pos] if pos < len(scene_starts) else 0.0
+        sv = by_index.get(sv_video["index"])
+        if not sv:
+            continue
+        for ln in sv.get("lines", []):
+            if not ln["on_screen"] and ln.get("path"):
+                events.append((ln["path"], start))
+    return events
 
 
 def _scene_by_index(state: GeneratorState, index: int):

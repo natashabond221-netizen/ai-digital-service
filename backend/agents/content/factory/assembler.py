@@ -243,6 +243,47 @@ def build_music_overlay_cmd(
     ]
 
 
+def build_voiceover_mix_cmd(
+    video: str, vo_events: list[tuple[str, float]], dest: str,
+) -> list[str]:
+    """Накладывает закадровые (voice-over) реплики поверх собранного видео.
+
+    Голос — основная смысловая дорожка, НЕ приглушается (в отличие от музыки).
+    Каждая реплика задерживается на свой offset (adelay) и подмешивается к
+    исходному звуку видео (amix, duration=longest — хвост голоса не обрезается).
+
+    Args:
+        video: склеенное видео+звук Avatar-сцен (из build_concat_cmd).
+        vo_events: список (путь_voice, offset_сек) закадровых реплик.
+        dest: финальный mp4.
+
+    Returns:
+        Список аргументов ffmpeg. Пустой vo_events → простое копирование видео.
+    """
+    if not vo_events:
+        return ["ffmpeg", "-y", "-i", video, "-c", "copy",
+                "-movflags", "+faststart", dest]
+    inputs: list[str] = ["-i", video]
+    for path, _ in vo_events:
+        inputs += ["-i", path]
+    parts: list[str] = []
+    mix_labels = ["[0:a]"]
+    for i, (_, off) in enumerate(vo_events):
+        ms = int(off * 1000)
+        idx = 1 + i  # голоса идут после видео(0)
+        parts.append(f"[{idx}:a]adelay={ms}|{ms}[vo{i}]")
+        mix_labels.append(f"[vo{i}]")
+    parts.append("".join(mix_labels)
+                 + f"amix=inputs={len(mix_labels)}:duration=longest:normalize=0[aout]")
+    return [
+        "ffmpeg", "-y", *inputs,
+        "-filter_complex", "; ".join(parts),
+        "-map", "0:v", "-map", "[aout]",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        "-movflags", "+faststart", dest,
+    ]
+
+
 def _escape_ass(text: str) -> str:
     r"""Экранирует ASS-спецсимволы в текст реплики.
 
