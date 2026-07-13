@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class HeroProfile(BaseModel):
@@ -34,6 +34,26 @@ class HeroProfile(BaseModel):
     ref_image_path: str | None = None
 
 
+ASSISTANT_ROLE = "assistant"
+"""Служебная роль закадрового AI-ассистента (voice-over бренд-голосом)."""
+
+
+class Line(BaseModel):
+    """Одна реплика сцены — кто, что и в кадре ли говорящий.
+
+    Attributes:
+        role: роль говорящего. Для on_screen обязана быть в cast_in_scene сцены;
+            для закадрового AI-ассистента — служебная ASSISTANT_ROLE.
+        text: текст реплики (RU) для TTS.
+        on_screen: True — говорящий в кадре (Kling Avatar, липсинк, голос по его
+            полу из каста); False — закадровый голос (voice-over поверх видео).
+    """
+
+    role: str
+    text: str
+    on_screen: bool = True
+
+
 class Scene(BaseModel):
     """Одна сцена раскадровки (~2-3 сек).
 
@@ -43,7 +63,8 @@ class Scene(BaseModel):
         motion: движение камеры/объекта.
         shot_type: масштаб плана (крупный | средний | общий).
         duration_sec: длительность для монтажёра.
-        dialogue: реплика героя для липсинка (None — без речи).
+        lines: реплики сцены (новый формат). See _migrate_legacy_dialogue для
+            автоматического преобразования старого dialogue.
         subtitle_ru: русская подпись; рисуется только при subtitles_enabled.
         sfx: звук/эффект (None — тишина/только реплика).
         cast_in_scene: роли персонажей каста в кадре этой сцены.
@@ -58,13 +79,36 @@ class Scene(BaseModel):
     motion: str
     shot_type: str
     duration_sec: float = Field(gt=0)
-    dialogue: str | None = None
+    lines: list[Line] = Field(default_factory=list)
     subtitle_ru: str = ""
     sfx: str | None = None
     cast_in_scene: list[str] = Field(default_factory=list)
     continuity_from_prev: bool = False
     last_frame_desc: str = ""
     sung_on_screen: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_dialogue(cls, data):
+        """Graceful-чтение старого формата: dialogue → одна Line.
+
+        Старые storyboard в БД (JSONB) несут dialogue. Если lines не заданы, а
+        dialogue есть — конвертируем: непустой каст → человек в кадре (on_screen);
+        пустой каст → закадровый ассистент (согласовано с валидатором).
+        """
+        if not isinstance(data, dict):
+            return data
+        if data.get("lines"):
+            return data
+        dialogue = data.get("dialogue")
+        if not dialogue:
+            return data
+        cast = data.get("cast_in_scene") or []
+        if cast:
+            data["lines"] = [{"role": cast[0], "text": dialogue, "on_screen": True}]
+        else:
+            data["lines"] = [{"role": ASSISTANT_ROLE, "text": dialogue, "on_screen": False}]
+        return data
 
 
 class VideoBrief(BaseModel):
