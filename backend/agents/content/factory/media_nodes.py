@@ -193,7 +193,7 @@ async def generate_scene_frames_node(state: GeneratorState, *, client) -> dict:
         if _on_screen_line(sc) is None:
             frames.append({"index": sc.index, "path": None})
             continue
-        role = sc.cast_in_scene[0] if sc.cast_in_scene else None
+        role = _on_screen_line(sc).role  # кадр — под ГОВОРЯЩЕГО в кадре (не первого в касте)
         ref = ref_frames.get(role) if role else None
         try:
             # Nano Pro image-to-image: промпт ОБЯЗАН требовать сохранение лица

@@ -438,3 +438,23 @@ def test_assistant_line_uses_brand_voice(monkeypatch):
     lns = out["scene_voices"][0]["lines"]
     assert lns[0]["on_screen"] is False and lns[0]["role"] == ASSISTANT_ROLE
     assert lns[1]["on_screen"] is True
+
+
+def test_scene_frame_picked_by_speaker_not_first_in_cast(monkeypatch):
+    # в кадре двое: [девушка, мастер]; говорит мастер. Reference-кадр — мастера,
+    # НЕ девушки (первой в cast_in_scene) — иначе Kling Avatar анимирует не то
+    # лицо под голос/липсинк говорящего (ревью Task 6).
+    girl = HeroProfile(name="Аня", appearance="x" * 30, voice_desc="v", role="девушка")
+    master = HeroProfile(name="Пётр", appearance="x" * 30, voice_desc="v", role="мастер")
+    lines = [Line(role="мастер", text="Готово", on_screen=True)]
+    brief = _brief_one_scene(lines, [girl, master])
+    brief.scenes[0].cast_in_scene = ["девушка", "мастер"]
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/frame.png", "t-f")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/ref.png"))
+    ref_frames = {"девушка": "passport_g.png", "мастер": "passport_m.png"}
+    asyncio.run(mn.generate_scene_frames_node(
+        _gstate(brief=brief, ref_frames=ref_frames), client=client))
+    uploaded_ref = mn.upload_file.call_args.args[0]
+    assert uploaded_ref == "passport_m.png"  # референс мастера, не девушки
