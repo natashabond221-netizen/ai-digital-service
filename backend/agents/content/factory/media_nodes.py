@@ -15,6 +15,7 @@ from loguru import logger
 from sqlalchemy import select
 
 from backend.agents.content.factory import assembler as asm
+from backend.agents.content.factory import audio_qa
 from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory import qa_judge
 from backend.agents.content.factory.ffmpeg_util import extract_last_frame
@@ -479,6 +480,65 @@ async def qa_scene_node(
 def _route_after_qa(state: GeneratorState) -> str:
     """Развилка после QA: есть что перегенерить → generate_videos, иначе music."""
     return "generate_videos" if state.get("retry_indices") else "generate_music"
+
+
+async def audio_qa_node(state: GeneratorState, *, judge=audio_qa.judge_voice) -> dict:
+    """Аудио-QA озвучки: STT-сверка voice_N.mp3 с репликой → retry брака.
+
+    Только сцены с dialogue и готовым voice-path. При AUDIO_QA_ENABLED=False —
+    passthrough. Graceful: judge трактует недоступность STT как ok.
+
+    Args:
+        state: GeneratorState.
+        judge: инъектируемый судья озвучки (тест подменяет).
+
+    Returns:
+        dict с audio_scores, audio_scene_attempts, audio_qa_budget,
+        audio_retry_indices, errors.
+    """
+    errors = list(state["errors"])
+    if not cfg.AUDIO_QA_ENABLED:
+        return {"audio_retry_indices": [], "errors": errors}
+
+    brief = state["brief"]
+    scores = list(state.get("audio_scores") or [])
+    attempts = dict(state.get("audio_scene_attempts") or {})
+    budget = state.get("audio_qa_budget", cfg.AUDIO_QA_RETRY_BUDGET)
+    voices = {v["index"]: v for v in state["scene_voices"]}
+    reject_pending: list[int] = []
+
+    for sc in brief.scenes:
+        if not sc.dialogue:
+            continue
+        v = voices.get(sc.index)
+        if not v or not v.get("path"):
+            continue  # TTS упал ранее — нечего проверять
+        verdict = judge(v["path"], sc.dialogue, threshold=cfg.AUDIO_QA_THRESHOLD)
+        attempt = attempts.get(sc.index, 0)
+        scores.append({"index": sc.index, "take": attempt, "score": verdict["score"],
+                       "verdict": verdict["verdict"], "transcript": verdict["transcript"],
+                       "expected": sc.dialogue, "path": v["path"]})
+        if verdict["verdict"] == "reject":
+            can_retry = budget > 0 and attempt + 1 < cfg.AUDIO_QA_MAX_ATTEMPTS_PER_SCENE
+            if can_retry:
+                reject_pending.append(sc.index)
+                attempts[sc.index] = attempt + 1
+                budget -= 1
+            else:
+                errors.append(
+                    f"audio_qa[{sc.index}]: озвучка принята после {attempt+1} попыток "
+                    f"(score={verdict['score']:.2f} < порог {cfg.AUDIO_QA_THRESHOLD})")
+
+    return {
+        "audio_scores": scores, "audio_scene_attempts": attempts,
+        "audio_qa_budget": budget, "audio_retry_indices": reject_pending,
+        "errors": errors,
+    }
+
+
+def _route_after_audio_qa(state: GeneratorState) -> str:
+    """Развилка после аудио-QA: есть брак → перегенерить голоса, иначе — дальше."""
+    return "generate_voices" if state.get("audio_retry_indices") else "ensure_ref_frames"
 
 
 async def generate_music_node(state: GeneratorState) -> dict:

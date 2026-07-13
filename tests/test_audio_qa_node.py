@@ -1,0 +1,110 @@
+import asyncio
+from backend.agents.content.factory import media_nodes as mn
+from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
+
+
+def _brief(scenes):
+    hero = HeroProfile(name="Мастер", role="мастер", gender="male", age="adult",
+                       appearance="a", voice_desc="d", voice_id="Adam")
+    return VideoBrief(niche="sto", topic="ТО", hero=hero, world="W",
+                      style_preset="cinematic", cast=[hero], scenes=scenes)
+
+
+def _scene(index, dialogue=None):
+    return Scene(index=index, visual_desc="v", motion="m", shot_type="общий",
+                 duration_sec=2.0, dialogue=dialogue, cast_in_scene=["мастер"])
+
+
+def _state(brief, scene_voices, budget=3, scores=None, attempts=None):
+    return {
+        "storyboard_id": "sb", "niche": "test", "topic": "", "video_provider": "veo",
+        "subtitles_enabled": False, "aspect_ratio": "9:16", "mode": "sales_reels",
+        "brief": brief, "scene_prompts": [], "scene_voices": scene_voices,
+        "ref_frames": {}, "scene_frames": [], "scene_videos": [], "music_path": None,
+        "final_video_path": None, "draft_id": None, "errors": [],
+        "scene_scores": [], "qa_retry_budget": 4, "retry_indices": [], "scene_attempts": {},
+        "audio_scores": scores or [], "audio_qa_budget": budget,
+        "audio_retry_indices": [], "audio_scene_attempts": attempts or {},
+    }
+
+
+def _judge(verdict, score=0.5):
+    def j(audio_path, expected_text, **kw):
+        return {"score": score, "verdict": verdict, "transcript": "x"}
+    return j
+
+
+def test_mismatch_marks_scene_for_retry():
+    brief = _brief([_scene(0, dialogue="Привет мир")])
+    state = _state(brief, [{"index": 0, "path": "voice_0.mp3"}])
+    out = asyncio.run(mn.audio_qa_node(state, judge=_judge("reject", 0.2)))
+    assert 0 in out["audio_retry_indices"]
+    assert out["audio_qa_budget"] == 2
+    assert out["audio_scene_attempts"][0] == 1
+    assert mn._route_after_audio_qa({**state, **out}) == "generate_voices"
+
+
+def test_match_passes():
+    brief = _brief([_scene(0, dialogue="Привет мир")])
+    state = _state(brief, [{"index": 0, "path": "voice_0.mp3"}])
+    out = asyncio.run(mn.audio_qa_node(state, judge=_judge("ok", 0.9)))
+    assert out["audio_retry_indices"] == []
+    assert mn._route_after_audio_qa({**state, **out}) == "ensure_ref_frames"
+
+
+def test_stt_unavailable_passthrough():
+    # judge вернул ok со score=порог (STT None внутри judge_voice) → не блокируем
+    brief = _brief([_scene(0, dialogue="Привет мир")])
+    state = _state(brief, [{"index": 0, "path": "voice_0.mp3"}])
+    out = asyncio.run(mn.audio_qa_node(state, judge=_judge("ok", 0.6)))
+    assert out["audio_retry_indices"] == []
+
+
+def test_budget_exhausted_accepts_with_audit():
+    brief = _brief([_scene(0, dialogue="Привет мир")])
+    state = _state(brief, [{"index": 0, "path": "voice_0.mp3"}], budget=0)
+    out = asyncio.run(mn.audio_qa_node(state, judge=_judge("reject", 0.1)))
+    assert out["audio_retry_indices"] == []                  # бюджета нет
+    assert any("audio_qa[0]" in e for e in out["errors"])    # аудит-запись
+
+
+def test_max_attempts_per_scene():
+    brief = _brief([_scene(0, dialogue="Привет мир")])
+    state = _state(brief, [{"index": 0, "path": "voice_0.mp3"}],
+                   budget=3, attempts={0: 1})   # уже была 1 попытка (макс 2)
+    out = asyncio.run(mn.audio_qa_node(state, judge=_judge("reject", 0.1)))
+    assert out["audio_retry_indices"] == []                  # 1+1 == MAX → не ретраим
+    assert any("audio_qa[0]" in e for e in out["errors"])
+
+
+def test_disabled_passthrough(monkeypatch):
+    monkeypatch.setattr(mn.cfg, "AUDIO_QA_ENABLED", False)
+    brief = _brief([_scene(0, dialogue="Привет мир")])
+    state = _state(brief, [{"index": 0, "path": "voice_0.mp3"}])
+    out = asyncio.run(mn.audio_qa_node(state))
+    assert out.get("audio_retry_indices", []) == []
+    assert mn._route_after_audio_qa({**state, **out}) == "ensure_ref_frames"
+
+
+def test_scene_without_dialogue_skipped():
+    called = {"n": 0}
+    def j(audio_path, expected_text, **kw):
+        called["n"] += 1
+        return {"score": 0.1, "verdict": "reject", "transcript": "x"}
+    brief = _brief([_scene(0, dialogue=None)])
+    state = _state(brief, [{"index": 0, "path": None}])
+    out = asyncio.run(mn.audio_qa_node(state, judge=j))
+    assert called["n"] == 0                                  # судью не звали
+    assert out["audio_retry_indices"] == []
+
+
+def test_missing_voice_path_skipped():
+    called = {"n": 0}
+    def j(audio_path, expected_text, **kw):
+        called["n"] += 1
+        return {"score": 0.1, "verdict": "reject", "transcript": "x"}
+    brief = _brief([_scene(0, dialogue="Привет")])
+    state = _state(brief, [{"index": 0, "path": None}])      # TTS упал ранее
+    out = asyncio.run(mn.audio_qa_node(state, judge=j))
+    assert called["n"] == 0
+    assert out["audio_retry_indices"] == []
