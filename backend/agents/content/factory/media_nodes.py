@@ -23,6 +23,7 @@ from backend.agents.content.factory.media_clients import (
     generate_music_suno, upload_file,
 )
 from backend.agents.content.factory.media_state import GeneratorState
+from backend.agents.content.factory.schemas import ASSISTANT_ROLE
 from backend.agents.content.factory.storyboard_repo import load_approved
 from backend.db.models import ContentHero
 from backend.db.session import get_session
@@ -74,48 +75,53 @@ def load_storyboard_node(
 
 
 async def generate_voices_node(state: GeneratorState, *, client) -> dict:
-    """Озвучка реплик (TTS). Первым из медиа: голос — вход Kling Avatar.
+    """Озвучка реплик сцен (TTS). Первым из медиа: голос — вход Kling Avatar.
 
-    Только сцены с dialogue. Graceful: сбой сцены → path=None, errors+.
+    Каждая реплика (Line) озвучивается своим голосом: закадровый ассистент —
+    ASSISTANT_VOICE_ID, остальные — по роли из каста. Graceful построчно.
+    Retry по индексу сцены (audio_retry_indices): перегенерим все реплики сцены.
 
     Args:
-        state: стейт (brief со сценами).
+        state: стейт (brief со сценами, audio_retry_indices).
         client: KieClient (или совместимый TTS-клиент).
 
     Returns:
-        dict со scene_voices [{index, path|None}] и errors.
+        dict со scene_voices [{index, lines: [{role, on_screen, path|None}]}] и errors.
     """
     brief = state["brief"]
     errors = list(state["errors"])
     voices: list[dict] = []
     retry_set = set(state.get("audio_retry_indices") or [])
     prev_voices = {v["index"]: v for v in state.get("scene_voices", [])}
+    by_role = {h.role: h for h in brief.cast}
     for sc in brief.scenes:
         if retry_set and sc.index not in retry_set:
-            voices.append(prev_voices.get(sc.index, {"index": sc.index, "path": None}))
+            voices.append(prev_voices.get(sc.index, {"index": sc.index, "lines": []}))
             continue
-        if not sc.dialogue:
-            voices.append({"index": sc.index, "path": None})
-            continue
-        try:
-            # голос по говорящему сцены (cast_in_scene[0]); fallback — нейтральный из каста
-            role = sc.cast_in_scene[0] if sc.cast_in_scene else None
-            speaker = next((h for h in brief.cast if h.role == role), None)
-            voice = speaker.voice_id if (speaker and speaker.voice_id) else cfg.VOICE_FALLBACK
-            # ElevenLabs text-to-dialogue-v3: input = dialogue-МАССИВ + язык
-            # (доказано R&D; {"text","voice"} даёт 422)
-            url, _ = await client.create_and_wait(
-                model=cfg.TTS_MODEL,
-                input={"dialogue": [{"text": sc.dialogue, "voice": voice}],
-                       "language_code": cfg.TTS_LANGUAGE},
-                max_wait=cfg.VOICE_MAX_WAIT, poll_interval=cfg.VOICE_POLL)
-            dest = cfg.MEDIA_DIR / state["niche"] / f"voice_{sc.index}.mp3"
-            await _download(url, dest)
-            voices.append({"index": sc.index, "path": str(dest)})
-        except Exception as e:  # noqa: BLE001 — graceful по дизайну
-            logger.warning("voice scene {} failed: {}", sc.index, e)
-            errors.append(f"voice[{sc.index}]: {e}")
-            voices.append({"index": sc.index, "path": None})
+        line_results: list[dict] = []
+        for li, ln in enumerate(sc.lines):
+            if ln.role == ASSISTANT_ROLE:
+                voice = cfg.ASSISTANT_VOICE_ID
+            else:
+                hero = by_role.get(ln.role)
+                voice = hero.voice_id if (hero and hero.voice_id) else cfg.VOICE_FALLBACK
+            try:
+                # ElevenLabs text-to-dialogue-v3: input = dialogue-МАССИВ + язык
+                # (доказано R&D; {"text","voice"} даёт 422)
+                url, _ = await client.create_and_wait(
+                    model=cfg.TTS_MODEL,
+                    input={"dialogue": [{"text": ln.text, "voice": voice}],
+                           "language_code": cfg.TTS_LANGUAGE},
+                    max_wait=cfg.VOICE_MAX_WAIT, poll_interval=cfg.VOICE_POLL)
+                dest = cfg.MEDIA_DIR / state["niche"] / f"voice_{sc.index}_{li}.mp3"
+                await _download(url, dest)
+                path = str(dest)
+            except Exception as e:  # noqa: BLE001 — graceful по дизайну
+                logger.warning("voice scene {} line {} failed: {}", sc.index, li, e)
+                errors.append(f"voice[{sc.index}.{li}]: {e}")
+                path = None
+            line_results.append({"role": ln.role, "on_screen": ln.on_screen, "path": path})
+        voices.append({"index": sc.index, "lines": line_results})
     return {"scene_voices": voices, "errors": errors}
 
 

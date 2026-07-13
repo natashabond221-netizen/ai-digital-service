@@ -7,7 +7,9 @@ import pytest
 from backend.agents.content.factory import media_config as mc
 from backend.agents.content.factory import media_nodes as mn
 from backend.agents.content.factory.media_state import GeneratorState
-from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
+from backend.agents.content.factory.schemas import (
+    ASSISTANT_ROLE, HeroProfile, Line, Scene, VideoBrief,
+)
 from backend.agents.content.factory import ffmpeg_util
 
 
@@ -113,8 +115,8 @@ def test_generate_voices_only_dialogue_scenes(monkeypatch):
     client.create_and_wait.return_value = ("http://x/voice.mp3", "task-v")
     monkeypatch.setattr(mn, "_download", AsyncMock())
     out = asyncio.run(mn.generate_voices_node(_gstate(brief=brief), client=client))
-    voiced = [v for v in out["scene_voices"] if v["path"]]
-    assert len(voiced) == 1 and voiced[0]["index"] == 0  # только сцена с dialogue
+    voiced = [sc for sc in out["scene_voices"] if sc["lines"] and sc["lines"][0]["path"]]
+    assert len(voiced) == 1 and voiced[0]["index"] == 0  # только сцена с dialogue → lines
     assert client.create_and_wait.call_count == 1
 
 
@@ -123,7 +125,7 @@ def test_generate_voices_graceful_on_failure(monkeypatch):
     client = AsyncMock()
     client.create_and_wait.side_effect = RuntimeError("tts down")
     out = asyncio.run(mn.generate_voices_node(_gstate(brief=brief), client=client))
-    assert out["scene_voices"][0]["path"] is None
+    assert out["scene_voices"][0]["lines"][0]["path"] is None
     assert any("voice" in e.lower() for e in out["errors"])
 
 
@@ -355,3 +357,63 @@ def test_assistant_voice_id_is_catalog_name():
     all_names = {n for names in mc.VOICE_CAST.values() for n in names}
     all_names.add(mc.VOICE_FALLBACK)
     assert mc.ASSISTANT_VOICE_ID in all_names
+
+
+class _FakeTTS:
+    """Фейковый KieClient: запоминает voice каждого вызова, отдаёт фиктивный url."""
+    def __init__(self):
+        self.calls = []
+
+    async def create_and_wait(self, *, model, input, max_wait, poll_interval):
+        voice = input["dialogue"][0]["voice"]
+        self.calls.append(voice)
+        return (f"http://x/{voice}.mp3", "task")
+
+
+def _brief_one_scene(lines, cast):
+    hero = cast[0]
+    sc = Scene(index=0, visual_desc="v", motion="m", shot_type="средний",
+               duration_sec=2.0, cast_in_scene=[h.role for h in cast if h.role != ASSISTANT_ROLE],
+               lines=lines)
+    return VideoBrief(niche="auto", topic="t", hero=hero, world="w",
+                      style_preset="cinematic", cast=cast, scenes=[sc])
+
+
+def _state(brief):
+    return {"brief": brief, "niche": "auto", "errors": [],
+            "scene_voices": [], "audio_retry_indices": []}
+
+
+def test_voice_picked_by_speaker_not_first_in_cast(monkeypatch):
+    # в кадре двое; говорит мастер (второй). Голос — мастера, НЕ девушки (первой)
+    async def _no_download(url, dest):
+        return None
+    monkeypatch.setattr(mn, "_download", _no_download)
+    girl = HeroProfile(name="Аня", appearance="x" * 30, voice_desc="v", role="девушка", voice_id="Sarah")
+    master = HeroProfile(name="Пётр", appearance="x" * 30, voice_desc="v", role="мастер", voice_id="Adam")
+    lines = [Line(role="мастер", text="Готово", on_screen=True)]
+    brief = _brief_one_scene(lines, [girl, master])
+    brief.scenes[0].cast_in_scene = ["девушка", "мастер"]
+    client = _FakeTTS()
+    out = asyncio.run(mn.generate_voices_node(_state(brief), client=client))
+    assert client.calls == ["Adam"]  # голос мастера, не Sarah
+    scene = out["scene_voices"][0]
+    assert scene["index"] == 0
+    assert scene["lines"][0]["role"] == "мастер"
+    assert scene["lines"][0]["path"] is not None
+
+
+def test_assistant_line_uses_brand_voice(monkeypatch):
+    async def _no_download(url, dest):
+        return None
+    monkeypatch.setattr(mn, "_download", _no_download)
+    client = _FakeTTS()
+    client_person = HeroProfile(name="Аня", appearance="x" * 30, voice_desc="v", role="клиент", voice_id="Sarah")
+    lines = [Line(role=ASSISTANT_ROLE, text="Записал", on_screen=False),
+             Line(role="клиент", text="Спасибо", on_screen=True)]
+    brief = _brief_one_scene(lines, [client_person])
+    out = asyncio.run(mn.generate_voices_node(_state(brief), client=client))
+    assert client.calls == [mc.ASSISTANT_VOICE_ID, "Sarah"]
+    lns = out["scene_voices"][0]["lines"]
+    assert lns[0]["on_screen"] is False and lns[0]["role"] == ASSISTANT_ROLE
+    assert lns[1]["on_screen"] is True

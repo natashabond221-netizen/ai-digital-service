@@ -25,7 +25,7 @@ class GeneratorState(TypedDict):
 
     # наработанные ассеты
     scene_prompts: list[dict]
-    scene_voices: list[dict]  # [{index, path|None}] — сцены с dialogue
+    scene_voices: list[dict]  # [{index, lines:[{role,on_screen,path|None}]}] — по реплике
     ref_frames: dict  # role → путь к «паспортному» кадру
     scene_frames: list[dict]  # [{index, path|None}] — герой в обстановке
     scene_videos: list[dict]  # [{index, path|None, task_id, status, muted}]
