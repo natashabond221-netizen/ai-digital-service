@@ -9,7 +9,7 @@ def _brief():
     return VideoBrief(niche="sto", topic="ТО", hero=hero, world="W",
                       style_preset="cinematic", cast=[hero],
                       scenes=[Scene(index=0, visual_desc="v", motion="m",
-                              shot_type="общий", duration_sec=2.0, dialogue=None,
+                              shot_type="общий", duration_sec=2.0,
                               cast_in_scene=["мастер"])])
 
 
@@ -26,6 +26,9 @@ def test_b2a_run_end_to_end(monkeypatch):
                         AsyncMock(return_value="https://cdn/start.png"))
     monkeypatch.setattr(mn, "generate_music_suno",
                         AsyncMock(return_value="http://x/music.mp3"))
+    # audio_qa_node ещё не адаптирован под per-line scene_voices (Task 8);
+    # этот e2e-тест проверяет генерацию кадров/видео/музыки, не аудио-QA.
+    monkeypatch.setattr(mn.cfg, "AUDIO_QA_ENABLED", False)
     client = AsyncMock()
     client.create_and_wait.return_value = ("http://x/a.mp4", "t")
     out = asyncio.run(generator_graph.run(

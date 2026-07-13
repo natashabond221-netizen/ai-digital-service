@@ -23,7 +23,7 @@ from backend.agents.content.factory.media_clients import (
     generate_music_suno, upload_file,
 )
 from backend.agents.content.factory.media_state import GeneratorState
-from backend.agents.content.factory.schemas import ASSISTANT_ROLE
+from backend.agents.content.factory.schemas import ASSISTANT_ROLE, Line
 from backend.agents.content.factory.storyboard_repo import load_approved
 from backend.db.models import ContentHero
 from backend.db.session import get_session
@@ -176,7 +176,7 @@ async def generate_scene_frames_node(state: GeneratorState, *, client) -> dict:
     """Фото героя В ОБСТАНОВКЕ (Nano Pro) для говорящих сцен.
 
     Ключевое звено «дорогого» ролика: паспорт + промпт обстановки → герой в
-    сцене. Только сцены с dialogue. Graceful: сбой → path=None, errors+.
+    сцене. Только сцены с on_screen-репликой. Graceful: сбой → path=None, errors+.
 
     Args:
         state: стейт (brief, ref_frames).
@@ -190,7 +190,7 @@ async def generate_scene_frames_node(state: GeneratorState, *, client) -> dict:
     ref_frames = state["ref_frames"]
     frames: list[dict] = []
     for sc in brief.scenes:
-        if not sc.dialogue:
+        if _on_screen_line(sc) is None:
             frames.append({"index": sc.index, "path": None})
             continue
         role = sc.cast_in_scene[0] if sc.cast_in_scene else None
@@ -225,6 +225,17 @@ def _by_index(items: list[dict], index: int) -> dict | None:
     for it in items:
         if it["index"] == index:
             return it
+    return None
+
+
+def _on_screen_line(sc) -> Line | None:
+    """Возвращает единственную on_screen-реплику сцены (или None).
+
+    Инвариант валидатора гарантирует ≤1 такую реплику.
+    """
+    for ln in sc.lines:
+        if ln.on_screen:
+            return ln
     return None
 
 
@@ -319,8 +330,8 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
             if old and old.get("muted") and old.get("path"):
                 prev_silent_path = old["path"]
             continue
-        # sales_reels: говорит тот, у кого dialogue. music_clip: «говорит» = поёт в кадре.
-        talking = bool(sc.sung_on_screen) if is_music_clip else bool(sc.dialogue)
+        # sales_reels: говорит тот, у кого on_screen-реплика. music_clip: «говорит» = поёт в кадре.
+        talking = bool(sc.sung_on_screen) if is_music_clip else (_on_screen_line(sc) is not None)
         try:
             if talking:
                 frame = _by_index(state["scene_frames"], sc.index)
@@ -338,10 +349,12 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
                         state["music_path"], sung_offset, sc.duration_sec, seg))
                     audio_url = await upload_file(seg)
                 else:
-                    voice = _by_index(state["scene_voices"], sc.index)
-                    if not (voice and voice["path"]):
-                        raise RuntimeError("нет voice для avatar-сцены")
-                    audio_url = await upload_file(voice["path"])
+                    sv = _by_index(state["scene_voices"], sc.index) or {}
+                    on_line = next(
+                        (r for r in sv.get("lines", []) if r["on_screen"]), None)
+                    if not (on_line and on_line["path"]):
+                        raise RuntimeError("нет voice для on_screen-реплики avatar-сцены")
+                    audio_url = await upload_file(on_line["path"])
                 url, task_id = await client.create_and_wait(
                     model=cfg.KIE_AVATAR_MODEL,
                     input={"image_url": image_url, "audio_url": audio_url,

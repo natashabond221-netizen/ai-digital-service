@@ -67,6 +67,22 @@ def test_extract_last_frame_graceful_on_missing_file(tmp_path):
     assert out is None
 
 
+def test_on_screen_line_returns_the_single_speaker():
+    sc = Scene(index=0, visual_desc="v", motion="m", shot_type="средний",
+               duration_sec=2.0, cast_in_scene=["клиент"],
+               lines=[Line(role=ASSISTANT_ROLE, text="а", on_screen=False),
+                      Line(role="клиент", text="б", on_screen=True)])
+    ln = mn._on_screen_line(sc)
+    assert ln is not None and ln.role == "клиент"
+
+
+def test_on_screen_line_none_when_all_offscreen():
+    sc = Scene(index=0, visual_desc="v", motion="m", shot_type="средний",
+               duration_sec=2.0, cast_in_scene=[],
+               lines=[Line(role=ASSISTANT_ROLE, text="а", on_screen=False)])
+    assert mn._on_screen_line(sc) is None
+
+
 def _brief(scenes):
     hero = HeroProfile(name="И", appearance="a"*25, voice_desc="низкий", role="мастер")
     return VideoBrief(niche="sto", topic="ТО", hero=hero, world="W",
@@ -188,7 +204,8 @@ def test_videos_talking_uses_avatar(monkeypatch):
     monkeypatch.setattr(mn, "upload_file", AsyncMock(side_effect=[
         "https://cdn/f0.png", "https://cdn/voice0.mp3"]))
     st = _gstate(brief=brief, scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
-                 scene_voices=[{"index": 0, "path": "/tmp/voice0.mp3"}])
+                 scene_voices=[{"index": 0, "lines": [
+                     {"role": "мастер", "on_screen": True, "path": "/tmp/voice0.mp3"}]}])
     out = asyncio.run(mn.generate_videos_node(st, client=client))
     v0 = _index(out["scene_videos"], 0)
     assert v0["path"] and v0["muted"] is False   # avatar-клип со звуком
@@ -239,7 +256,8 @@ def test_videos_graceful_on_failure(monkeypatch):
     client.create_and_wait.side_effect = RuntimeError("kie 500")
     monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/x"))
     st = _gstate(brief=brief, scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
-                 scene_voices=[{"index": 0, "path": "/tmp/voice0.mp3"}])
+                 scene_voices=[{"index": 0, "lines": [
+                     {"role": "мастер", "on_screen": True, "path": "/tmp/voice0.mp3"}]}])
     out = asyncio.run(mn.generate_videos_node(st, client=client))
     v0 = _index(out["scene_videos"], 0)
     assert v0["path"] is None and v0["status"] == "failed"
@@ -280,11 +298,14 @@ def test_videos_no_continuity_across_class_boundary(monkeypatch):
                         lambda v, d: called.setdefault("hit", True))
     st = _gstate(brief=brief, video_provider="kling",
                  scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
-                 scene_voices=[{"index": 0, "path": "/tmp/v0.mp3"}],
+                 scene_voices=[{"index": 0, "lines": [
+                     {"role": "мастер", "on_screen": True, "path": "/tmp/v0.mp3"}]}],
                  scene_prompts=[
                      {"index": 0, "provider_prompt": "P0", "is_continuity": False},
                      {"index": 1, "provider_prompt": "P1", "is_continuity": True}])
-    asyncio.run(mn.generate_videos_node(st, client=client))
+    out = asyncio.run(mn.generate_videos_node(st, client=client))
+    v0 = _index(out["scene_videos"], 0)
+    assert v0["path"] and v0["status"] == "ok"  # avatar-сцена реально сгенерилась
     assert "hit" not in called  # avatar-сцена сбросила prev_silent_path
 
 

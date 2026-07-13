@@ -34,7 +34,7 @@ def _brief(n_scenes):
     # минимальный объект brief с немыми сценами
     from types import SimpleNamespace
     scenes = [SimpleNamespace(index=i, dialogue=None, sung_on_screen=None,
-                              motion="m", visual_desc="v", duration_sec=3.0)
+                              lines=[], motion="m", visual_desc="v", duration_sec=3.0)
               for i in range(n_scenes)]
     return SimpleNamespace(scenes=scenes, cast=[], style_preset="cinematic")
 
