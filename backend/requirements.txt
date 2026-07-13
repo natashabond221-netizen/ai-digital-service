@@ -41,3 +41,6 @@ loguru
 
 # Testing
 pytest
+
+# Audio QA (STT-сверка озвучки)
+faster-whisper==1.2.1

@@ -36,6 +36,10 @@ WORKDIR /app
 COPY backend/requirements.txt /app/backend/requirements.txt
 RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 
+# Предзагрузка faster-whisper small в образ (аудио-QA). Качается один раз при
+# сборке; в рантайме грузится с диска (~1-2с), без сети — важно на РФ-VPS (ТСПУ).
+RUN python3 -c "from faster_whisper import WhisperModel; WhisperModel('small', device='cpu', compute_type='int8')"
+
 # Код приложения и alembic для миграций.
 COPY backend/ /app/backend/
 COPY alembic/ /app/alembic/
