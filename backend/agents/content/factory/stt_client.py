@@ -8,7 +8,6 @@ gemini-2.5-flash через chat/completions (input_audio). Оба упали �
 from __future__ import annotations
 
 import base64
-import os
 from pathlib import Path
 
 import httpx
