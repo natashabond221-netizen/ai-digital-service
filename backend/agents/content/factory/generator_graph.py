@@ -1,5 +1,5 @@
-"""Граф B2a (генератор): load_storyboard → generate_voices → ensure_ref_frames
-→ generate_scene_frames → generate_videos → generate_music.
+"""Граф B2a (генератор): load_storyboard → generate_voices → audio_qa →
+ensure_ref_frames → generate_scene_frames → generate_videos → generate_music.
 
 Зависимости через functools.partial (патторн production_graph.py). KIE-клиент —
 через _load_kie_client (паттерн content/graph.py). Медиа НЕ монтируется — это
@@ -26,7 +26,7 @@ def _load_kie_client() -> KieClient:
 
 
 def _build_graph(*, client, session_factory):
-    """Собирает и компилирует граф B2a из 6 узлов.
+    """Собирает и компилирует граф B2a из 7 узлов.
 
     Args:
         client: KieClient (медиа-узлы).
