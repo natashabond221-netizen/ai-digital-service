@@ -507,18 +507,21 @@ def _route_after_qa(state: GeneratorState) -> str:
 
 
 async def audio_qa_node(state: GeneratorState, *, judge=audio_qa.judge_voice) -> dict:
-    """Аудио-QA озвучки: STT-сверка voice_N.mp3 с репликой → retry брака.
+    """Аудио-QA озвучки: STT-сверка каждой реплики (Line) сцены с voice-path.
 
-    Только сцены с dialogue и готовым voice-path. При AUDIO_QA_ENABLED=False —
-    passthrough. Graceful: judge трактует недоступность STT как ok.
+    Перебирает реплики сцены; сверяет по отдельности (per-line). Retry — по
+    индексу сцены: если хотя бы одна реплика забракована, вся сцена уходит в
+    reject_pending, budget/attempts инкрементируются ОДИН раз на сцену (не на
+    реплику). При AUDIO_QA_ENABLED=False — passthrough. Graceful: judge
+    трактует недоступность STT как ok.
 
     Args:
         state: GeneratorState.
         judge: инъектируемый судья озвучки (тест подменяет).
 
     Returns:
-        dict с audio_scores, audio_scene_attempts, audio_qa_budget,
-        audio_retry_indices, errors.
+        dict с audio_scores (per-line записи), audio_scene_attempts,
+        audio_qa_budget, audio_retry_indices, errors.
     """
     errors = list(state["errors"])
     if not cfg.AUDIO_QA_ENABLED:
@@ -532,26 +535,33 @@ async def audio_qa_node(state: GeneratorState, *, judge=audio_qa.judge_voice) ->
     reject_pending: list[int] = []
 
     for sc in brief.scenes:
-        if not sc.dialogue:
+        sv = voices.get(sc.index)
+        if not sv:
             continue
-        v = voices.get(sc.index)
-        if not v or not v.get("path"):
-            continue  # TTS упал ранее — нечего проверять
-        verdict = judge(v["path"], sc.dialogue, threshold=cfg.AUDIO_QA_THRESHOLD)
+        line_paths = sv.get("lines", [])
         attempt = attempts.get(sc.index, 0)
-        scores.append({"index": sc.index, "take": attempt, "score": verdict["score"],
-                       "verdict": verdict["verdict"], "transcript": verdict["transcript"],
-                       "expected": sc.dialogue, "path": v["path"]})
-        if verdict["verdict"] == "reject":
-            can_retry = budget > 0 and attempt + 1 < cfg.AUDIO_QA_MAX_ATTEMPTS_PER_SCENE
-            if can_retry:
-                reject_pending.append(sc.index)
-                attempts[sc.index] = attempt + 1
-                budget -= 1
-            else:
-                errors.append(
-                    f"audio_qa[{sc.index}]: озвучка принята после {attempt+1} попыток "
-                    f"(score={verdict['score']:.2f} < порог {cfg.AUDIO_QA_THRESHOLD})")
+        scene_flagged = False
+        for li, ln in enumerate(sc.lines):
+            rec = line_paths[li] if li < len(line_paths) else None
+            if not (rec and rec.get("path")):
+                continue  # TTS упал ранее — нечего проверять
+            verdict = judge(rec["path"], ln.text, threshold=cfg.AUDIO_QA_THRESHOLD)
+            scores.append({"index": sc.index, "line_idx": li, "take": attempt,
+                           "score": verdict["score"], "verdict": verdict["verdict"],
+                           "transcript": verdict["transcript"],
+                           "expected": ln.text, "path": rec["path"]})
+            if verdict["verdict"] == "reject" and not scene_flagged:
+                can_retry = budget > 0 and attempt + 1 < cfg.AUDIO_QA_MAX_ATTEMPTS_PER_SCENE
+                if can_retry:
+                    reject_pending.append(sc.index)
+                    attempts[sc.index] = attempt + 1
+                    budget -= 1
+                    scene_flagged = True
+                else:
+                    errors.append(
+                        f"audio_qa[{sc.index}.{li}]: озвучка принята после {attempt+1} "
+                        f"попыток (score={verdict['score']:.2f} < порог {cfg.AUDIO_QA_THRESHOLD})")
+                    scene_flagged = True
 
     return {
         "audio_scores": scores, "audio_scene_attempts": attempts,
