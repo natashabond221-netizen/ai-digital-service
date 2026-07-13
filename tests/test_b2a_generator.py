@@ -41,3 +41,9 @@ def test_b1_graph_registers_persist_storyboard():
     from backend.agents.content.factory import production_graph
     g = production_graph._build_graph(router=AsyncMock(), session_factory=MagicMock())
     assert "persist_storyboard" in g.nodes
+
+
+def test_route_after_audio_qa_retry_vs_forward():
+    from backend.agents.content.factory import media_nodes as mn
+    assert mn._route_after_audio_qa({"audio_retry_indices": [1]}) == "generate_voices"
+    assert mn._route_after_audio_qa({"audio_retry_indices": []}) == "ensure_ref_frames"

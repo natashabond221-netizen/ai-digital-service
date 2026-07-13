@@ -88,7 +88,12 @@ async def generate_voices_node(state: GeneratorState, *, client) -> dict:
     brief = state["brief"]
     errors = list(state["errors"])
     voices: list[dict] = []
+    retry_set = set(state.get("audio_retry_indices") or [])
+    prev_voices = {v["index"]: v for v in state.get("scene_voices", [])}
     for sc in brief.scenes:
+        if retry_set and sc.index not in retry_set:
+            voices.append(prev_voices.get(sc.index, {"index": sc.index, "path": None}))
+            continue
         if not sc.dialogue:
             voices.append({"index": sc.index, "path": None})
             continue

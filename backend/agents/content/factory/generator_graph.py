@@ -38,6 +38,7 @@ def _build_graph(*, client, session_factory):
     g = StateGraph(GeneratorState)
     g.add_node("load_storyboard", partial(nodes.load_storyboard_node, session_factory=session_factory))
     g.add_node("generate_voices", partial(nodes.generate_voices_node, client=client))
+    g.add_node("audio_qa", partial(nodes.audio_qa_node, judge=nodes.audio_qa.judge_voice))
     g.add_node("ensure_ref_frames", partial(nodes.ensure_ref_frames_node, client=client, session_factory=session_factory))
     g.add_node("generate_scene_frames", partial(nodes.generate_scene_frames_node, client=client))
     g.add_node("generate_videos", partial(nodes.generate_videos_node, client=client))
@@ -47,7 +48,10 @@ def _build_graph(*, client, session_factory):
     g.add_node("generate_music", nodes.generate_music_node)  # Suno внутри, без client
     g.set_entry_point("load_storyboard")
     g.add_edge("load_storyboard", "generate_voices")
-    g.add_edge("generate_voices", "ensure_ref_frames")
+    g.add_edge("generate_voices", "audio_qa")
+    g.add_conditional_edges("audio_qa", nodes._route_after_audio_qa,
+                            {"generate_voices": "generate_voices",
+                             "ensure_ref_frames": "ensure_ref_frames"})
     g.add_edge("ensure_ref_frames", "generate_scene_frames")
     g.add_edge("generate_scene_frames", "generate_videos")
     g.add_edge("generate_videos", "qa_scene")
@@ -86,6 +90,8 @@ async def run(
         "final_video_path": None, "draft_id": None, "errors": [],
         "scene_scores": [], "qa_retry_budget": cfg.QA_RETRY_BUDGET,
         "retry_indices": [], "scene_attempts": {},
+        "audio_scores": [], "audio_qa_budget": cfg.AUDIO_QA_RETRY_BUDGET,
+        "audio_retry_indices": [], "audio_scene_attempts": {},
     }
     return await compiled.ainvoke(initial)
 
@@ -104,6 +110,7 @@ def _build_full_graph(*, client, session_factory):
     # B2a
     g.add_node("load_storyboard", partial(nodes.load_storyboard_node, session_factory=session_factory))
     g.add_node("generate_voices", partial(nodes.generate_voices_node, client=client))
+    g.add_node("audio_qa", partial(nodes.audio_qa_node, judge=nodes.audio_qa.judge_voice))
     g.add_node("ensure_ref_frames", partial(nodes.ensure_ref_frames_node, client=client, session_factory=session_factory))
     g.add_node("generate_scene_frames", partial(nodes.generate_scene_frames_node, client=client))
     g.add_node("generate_videos", partial(nodes.generate_videos_node, client=client))
@@ -122,7 +129,10 @@ def _build_full_graph(*, client, session_factory):
     g.add_node("persist_draft", partial(bnodes.persist_draft_node, session_factory=session_factory))
     g.set_entry_point("load_storyboard")
     g.add_edge("load_storyboard", "generate_voices")
-    g.add_edge("generate_voices", "ensure_ref_frames")
+    g.add_edge("generate_voices", "audio_qa")
+    g.add_conditional_edges("audio_qa", nodes._route_after_audio_qa,
+                            {"generate_voices": "generate_voices",
+                             "ensure_ref_frames": "ensure_ref_frames"})
     g.add_edge("ensure_ref_frames", "generate_scene_frames")
     g.add_edge("generate_scene_frames", "generate_videos")
     g.add_edge("generate_videos", "qa_scene")
@@ -165,5 +175,7 @@ async def run_full(
         "final_video_path": None, "draft_id": None, "errors": [],
         "scene_scores": [], "qa_retry_budget": cfg.QA_RETRY_BUDGET,
         "retry_indices": [], "scene_attempts": {},
+        "audio_scores": [], "audio_qa_budget": cfg.AUDIO_QA_RETRY_BUDGET,
+        "audio_retry_indices": [], "audio_scene_attempts": {},
     }
     return await compiled.ainvoke(initial)

@@ -39,3 +39,9 @@ class GeneratorState(TypedDict):
     qa_retry_budget: int          # глобальный остаток перегенераций на ролик
     retry_indices: list[int]      # какие сцены перегенерировать (пусто → все)
     scene_attempts: dict[int, int]  # index → номер попытки
+
+    # Аудио-QA петля (STT-сверка озвучки)
+    audio_scores: list[dict]           # [{index, take, score, verdict, transcript, expected, path}]
+    audio_qa_budget: int               # остаток перегенераций голоса на ролик
+    audio_retry_indices: list[int]     # какие голоса перегенерить
+    audio_scene_attempts: dict[int, int]  # index → номер попытки голоса

@@ -1,4 +1,5 @@
 import asyncio
+from unittest.mock import AsyncMock
 from backend.agents.content.factory import media_nodes as mn
 from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
 
@@ -108,3 +109,17 @@ def test_missing_voice_path_skipped():
     out = asyncio.run(mn.audio_qa_node(state, judge=j))
     assert called["n"] == 0
     assert out["audio_retry_indices"] == []
+
+
+def test_voices_retry_only_marked_indices(monkeypatch):
+    brief = _brief([_scene(0, dialogue="Первая"), _scene(1, dialogue="Вторая")])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/voice.mp3", "t")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    state = _state(brief, [{"index": 0, "path": "voice_0.mp3"},
+                           {"index": 1, "path": "voice_1.mp3"}])
+    state["audio_retry_indices"] = [1]                 # перегенерить только сцену 1
+    out = asyncio.run(mn.generate_voices_node(state, client=client))
+    assert client.create_and_wait.call_count == 1      # только сцена 1
+    by_idx = {v["index"]: v for v in out["scene_voices"]}
+    assert by_idx[0]["path"] == "voice_0.mp3"          # сцена 0 сохранена как была
