@@ -252,6 +252,15 @@ def build_voiceover_mix_cmd(
     Каждая реплика задерживается на свой offset (adelay) и подмешивается к
     исходному звуку видео (amix, duration=longest — хвост голоса не обрезается).
 
+    Если голос длиннее видео, видео морозится на последнем кадре (tpad
+    stop_mode=clone) до конца голоса — иначе видео-поток обрывается раньше
+    звука, и хвост реплики звучит поверх чёрного/пустого экрана (freeze-tail,
+    обнаружено e2e-smoke). stop_duration=3600 — «с большим запасом» (клон на
+    час вперёд; без явной длительности tpad НЕ продлевает поток для -shortest,
+    проверено ffmpeg-прогоном), а -shortest на финале обрезает результат по
+    короткому потоку — теперь это аудио (amix), т.к. видео с tpad длиннее его
+    не ограничивает.
+
     Args:
         video: склеенное видео+звук Avatar-сцен (из build_concat_cmd).
         vo_events: список (путь_voice, offset_сек) закадровых реплик.
@@ -266,7 +275,7 @@ def build_voiceover_mix_cmd(
     inputs: list[str] = ["-i", video]
     for path, _ in vo_events:
         inputs += ["-i", path]
-    parts: list[str] = []
+    parts: list[str] = ["[0:v]tpad=stop_mode=clone:stop_duration=3600[vend]"]
     mix_labels = ["[0:a]"]
     for i, (_, off) in enumerate(vo_events):
         ms = int(off * 1000)
@@ -278,8 +287,9 @@ def build_voiceover_mix_cmd(
     return [
         "ffmpeg", "-y", *inputs,
         "-filter_complex", "; ".join(parts),
-        "-map", "0:v", "-map", "[aout]",
-        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        "-map", "[vend]", "-map", "[aout]", "-shortest",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+        "-c:a", "aac", "-b:a", "192k",
         "-movflags", "+faststart", dest,
     ]
 

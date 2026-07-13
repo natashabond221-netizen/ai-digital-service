@@ -105,6 +105,19 @@ def test_voiceover_mix_delays_each_line_by_offset():
     assert cmd[0] == "ffmpeg"
 
 
+def test_voiceover_mix_freezes_video_tail_until_voice_ends():
+    # freeze-tail (пункт 2): голос может быть длиннее видео — видео должно
+    # морозиться (tpad clone) до конца голоса, а не обрываться (-c:v copy).
+    cmd = asm.build_voiceover_mix_cmd(
+        "concat.mp4", [("vo0.mp3", 0.0)], "out.mp4")
+    joined = " ".join(cmd)
+    assert "tpad=stop_mode=clone:stop_duration=3600" in joined  # видео морозится с запасом
+    assert "-map" in cmd and "[vend]" in cmd  # финал берёт видео с выхода tpad, не copy
+    assert "-map" in cmd and "[aout]" in cmd  # аудио — из amix
+    assert "-shortest" in cmd                 # обрежет по короткому = аудио (видео теперь бесконечно)
+    assert "-c:v copy" not in joined          # видео больше не пробрасывается 1:1 (нужен re-encode под tpad)
+
+
 def test_voiceover_mix_empty_is_passthrough_or_copy():
     # нет закадровых реплик — команда не падает (пустой список даёт copy видео)
     cmd = asm.build_voiceover_mix_cmd("concat.mp4", [], "out.mp4")
