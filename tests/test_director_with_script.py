@@ -2,9 +2,19 @@
 import asyncio
 import json
 
-from backend.agents.content.factory.director_prompts import build_director_prompt
+from backend.agents.content.factory.director_prompts import (
+    DIRECTOR_SYSTEM_PROMPT,
+    build_director_prompt,
+)
 from backend.agents.content.factory.schemas import HeroProfile
 from backend.agents.content.factory.script_schemas import Beat, Script
+
+
+def test_system_prompt_describes_lines_not_dialogue():
+    p = DIRECTOR_SYSTEM_PROMPT
+    assert '"lines"' in p or "lines (" in p
+    assert "on_screen" in p
+    assert "assistant" in p  # закадровый ассистент упомянут
 
 
 def _cast():
