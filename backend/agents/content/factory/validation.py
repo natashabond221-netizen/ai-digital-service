@@ -6,7 +6,7 @@ LLM решает ЧТО снять, backend проверяет, что РАЗР�
 """
 from __future__ import annotations
 
-from backend.agents.content.factory.schemas import VideoBrief
+from backend.agents.content.factory.schemas import ASSISTANT_ROLE, VideoBrief
 
 MAX_SCENES = 8
 MAX_TOTAL_SEC = 60.0
@@ -40,6 +40,23 @@ def validate_brief(brief: VideoBrief, known_roles: set[str] | None = None) -> li
             errors.append("continuity_from_prev запрещён у первой сцены (стыковаться не с чем)")
         if sc.continuity_from_prev and pos > 0 and not scenes[pos - 1].last_frame_desc.strip():
             errors.append(f"сцена {pos}: continuity_from_prev=True, но у предыдущей пустой last_frame_desc")
+
+        on_screen = [ln for ln in sc.lines if ln.on_screen]
+        if len(on_screen) > 1:
+            errors.append(
+                f"сцена {pos}: более одной on_screen-реплики ({len(on_screen)}) — "
+                f"Kling Avatar делает липсинк только одному лицу")
+        for ln in sc.lines:
+            if ln.role == ASSISTANT_ROLE:
+                if ln.on_screen:
+                    errors.append(
+                        f"сцена {pos}: роль '{ASSISTANT_ROLE}' допустима только "
+                        f"закадром (on_screen=False)")
+                continue
+            if ln.on_screen and ln.role not in sc.cast_in_scene:
+                errors.append(
+                    f"сцена {pos}: on_screen-реплика роли '{ln.role}' отсутствует "
+                    f"в cast_in_scene {sc.cast_in_scene}")
 
     total = sum(sc.duration_sec for sc in scenes)
     if total > MAX_TOTAL_SEC:
