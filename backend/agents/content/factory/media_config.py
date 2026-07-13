@@ -88,3 +88,16 @@ QA_RETRY_BUDGET = 4            # глобальный лимит переген�
 QA_MAX_ATTEMPTS_PER_SCENE = 2  # лимит попыток на одну сцену
 QA_FRAMES_PER_SCENE = 3        # кадров на оценку (смещены к движению)
 QA_VISION_TASK = "vision"      # task_type роутера для судьи
+
+# ── Аудио-QA озвучки (STT-сверка до Kling Avatar) ──────────────────────
+AUDIO_QA_ENABLED = True              # мастер-выключатель; False → passthrough
+AUDIO_QA_THRESHOLD = 0.6             # difflib ratio < порога → брак → retry голоса
+AUDIO_QA_RETRY_BUDGET = 3            # глобальный лимит перегенераций голоса на ролик
+AUDIO_QA_MAX_ATTEMPTS_PER_SCENE = 2  # лимит попыток на одну сцену
+WHISPER_MODEL = "small"              # faster-whisper: баланс качество/размер (~484МБ)
+WHISPER_DEVICE = "cpu"               # VPS без GPU
+WHISPER_COMPUTE = "int8"             # квантизация под CPU
+WHISPER_LANGUAGE = "ru"              # язык распознавания (= TTS_LANGUAGE)
+# OpenRouter-фолбэк, когда whisper-компонент недоступен (probe 2026-07-11: audio
+# через chat/completions input_audio → 200, русский распознан)
+AUDIO_QA_STT_FALLBACK_MODEL = "google/gemini-2.5-flash"
