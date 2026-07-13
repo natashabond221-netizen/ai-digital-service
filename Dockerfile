@@ -38,6 +38,10 @@ RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 
 # Предзагрузка faster-whisper small в образ (аудио-QA). Качается один раз при
 # сборке; в рантайме грузится с диска (~1-2с), без сети — важно на РФ-VPS (ТСПУ).
+# HF_HOME=/opt/hf-cache задан ДО предзагрузки и ДО создания юзера app, поэтому
+# кэш кладётся вне /root и /home/app — build-time (root) и рантайм (USER app,
+# см. ниже) резолвят один и тот же путь через unset наследуемый ENV.
+ENV HF_HOME=/opt/hf-cache
 RUN python3 -c "from faster_whisper import WhisperModel; WhisperModel('small', device='cpu', compute_type='int8')"
 
 # Код приложения и alembic для миграций.
@@ -54,7 +58,7 @@ COPY scripts/ /app/scripts/
 RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --home-dir /home/app --create-home --shell /sbin/nologin app \
     && mkdir -p /app/outputs/sow /app/logs \
-    && chown -R app:app /app /home/app
+    && chown -R app:app /app /home/app /opt/hf-cache
 
 USER app
 
