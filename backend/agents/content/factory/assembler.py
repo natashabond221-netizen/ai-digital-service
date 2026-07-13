@@ -12,6 +12,8 @@
 """
 from __future__ import annotations
 
+import subprocess
+
 XF = 0.5    # длительность xfade/acrossfade перехода, сек
 PAD = 0.6   # стоп-кадр+тишина в конце каждой сцены, сек
 
@@ -243,8 +245,32 @@ def build_music_overlay_cmd(
     ]
 
 
+def _probe_duration(path: str) -> float:
+    """Длительность файла через ffprobe (сек). Graceful: сбой/пусто → 0.0.
+
+    Ноль (не бесконечность) при битом ffprobe — сознательно: неизвестная
+    длительность не должна раздувать freeze/финал. Голос с длительностью 0
+    просто не продлевает видео.
+
+    Args:
+        path: путь к медиафайлу.
+
+    Returns:
+        Длительность в секундах, либо 0.0 при любой ошибке/пустом выводе.
+    """
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", path],
+            check=True, capture_output=True, text=True, timeout=30)
+        return float(out.stdout.strip())
+    except (subprocess.SubprocessError, ValueError):
+        return 0.0
+
+
 def build_voiceover_mix_cmd(
     video: str, vo_events: list[tuple[str, float]], dest: str,
+    *, probe=_probe_duration,
 ) -> list[str]:
     """Накладывает закадровые (voice-over) реплики поверх собранного видео.
 
@@ -252,19 +278,20 @@ def build_voiceover_mix_cmd(
     Каждая реплика задерживается на свой offset (adelay) и подмешивается к
     исходному звуку видео (amix, duration=longest — хвост голоса не обрезается).
 
-    Если голос длиннее видео, видео морозится на последнем кадре (tpad
-    stop_mode=clone) до конца голоса — иначе видео-поток обрывается раньше
-    звука, и хвост реплики звучит поверх чёрного/пустого экрана (freeze-tail,
-    обнаружено e2e-smoke). stop_duration=3600 — «с большим запасом» (клон на
-    час вперёд; без явной длительности tpad НЕ продлевает поток для -shortest,
-    проверено ffmpeg-прогоном), а -shortest на финале обрезает результат по
-    короткому потоку — теперь это аудио (amix), т.к. видео с tpad длиннее его
-    не ограничивает.
+    Если конец последней реплики выходит за длину видео, видео морозится на
+    последнем кадре (tpad stop_mode=clone) РОВНО на нехватку freeze =
+    max(0, конец_голоса − длина_видео) — иначе хвост реплики звучит поверх
+    чёрного экрана. Длина финала задаётся явно (-t) как max(длина_видео,
+    конец_голоса); прежний хардкод stop_duration=3600 + опора на -shortest давал
+    часовой чёрный ролик (прод 2026-07-13: -map [vend]=3600с, amix duration=
+    longest тянул аудио, -shortest не обрезал). Если голоса влезают в видео,
+    tpad не добавляется вовсе.
 
     Args:
         video: склеенное видео+звук Avatar-сцен (из build_concat_cmd).
         vo_events: список (путь_voice, offset_сек) закадровых реплик.
         dest: финальный mp4.
+        probe: инъектируемый ffprobe-длительности (тесты подменяют).
 
     Returns:
         Список аргументов ffmpeg. Пустой vo_events → простое копирование видео.
@@ -272,10 +299,22 @@ def build_voiceover_mix_cmd(
     if not vo_events:
         return ["ffmpeg", "-y", "-i", video, "-c", "copy",
                 "-movflags", "+faststart", dest]
+    video_len = probe(video)
+    # конец последней реплики = max(offset + длительность голоса); битый голос → 0
+    voice_end = max(off + probe(path) for path, off in vo_events)
+    freeze = max(0.0, voice_end - video_len)
+    total = max(video_len, voice_end)
+
     inputs: list[str] = ["-i", video]
     for path, _ in vo_events:
         inputs += ["-i", path]
-    parts: list[str] = ["[0:v]tpad=stop_mode=clone:stop_duration=3600[vend]"]
+
+    parts: list[str] = []
+    if freeze > 0:
+        parts.append(f"[0:v]tpad=stop_mode=clone:stop_duration={freeze}[vend]")
+        vmap = "[vend]"
+    else:
+        vmap = "0:v"   # голоса влезают — видео без заморозки
     mix_labels = ["[0:a]"]
     for i, (_, off) in enumerate(vo_events):
         ms = int(off * 1000)
@@ -287,7 +326,7 @@ def build_voiceover_mix_cmd(
     return [
         "ffmpeg", "-y", *inputs,
         "-filter_complex", "; ".join(parts),
-        "-map", "[vend]", "-map", "[aout]", "-shortest",
+        "-map", vmap, "-map", "[aout]", "-t", str(total),
         "-c:v", "libx264", "-preset", "medium", "-crf", "20",
         "-c:a", "aac", "-b:a", "192k",
         "-movflags", "+faststart", dest,

@@ -1,3 +1,8 @@
+import shutil
+import subprocess
+
+import pytest
+
 from backend.agents.content.factory import assembler as asm
 
 
@@ -105,20 +110,80 @@ def test_voiceover_mix_delays_each_line_by_offset():
     assert cmd[0] == "ffmpeg"
 
 
-def test_voiceover_mix_freezes_video_tail_until_voice_ends():
-    # freeze-tail (пункт 2): голос может быть длиннее видео — видео должно
-    # морозиться (tpad clone) до конца голоса, а не обрываться (-c:v copy).
+def test_voiceover_mix_freezes_video_by_exact_shortfall_not_3600():
+    # freeze-tail (баг прода 2026-07-13): голос длиннее видео → tpad морозит РОВНО
+    # на нехватку (~2с), НЕ на 3600. Иначе -map [vend]=3600с, amix тянет за собой,
+    # -shortest не спасает → финал = час.
+    # video=5с, голос от offset=0 длится 7с → конец голоса=7с, freeze=2с.
+    probe = {"concat.mp4": 5.0, "vo0.mp3": 7.0}
     cmd = asm.build_voiceover_mix_cmd(
-        "concat.mp4", [("vo0.mp3", 0.0)], "out.mp4")
+        "concat.mp4", [("vo0.mp3", 0.0)], "out.mp4", probe=lambda p: probe[p])
     joined = " ".join(cmd)
-    assert "tpad=stop_mode=clone:stop_duration=3600" in joined  # видео морозится с запасом
-    assert "-map" in cmd and "[vend]" in cmd  # финал берёт видео с выхода tpad, не copy
-    assert "-map" in cmd and "[aout]" in cmd  # аудио — из amix
-    assert "-shortest" in cmd                 # обрежет по короткому = аудио (видео теперь бесконечно)
-    assert "-c:v copy" not in joined          # видео больше не пробрасывается 1:1 (нужен re-encode под tpad)
+    assert "stop_duration=3600" not in joined         # НЕ час
+    assert "tpad=stop_mode=clone:stop_duration=2.0" in joined  # ровно нехватка
+    assert "-map" in cmd and "[vend]" in cmd          # видео с выхода tpad
+    assert "-map" in cmd and "[aout]" in cmd          # аудио из amix
+    assert "-t 7.0" in joined                          # длина задана явно = конец голоса
+    assert "-c:v copy" not in joined                   # re-encode под tpad
+
+
+def test_voiceover_mix_no_freeze_when_voice_fits():
+    # голос короче видео → tpad не нужен вовсе, длина = длина видео.
+    # video=10с, голос от offset=1с длится 3с → конец голоса=4с < 10с.
+    probe = {"concat.mp4": 10.0, "vo0.mp3": 3.0}
+    cmd = asm.build_voiceover_mix_cmd(
+        "concat.mp4", [("vo0.mp3", 1.0)], "out.mp4", probe=lambda p: probe[p])
+    joined = " ".join(cmd)
+    assert "tpad" not in joined                         # нет заморозки
+    assert "-map" in cmd and "0:v" in cmd               # видео берётся напрямую
+    assert "-t 10.0" in joined                          # длина = длина видео
+
+
+def test_voiceover_mix_broken_probe_is_zero_not_infinity():
+    # ffprobe вернул пусто/упал → длительность 0, не бесконечность и не 3600.
+    # video=5с, голос «битый» (probe→0) от offset=0 → конец голоса=0 < 5 → freeze=0.
+    def probe(p):
+        return 5.0 if p == "concat.mp4" else 0.0
+    cmd = asm.build_voiceover_mix_cmd(
+        "concat.mp4", [("vo0.mp3", 0.0)], "out.mp4", probe=probe)
+    joined = " ".join(cmd)
+    assert "3600" not in joined
+    assert "tpad" not in joined                         # голос «пуст» → морозить нечего
+    assert "-t 5.0" in joined
 
 
 def test_voiceover_mix_empty_is_passthrough_or_copy():
     # нет закадровых реплик — команда не падает (пустой список даёт copy видео)
     cmd = asm.build_voiceover_mix_cmd("concat.mp4", [], "out.mp4")
     assert "concat.mp4" in cmd
+
+
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")),
+                    reason="нужны ffmpeg/ffprobe")
+def test_voiceover_mix_real_duration_is_max_not_hour(tmp_path):
+    # e2e-репро прод-бага: короткое видео (3с) + короткий голос (5с) → финал ≈5с
+    # (max), а НЕ 3600. Реальный прогон ffmpeg + ffprobe длительности.
+    video = str(tmp_path / "v.mp4")
+    voice = str(tmp_path / "vo.mp3")
+    out = str(tmp_path / "out.mp4")
+    # 3с видео со звуковой дорожкой (нужна для amix [0:a])
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x240:d=3",
+         "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "3",
+         "-c:v", "libx264", "-c:a", "aac", "-shortest", video],
+        check=True, capture_output=True, timeout=120)
+    # 5с голоса
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=5",
+         "-t", "5", voice],
+        check=True, capture_output=True, timeout=120)
+
+    cmd = asm.build_voiceover_mix_cmd(video, [(voice, 0.0)], out)
+    subprocess.run(cmd, check=True, capture_output=True, timeout=120)
+
+    dur = float(subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", out],
+        check=True, capture_output=True, text=True, timeout=30).stdout.strip())
+    assert dur == pytest.approx(5.0, abs=0.5)   # max(3, 5), НЕ час
+    assert dur < 60                              # железно: не 3600
