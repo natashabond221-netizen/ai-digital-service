@@ -31,6 +31,14 @@
 **Interfaces:**
 - Produces: `schemas.NARRATOR_ROLE: str = "narrator"`; `media_config.NARRATOR_VOICE_ID: str`; `media_config.OUTRO_ENABLED: bool`; `media_config.OUTRO_EMBLEM_PATH: Path`; `media_config.OUTRO_DURATION_SEC: float`.
 
+- [ ] **Step 0: Зафиксировать baseline красных ДО любой правки**
+
+Run: `pytest tests/ -q 2>&1 | tail -20`
+Записать точный список FAILED в блокнот сессии. Ожидаемые пре-существующие (память
+`project_openrouter_providers_done_20260714`): `test_video_max_wait_from_env`,
+`test_voice_cast_groups_and_fallback`, 2× `test_reengage_run_once`. Если список иной —
+зафиксировать фактический. Task 8 Step 6 сверяет «ноль НОВЫХ падений» именно с этим baseline.
+
 - [ ] **Step 1: Write the failing test**
 
 ```python
@@ -238,12 +246,20 @@ def test_director_prompt_narrator_one_line():
     assert "narrator" in p or "рассказчик" in p
     # бюджет длины фрагмента (H1): явное ограничение слов на сцену
     assert "слов" in p and ("12" in p or "14" in p)
+
+
+def test_director_prompt_few_shot_is_narrator_not_dialogue():
+    # C1: few-shot пример НЕ должен быть диалоговым (role:мастер + cast_in_scene:[мастер]),
+    # иначе LLM копирует его сильнее инструкции → генерит role:мастер → narrator-инвариант
+    # (Task 8) бракует → цикл перегенераций, жжём кредиты. Пример обязан быть narrator.
+    assert '"role": "мастер"' not in DIRECTOR_SYSTEM_PROMPT
+    assert '"role": "narrator"' in DIRECTOR_SYSTEM_PROMPT
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `pytest tests/test_director_with_script.py::test_director_prompt_narrator_one_line -v`
-Expected: FAIL — текущий промпт про role из труппы/assistant, без narrator и без бюджета слов.
+Run: `pytest tests/test_director_with_script.py -k "narrator_one_line or few_shot_is_narrator" -v`
+Expected: FAIL — текущий промпт про role из труппы/assistant без narrator/бюджета; few-shot пример (строки 41-47) несёт `"role": "мастер"`.
 
 - [ ] **Step 3: Write minimal implementation**
 
@@ -255,6 +271,20 @@ Expected: FAIL — текущий промпт про role из труппы/ass
     "весь ролик ведёт единый голос-рассказчик ЗАКАДРОМ (не персонажи, не диалог). "
     "Реплика нарратора КОРОТКАЯ — ~12-14 слов, чтобы уложиться в длину видеосцены "
     "(~5с) и голос не уехал в следующую сцену. Немая сцена — lines: [];\n"
+```
+
+**C1 — заменить few-shot пример валидной сцены (строки 41-47) на narrator-сцену** (иначе
+диалоговый пример перебивает инструкцию):
+
+```python
+    "Пример одной валидной сцены:\n"
+    "{\"index\": 0, \"visual_desc\": \"владелец за прилавком не успевает отвечать на телефон\", "
+    "\"motion\": \"медленный наезд камеры\", \"shot_type\": \"средний\", "
+    "\"duration_sec\": 5.0, \"cast_in_scene\": [], "
+    "\"lines\": [{\"role\": \"narrator\", \"text\": \"Заявки теряются, пока вы заняты делом\"}], "
+    "\"subtitle_ru\": \"Заявки теряются\", "
+    "\"sfx\": null, \"continuity_from_prev\": false, \"last_frame_desc\": \"телефон продолжает звонить\"}\n"
+    "Верни ТОЛЬКО JSON без пояснений."
 ```
 
 В `build_director_prompt` (после строки 100, в финальной инструкции) добавить:
@@ -413,6 +443,8 @@ def test_build_outro_cmd_args():
     assert "outro.mp4" == cmd[-1]
     # своего fade нет — переход даёт xfade concat
     assert "fade=" not in joined
+    # H1: длительность задана и в anullsrc (конечный аудиовход для -shortest)
+    assert "anullsrc=r=48000:cl=stereo:d=3.5" in joined
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -460,9 +492,12 @@ def build_outro_cmd(emblem_png: str, dur: float, aspect_ratio: str = "9:16",
     Returns:
         Список аргументов ffmpeg (без запуска).
     """
+    # H1: длительность задана И в anullsrc (d={dur}), И через -t → -shortest опирается
+    # на КОНЕЧНЫЙ аудиовход, не только на -t; убирает хрупкость «1 кадр / зависание»
+    # при -loop 1 (бесконечная картинка) + бесконечный anullsrc.
     return [
         "ffmpeg", "-y", "-loop", "1", "-i", emblem_png,
-        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+        "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={dur}",
         "-t", str(dur),
         "-vf", norm_target(aspect_ratio),
         "-map", "0:v", "-map", "1:a", "-shortest",
@@ -697,10 +732,15 @@ def test_narrator_brief_rejects_non_narrator_role():
 
 
 def test_music_clip_invariant_unchanged():
-    # регресс: music_clip-ветка не задета narrator-логикой
+    # регресс: music_clip-ветка не задета narrator-логикой. Бриф, который при
+    # is_narrator=True упал бы (роль не narrator), при is_music_clip=True НЕ должен
+    # падать ПО NARRATOR-ПРИЧИНЕ (инварианты не пересеклись).
     brief = _brief([Line(role="assistant", text="a", on_screen=False)])
-    # is_music_clip прежний путь — narrator-инвариант не применяется
-    assert isinstance(validate_brief(brief, is_music_clip=True), list)
+    errs = validate_brief(brief, is_music_clip=True)
+    assert not any("narrator" in e.lower() or "нарратив" in e.lower() for e in errs)
+    # тот же бриф под is_narrator=True — падает по narrator-причине (контроль)
+    errs_n = validate_brief(brief, is_narrator=True)
+    assert any("narrator" in e.lower() or "нарратив" in e.lower() for e in errs_n)
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -719,7 +759,11 @@ def validate_brief(
 ) -> list[str]:
 ```
 
-Импортировать `NARRATOR_ROLE` (строка 9, рядом с `ASSISTANT_ROLE`). В цикле по сценам (после music_clip-блока, ~строка 68, ВНУТРИ `for pos, sc`) добавить:
+Импортировать `NARRATOR_ROLE` (строка 9, рядом с `ASSISTANT_ROLE`). **M1 — точка вставки:**
+внутри ПЕРВОГО цикла `for pos, sc in enumerate(scenes)` (строки 43-67), сразу ПОСЛЕ
+закрытия блока `if is_music_clip:` (после строки 67), с ТЕМ ЖЕ отступом, что `if is_music_clip`.
+НЕ на «строке 68» буквально — это пустая строка уже ВНЕ цикла (за ней `total = sum(...)` на 69),
+вставка там даст `NameError` (`sc`/`pos` вне скоупа). Добавить:
 
 ```python
         if is_narrator:
@@ -752,31 +796,159 @@ def validate_brief(
 Run: `pytest tests/test_narrator_validation.py -v`
 Expected: PASS (4 теста).
 
-- [ ] **Step 6: Полный сьют — регрессии**
+- [ ] **Step 6: Baseline красных ДО старта + полный сьют**
+
+**Baseline фиксируется в Task 1 Step 0** (см. ниже) — точный список пре-существующих красных
+записан ДО первой правки. Здесь сравниваем с ним.
 
 Run: `pytest tests/ -q`
-Expected: PASS кроме известных пре-существующих фейлов (`test_video_max_wait_from_env`, `test_voice_cast_groups_and_fallback`, 2× `test_reengage_run_once`). Ноль НОВЫХ падений. Особое внимание: `test_b2b_*`, `test_screenwriter_*`, `test_director_*`, music_clip-тесты.
+Expected: ноль НОВЫХ падений против baseline. Особое внимание: `test_b2b_*`, `test_screenwriter_*`,
+`test_director_*`, music_clip-тесты.
 
-- [ ] **Step 7: SMOKE на реальном ffmpeg (docker-образ backend или VPS — libass)**
+- [ ] **Step 7: SMOKE как КОД — `scripts/e2e_narrator_smoke.py` (C2)**
 
-Собрать нарратив-бриф (1 голос, 3-4 narrator-сцены), прогнать `assemble_node` на реальном ffmpeg. Проверить глазами/ffprobe:
-- реплики встык (voice-over offset последователен);
-- субтитры — короткими фразами, синхронны голосу;
-- **аутро в конце: эмблема — последний кадр, переход через xfade (не резкий cut);**
-- **музыка звучит на аутро (не обрывается), субтитров в окне аутро НЕТ;**
-- финал не «часовой» (freeze-tail работает).
+Юнит-тесты гоняют `fake_run` (ffmpeg НЕ запускается) → грабли монтажа (-shortest режет аутро,
+xfade рвётся на muted-эмблеме, музыкальный atrim не дотягивается, freeze-tail даёт часовой ролик)
+юнитами НЕ ловятся. Существующий `e2e_assembly_smoke.py` — только `build_norm_cmd`/`build_concat_cmd`
+на 2 клипах, НЕ вызывает `assemble_node`. Нужен отдельный smoke, который гоняет РЕАЛЬНЫЙ
+`assemble_node` на настоящем ffmpeg и проверяет финал ffprobe-АССЕРТАМИ (не «глазами»).
 
-Команда (в контейнере backend):
-```bash
-docker compose -f docker-compose.prod.yml exec backend python3 -u scripts/e2e_assembly_smoke.py
+Создать `scripts/e2e_narrator_smoke.py`:
+
+```python
+"""E2E-smoke формата «закадр-нарратив»: реальный assemble_node на ffmpeg + ffprobe-ассерты.
+
+Ловит грабли монтажа, невидимые юнитам (fake_run): аутро срезано -shortest, xfade на
+muted-эмблеме, обрыв музыки на аутро, часовой ролик от freeze-tail. Требует ffmpeg
+(+libass для субтитров — на Mac субтитры не прожгутся, гнать в docker backend/на VPS).
+Запуск: .venv/bin/python scripts/e2e_narrator_smoke.py
+"""
+import subprocess
+import tempfile
+from pathlib import Path
+
+from backend.agents.content.factory import assembly_nodes as an
+from backend.agents.content.factory import media_config as cfg
+from backend.agents.content.factory.schemas import HeroProfile, Line, Scene, VideoBrief
+
+N_SCENES = 3
+CLIP_DUR = 5.0
+VOICE_DUR = 3.0
+
+
+def _make_silent_clip(path: str, color: str) -> None:
+    """Немой видеоклип (цвет) нужной длительности."""
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c={color}:s=640x360:d={CLIP_DUR}",
+         "-c:v", "libx264", "-t", str(CLIP_DUR), path],
+        check=True, capture_output=True)
+
+
+def _make_voice(path: str, freq: int) -> None:
+    """mp3-«голос» с реальной ненулевой длительностью (ffprobe даст VOICE_DUR)."""
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", f"sine=frequency={freq}:duration={VOICE_DUR}",
+         "-c:a", "libmp3lame", path],
+        check=True, capture_output=True)
+
+
+def _make_music(path: str) -> None:
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=30",
+         "-c:a", "libmp3lame", path],
+        check=True, capture_output=True)
+
+
+def _probe_dur(path: str) -> float:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", path],
+        check=True, capture_output=True, text=True)
+    return float(out.stdout.strip())
+
+
+def _probe_audio_dur(path: str) -> float:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+         "stream=duration", "-of", "default=noprint_wrappers=1:nokey=1", path],
+        check=True, capture_output=True, text=True)
+    return float(out.stdout.strip())
+
+
+def main() -> None:
+    d = Path(tempfile.mkdtemp())
+    # media_config.MEDIA_DIR → tmp (assemble_node пишет туда workdir)
+    cfg.MEDIA_DIR = d
+    # фейковая эмблема (реальный PNG через ffmpeg — нужен настоящий кадр для -loop)
+    emblem = d / "outro_emblem.png"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=navy:s=720x1280:d=0.1",
+                    "-frames:v", "1", str(emblem)], check=True, capture_output=True)
+    cfg.OUTRO_ENABLED = True
+    cfg.OUTRO_EMBLEM_PATH = emblem
+    cfg.OUTRO_DURATION_SEC = 3.5
+
+    scenes, scene_videos, scene_voices = [], [], []
+    for i in range(N_SCENES):
+        vid = str(d / f"vid{i}.mp4")
+        _make_silent_clip(vid, ["red", "green", "blue"][i])
+        voice = str(d / f"voice_{i}_0.mp3")
+        _make_voice(voice, 300 + i * 100)
+        scenes.append(Scene(index=i, visual_desc=f"сцена {i}", motion="наезд",
+                            shot_type="средний", duration_sec=CLIP_DUR,
+                            lines=[Line(role="narrator", text=f"фрагмент рассказа номер {i} про боль бизнеса")],
+                            cast_in_scene=[]))
+        scene_videos.append({"index": i, "path": vid, "muted": True})
+        scene_voices.append({"index": i, "lines": [{"role": "narrator", "on_screen": False, "path": voice}]})
+
+    hero = HeroProfile(name="X", appearance="a" * 30, voice_desc="d", role="r", voice_id="Adam")
+    brief = VideoBrief(world="w", style_preset="cinematic", scenes=scenes, hero=hero,
+                       cast=[hero], niche="sales_reels", topic="t")
+    music = str(d / "music.mp3")
+    _make_music(music)
+
+    state = {"brief": brief, "niche": "sales_reels", "errors": [],
+             "scene_videos": scene_videos, "scene_voices": scene_voices,
+             "scene_prompts": [], "music_path": music, "subtitles_enabled": True,
+             "aspect_ratio": "9:16", "mode": "sales_reels", "final_video_path": None}
+
+    result = an.assemble_node(state)
+    final = result["final_video_path"]
+    assert Path(final).exists() and Path(final).stat().st_size > 0, "финал не собран"
+
+    total = _probe_dur(final)
+    audio = _probe_audio_dur(final)
+    # аутро реально в конце: total ≈ Σклипов(с PAD) + аутро − xfade-нахлёсты, но точно
+    # БОЛЬШЕ суммы одних клипов (аутро не срезано -shortest)
+    approx_clips = N_SCENES * (CLIP_DUR + an.asm.PAD)
+    assert total > approx_clips, f"аутро срезано? total={total:.1f} <= клипы={approx_clips:.1f}"
+    # НЕ «часовой» ролик (регресс freeze-tail 2026-07-13)
+    assert total < 120, f"часовой ролик — freeze-tail сломан: total={total:.1f}с"
+    # музыка не оборвалась на аутро: аудио ≈ длине видео (±1с на xfade/кодек)
+    assert abs(audio - total) < 1.5, f"музыка оборвана: audio={audio:.1f} vs video={total:.1f}"
+
+    print(f"OK: narrator-ролик собран {final}")
+    print(f"    total={total:.2f}с audio={audio:.2f}с (клипы≈{approx_clips:.1f}, +аутро 3.5с)")
+    print(f"    errors={state['errors']}")
+
+
+if __name__ == "__main__":
+    main()
 ```
-Локально на Mac субтитры не прожгутся (нет libass) — смотреть на VPS по `api.aidigitalservice.ru/media/...?v=N` (кэш браузера — менять `?v=`).
+
+Запуск (docker backend — там libass для субтитров; на Mac субтитры-проход упадёт без libass,
+тогда временно `subtitles_enabled=False` для локальной проверки монтажа+аутро):
+```bash
+docker compose -f docker-compose.prod.yml exec backend python3 -u scripts/e2e_narrator_smoke.py
+```
+Expected: `OK: narrator-ролик собран …`, все ассерты прошли. Финал глазами — на VPS по
+`api.aidigitalservice.ru/media/...?v=N` (кэш браузера — менять `?v=`): эмблема последним кадром,
+переход в неё плавный (xfade), субтитры фразами синхронны, музыка звучит до конца.
 
 - [ ] **Step 8: Commit**
 
 ```bash
-git add backend/agents/content/factory/validation.py backend/agents/content/factory/production_nodes.py tests/test_narrator_validation.py
-git commit -m "feat(narrator): narrator-инвариант в validate_brief + прокидка из production; сьют зелёный"
+git add backend/agents/content/factory/validation.py backend/agents/content/factory/production_nodes.py tests/test_narrator_validation.py scripts/e2e_narrator_smoke.py
+git commit -m "feat(narrator): narrator-инвариант validate_brief + прокидка + e2e_narrator_smoke; сьют зелёный"
 ```
 
 ---
@@ -793,7 +965,15 @@ git commit -m "feat(narrator): narrator-инвариант в validate_brief + �
 - ✅ split по словам/дефисам/числам (H2) — Task 6.
 - ✅ has_dialogue не трогаем (C4) — Task 3 (тест-инвариант).
 - ✅ narrator-инвариант в validate_brief, music_clip цел — Task 8.
-- ✅ SMOKE на ffmpeg — Task 8.
+- ✅ SMOKE как КОД (e2e_narrator_smoke.py, реальный assemble_node + ffprobe-ассерты: аутро не
+  срезано, не часовой, музыка не оборвана) — Task 8 Step 7. Ловит грабли монтажа, невидимые юнитам.
+
+**Ревью-правки плана (проверено по коду):**
+- ✅ C1 — few-shot пример Режиссёра стал narrator (был диалог role:мастер) + тест — Task 4.
+- ✅ C2 — SMOKE расписан как код с ffprobe-ассертами — Task 8 Step 7.
+- ✅ H1 — `build_outro_cmd`: длительность и в `anullsrc=…:d={dur}` — Task 6.
+- ✅ M1 — narrator-блок валидатора вставлять ВНУТРИ первого цикла (не «строка 68») — Task 8 Step 3.
+- ✅ LOW — baseline красных ДО старта (Task 1 Step 0); усилен music_clip регресс-тест (Task 8).
 
 **Placeholder scan:** нет TBD/TODO — весь код в шагах. Task 2 (PNG) зависит от файла Михаила — явно отмечено как условие, graceful-fallback описан.
 
