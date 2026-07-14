@@ -37,6 +37,9 @@ class HeroProfile(BaseModel):
 ASSISTANT_ROLE = "assistant"
 """Служебная роль закадрового AI-ассистента (voice-over бренд-голосом)."""
 
+NARRATOR_ROLE = "narrator"
+"""Служебная роль единого закадрового голоса-рассказчика (формат «закадр-нарратив»)."""
+
 
 class Line(BaseModel):
     """Одна реплика сцены — кто, что и в кадре ли говорящий.

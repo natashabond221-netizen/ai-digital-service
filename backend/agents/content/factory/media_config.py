@@ -61,6 +61,10 @@ VOICE_FALLBACK = "River"
 # Adam — глубокий, зрелый мужской, читается «системно».
 ASSISTANT_VOICE_ID = "Adam"
 
+# Единый голос-рассказчик для формата «закадр-нарратив» (весь монолог одним голосом).
+# Имя из каталога ElevenLabs v3 (probe 2026-07-10), НЕ hex-id (иначе 422).
+NARRATOR_VOICE_ID = os.environ.get("NARRATOR_VOICE_ID", "Charlotte")
+
 # Suno: ОТДЕЛЬНЫЙ эндпоинт /api/v1/generate (НЕ jobs/createTask), нужен callBackUrl
 # (см. media_clients.generate_music_suno). model=V4, результат в sunoData[].audioUrl.
 SUNO_MODEL = "V4"
@@ -85,6 +89,11 @@ MUSIC_POLL = 5
 
 # Куда складывать сгенерированные ассеты
 MEDIA_DIR = Path(__file__).resolve().parents[4] / "media" / "factory"
+
+# Аутро-заставка: статичная PNG-эмблема (неоновая A) → 3.5с muted-сцена в конце ролика.
+OUTRO_ENABLED = True
+OUTRO_EMBLEM_PATH = MEDIA_DIR.parent / "brand" / "outro_emblem.png"  # media/brand/outro_emblem.png
+OUTRO_DURATION_SEC = 3.5
 
 # ── VLM-QA артефактов (Sprint video-artifacts) ──────────────────────────
 QA_ENABLED = True              # мастер-выключатель; False → узел проходит насквозь
