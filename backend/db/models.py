@@ -805,6 +805,14 @@ class Storyboard(Base):
     video_provider: Mapped[str] = mapped_column(String(64), nullable=False)
     subtitles_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="false")
+    image_provider: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="kie")
+    video_provider_platform: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="kie")
+    audio_provider: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="kie")
+    video_model: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default="wan-2.6")
     brief: Mapped[dict] = mapped_column(JSONB, nullable=False)
     scene_prompts: Mapped[list] = mapped_column(JSONB, nullable=False)
     status: Mapped[str] = mapped_column(
