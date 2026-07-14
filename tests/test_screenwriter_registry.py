@@ -27,3 +27,14 @@ def test_get_mode_unknown_raises_valueerror_listing_valid():
     with pytest.raises(ValueError) as e:
         get_mode("tiktok_dance")
     assert "sales_reels" in str(e.value)
+
+
+def test_sales_reels_formula_is_monolog():
+    formula = get_mode("sales_reels").formula
+    assert "рассказчик" in formula.lower() or "монолог" in formula.lower()
+    assert "боль" in formula.lower()
+
+
+def test_sales_reels_has_dialogue_unchanged():
+    # has_dialogue НЕ трогаем (не читается потребителями; music_clip=False реально без речи)
+    assert get_mode("sales_reels").has_dialogue is True

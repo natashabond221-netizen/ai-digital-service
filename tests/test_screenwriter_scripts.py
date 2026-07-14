@@ -41,7 +41,7 @@ def test_script_music_clip_with_brief():
 
 def test_prompt_includes_mode_formula_and_topic():
     p = build_screenwriter_prompt("sales_reels", "напоминания", "9:16")
-    assert "Pain-Mapper" in p
+    assert "рассказчик" in p
     assert "напоминания" in p
     assert "9:16" in p
 
@@ -60,3 +60,8 @@ def test_system_prompt_demands_three_variants_json():
 def test_retry_feedback_lists_errors():
     fb = build_script_retry_feedback(["нужно ≥3 бит", "pain пуст"])
     assert "нужно ≥3 бит" in fb and "pain пуст" in fb
+
+
+def test_system_prompt_forbids_dialogue():
+    p = SCREENWRITER_SYSTEM_PROMPT.lower()
+    assert "не диалог" in p or "не пиши диалог" in p or "монолог" in p
