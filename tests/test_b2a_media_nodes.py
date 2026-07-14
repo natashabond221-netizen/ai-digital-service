@@ -112,6 +112,8 @@ def test_load_storyboard_fills_state(monkeypatch):
     _repo_returns(monkeypatch, {
         "id": "sid-1", "niche": "sto", "topic": "ТО", "video_provider": "veo",
         "subtitles_enabled": True, "brief": brief,
+        "image_provider": "kie", "video_provider_platform": "kie",
+        "audio_provider": "kie", "video_model": "wan-2.6",
         "scene_prompts": [{"index": 0, "provider_prompt": "p"}]})
     out = mn.load_storyboard_node(_gstate(), session_factory=MagicMock())
     assert out["storyboard_id"] == "sid-1"

@@ -133,13 +133,20 @@ async def run_produce_job(
                           status="failed", error_msg="Сценарий не найден")
                 return
             script = effective_script(row)
+            # флаги провайдера читаем ДО выхода из сессии (row detached после)
+            flags = {
+                "image_provider": row.image_provider,
+                "video_provider_platform": row.video_provider_platform,
+                "audio_provider": row.audio_provider,
+                "video_model": row.video_model,
+            }
         niche = script.mode
         # 1) Режиссёр → раскадровка. Субтитры везде, кроме music_clip (лирика
         # в кадре — субтитры поверх мешают).
         subtitles_enabled = niche != "music_clip"
         dstate = await director(niche=niche, forced_topic=script.topic,
                                 script=script, aspect_ratio=script.aspect_ratio,
-                                subtitles_enabled=subtitles_enabled)
+                                subtitles_enabled=subtitles_enabled, **flags)
         storyboard_id = dstate.get("storyboard_id")
         if storyboard_id is None:
             _finalize(job_id, session_factory=session_factory, status="failed",

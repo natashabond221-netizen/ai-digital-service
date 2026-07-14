@@ -29,6 +29,10 @@ class ProductionState(TypedDict):
         storyboard_id: Persisted storyboard id; None before persist_storyboard.
         script: Готовый сценарий от Сценариста (None → Режиссёр выдумывает сам).
         aspect_ratio: Ориентация кадра "9:16"|"16:9"|"1:1".
+        image_provider: Провайдер кадров (kie | openrouter).
+        video_provider_platform: Платформа видео-сцен (kie | openrouter).
+        audio_provider: Провайдер озвучки (kie | openrouter).
+        video_model: Модель видео (wan-2.6 | seedance-1-5-pro | ...).
     """
 
     niche: str
@@ -45,3 +49,7 @@ class ProductionState(TypedDict):
     storyboard_id: str | None
     script: Script | None
     aspect_ratio: str
+    image_provider: str
+    video_provider_platform: str
+    audio_provider: str
+    video_model: str

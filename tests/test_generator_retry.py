@@ -58,7 +58,7 @@ def _base_state(brief):
     }
 
 
-async def _fake_start_frame(client, prompt, niche, index):
+async def _fake_start_frame(client, prompt, niche, index, **_kw):
     return "https://cdn/start.png"
 
 

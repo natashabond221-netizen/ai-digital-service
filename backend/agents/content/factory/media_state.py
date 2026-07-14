@@ -19,6 +19,10 @@ class GeneratorState(TypedDict):
     topic: str
     video_provider: str  # провайдер немых сцен (veo | seedance)
     subtitles_enabled: bool
+    image_provider: str  # провайдер кадров (kie | openrouter)
+    video_provider_platform: str  # платформа видео-сцен (kie | openrouter)
+    audio_provider: str  # провайдер озвучки (kie | openrouter)
+    video_model: str  # модель видео (wan-2.6 | seedance-1-5-pro | ...)
     aspect_ratio: str  # ориентация "9:16"|"16:9"|"1:1"
     mode: str  # режим сценария (sales_reels | music_clip | ...) — влияет на линию
     brief: VideoBrief | None

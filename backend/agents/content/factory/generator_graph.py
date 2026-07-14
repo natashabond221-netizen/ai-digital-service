@@ -84,6 +84,9 @@ async def run(
     initial: GeneratorState = {
         "storyboard_id": storyboard_id, "niche": niche, "topic": "",
         "video_provider": "", "subtitles_enabled": False, "aspect_ratio": aspect_ratio,
+        # флаги провайдера перетрёт load_storyboard_node данными storyboard
+        "image_provider": "kie", "video_provider_platform": "kie",
+        "audio_provider": "kie", "video_model": "wan-2.6",
         "mode": mode, "brief": None,
         "scene_prompts": [], "scene_voices": [], "ref_frames": {},
         "scene_frames": [], "scene_videos": [], "music_path": None,
@@ -169,6 +172,9 @@ async def run_full(
     initial: GeneratorState = {
         "storyboard_id": storyboard_id, "niche": niche, "topic": "",
         "video_provider": "", "subtitles_enabled": False, "aspect_ratio": aspect_ratio,
+        # флаги провайдера перетрёт load_storyboard_node данными storyboard
+        "image_provider": "kie", "video_provider_platform": "kie",
+        "audio_provider": "kie", "video_model": "wan-2.6",
         "mode": mode, "brief": None,
         "scene_prompts": [], "scene_voices": [], "ref_frames": {},
         "scene_frames": [], "scene_videos": [], "music_path": None,

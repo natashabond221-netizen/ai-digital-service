@@ -61,6 +61,33 @@ VOICE_FALLBACK = "River"
 # Adam — глубокий, зрелый мужской, читается «системно».
 ASSISTANT_VOICE_ID = "Adam"
 
+# --- OpenRouter-провайдер (альтернатива KIE) ---
+# Голоса OpenAI (gpt-audio), сгруппированы как VOICE_CAST по f"{gender}_{age}".
+OPENROUTER_VOICE_CAST: dict[str, list[str]] = {
+    "female_young": ["nova", "shimmer"],
+    "female_adult": ["nova"],
+    "male_young":   ["echo", "onyx"],
+    "male_adult":   ["onyx", "echo"],
+    "female_child": ["shimmer"],
+    "male_child":   ["echo"],
+}
+OPENROUTER_VOICE_FALLBACK = "alloy"          # нейтральный при неопределённом поле
+OPENROUTER_ASSISTANT_VOICE_ID = "onyx"       # бренд-голос закадра при OpenRouter
+
+OPENROUTER_REF_MODEL = "google/gemini-3.1-flash-lite-image"
+OPENROUTER_SCENE_FRAME_MODEL = "google/gemini-3.1-flash-lite-image"
+OPENROUTER_VIDEO_MODELS: dict[str, str] = {
+    "wan-2.6": "alibaba/wan-2.6",
+    "seedance-1-5-pro": "bytedance/seedance-1-5-pro",
+}
+OPENROUTER_AUDIO_MODEL = "openai/gpt-audio-mini"
+OPENROUTER_VIDEO_MAX_WAIT = 600              # видео долгое
+OPENROUTER_VIDEO_POLL = 6
+# Озвучка: прокси/OpenAI изредка отдают 400/5xx эпизодически (как KIE-502) →
+# одиночный сбой = немая сцена. Повторяем, чтобы всплеск не убивал голос.
+OPENROUTER_VOICE_ATTEMPTS = 3
+OPENROUTER_VOICE_RETRY_DELAY = 3             # сек между попытками
+
 # Suno: ОТДЕЛЬНЫЙ эндпоинт /api/v1/generate (НЕ jobs/createTask), нужен callBackUrl
 # (см. media_clients.generate_music_suno). model=V4, результат в sunoData[].audioUrl.
 SUNO_MODEL = "V4"
@@ -85,6 +112,12 @@ MUSIC_POLL = 5
 
 # Куда складывать сгенерированные ассеты
 MEDIA_DIR = Path(__file__).resolve().parents[4] / "media" / "factory"
+
+# Хостинг старт-кадра для OpenRouter-видео (H3): "redpanda" (upload_file, как KIE)
+# или "media" (наш публичный /media-mount, api_base_url/media/...). redpanda —
+# дефолт; переключить на "media", если проба покажет, что Wan/Seedance не берут
+# redpandaai-URL в image_url. Env-override: OPENROUTER_FRAME_HOST=media.
+OPENROUTER_FRAME_HOST = os.environ.get("OPENROUTER_FRAME_HOST", "redpanda")
 
 # ── VLM-QA артефактов (Sprint video-artifacts) ──────────────────────────
 QA_ENABLED = True              # мастер-выключатель; False → узел проходит насквозь

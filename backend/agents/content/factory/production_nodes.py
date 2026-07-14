@@ -25,7 +25,9 @@ from backend.agents.content.factory.production_state import ProductionState
 from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
 from backend.agents.content.factory.storyboard_repo import save_storyboard
 from backend.agents.content.factory.validation import validate_brief
-from backend.agents.content.factory.voice_casting import assign_voices
+from backend.agents.content.factory.voice_casting import (
+    assign_voices, voices_match_provider,
+)
 from backend.db.models import ContentHero, ContentPlan, PromptLibrary
 from backend.db.session import get_session
 
@@ -118,9 +120,11 @@ async def ensure_cast_node(
                         gender=r.gender, age=r.age, voice_id=r.voice_id)
             for r in rows
         ]
-        # backfill: старые записи без voice_id (после миграции) — добираем и пишем в БД
-        if any(not h.voice_id for h in cast):
-            assign_voices(cast)
+        # Пересчёт голосов, если они не соответствуют текущему провайдеру:
+        # пустой voice_id (после миграции) ИЛИ ElevenLabs-имя при audio_provider=
+        # openrouter (иначе gpt-audio отбивает 400 на 'Adam'/'Sarah' — U4 спеки).
+        if not voices_match_provider(cast, state["audio_provider"]):
+            assign_voices(cast, provider=state["audio_provider"])
             with session_factory() as s:
                 for h in cast:
                     for row in s.execute(
@@ -144,7 +148,7 @@ async def ensure_cast_node(
                     gender=d.get("gender", ""), age=d.get("age", "adult"))
         for d in data
     ]
-    assign_voices(cast)
+    assign_voices(cast, provider=state["audio_provider"])
     with session_factory() as s:
         for h in cast:
             row = ContentHero(
@@ -310,5 +314,8 @@ def persist_storyboard_node(
         topic=state["topic"], plan_id=state["plan_id"],
         video_provider=media_cfg.DEFAULT_VIDEO_PROVIDER,
         subtitles_enabled=state["subtitles_enabled"],
+        image_provider=state["image_provider"],
+        video_provider_platform=state["video_provider_platform"],
+        audio_provider=state["audio_provider"], video_model=state["video_model"],
         brief=brief, scene_prompts=state["scene_prompts"])
     return {"storyboard_id": sid}

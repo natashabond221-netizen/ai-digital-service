@@ -88,7 +88,9 @@ def _factory(rows=None, count=None):
 def _pstate(**over):
     base = dict(niche="sto", topic="", provider="grok", forced_topic="агент-напоминалка",
                 plan_id=None, subtitles_enabled=False, cast=[], brief=None,
-                scene_prompts=[], validation_attempts=0, errors=[])
+                scene_prompts=[], validation_attempts=0, errors=[],
+                image_provider="kie", video_provider_platform="kie",
+                audio_provider="kie", video_model="wan-2.6")
     base.update(over)
     return base
 

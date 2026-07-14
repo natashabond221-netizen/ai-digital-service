@@ -43,7 +43,7 @@ def test_music_clip_singing_scene_uses_avatar_with_segment(monkeypatch, tmp_path
                 calls["kling"] += 1
             return ("http://cdn/x.mp4", "task-1")
 
-    async def _fake_start_frame(client, prompt, niche, index):
+    async def _fake_start_frame(client, prompt, niche, index, **_kw):
         return "https://cdn/start.png"
 
     async def _fake_download(url, dest):
