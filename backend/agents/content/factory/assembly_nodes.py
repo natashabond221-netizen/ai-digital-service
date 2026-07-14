@@ -132,7 +132,7 @@ def assemble_node(
 
     # 4) субтитры по тумблеру
     if state["subtitles_enabled"]:
-        ass_scenes = _subtitle_scenes(state, survived, scene_starts, durations)
+        ass_scenes = _subtitle_scenes(state, survived, scene_starts, durations, probe)
         ass_path = str(workdir / "subs.ass")
         with open(ass_path, "w", encoding="utf-8") as fh:
             fh.write(asm.build_ass(ass_scenes))
@@ -195,9 +195,41 @@ def _scene_by_index(state: GeneratorState, index: int):
     return None
 
 
-def _subtitle_scenes(state, survived, scene_starts, durations) -> list[dict]:
-    """Собирает [{start, end, text}] для ASS из subtitle_ru уцелевших сцен."""
+def _subtitle_scenes(state, survived, scene_starts, durations, probe=_probe_duration) -> list[dict]:
+    """Собирает [{start, end, text}] для ASS.
+
+    Приоритет — по репликам (новый формат): каждая озвученная Line → субтитр с
+    таймингом её голоса (тот же offset+длительность, что voice-over → синхрон без
+    STT). text = line.text дословно (что произнёс TTS). Fallback (старые
+    storyboard без озвученных lines): одна подпись subtitle_ru на всю сцену.
+
+    scene_voices["lines"] несёт {role, on_screen, path|None} — БЕЗ text (см.
+    media_nodes._synthesize_voices_node). Но он строится 1:1 позиционно из
+    brief.scenes[].lines (та же длина, тот же порядок, path=None не выбрасывает
+    элемент — только помечает неудачу). Поэтому текст берём из sc.lines[li] по
+    ТОЙ ЖЕ позиции li в scene_voices["lines"], на которой найден path — а не из
+    отдельно re-индексированного списка "только озвученные". Так индекс не
+    съезжает, если в сцене есть реплика без голоса (path=None) перед озвученной.
+    """
+    events = _line_events(state["scene_voices"], survived, scene_starts, probe)
+    by_index = {sv["index"]: sv for sv in state["scene_voices"]}
     out: list[dict] = []
+    cursor_by_scene: dict[int, int] = {}
+    for ev in events:
+        sv = by_index.get(ev["index"])
+        sc = _scene_by_index(state, ev["index"])
+        sv_lines = sv["lines"] if sv else []
+        # ищем следующую (после cursor) позицию li в scene_voices["lines"] с этим path,
+        # чтобы взять sc.lines[li].text той же позиции — синхронно с _line_events
+        li = cursor_by_scene.get(ev["index"], 0)
+        while li < len(sv_lines) and sv_lines[li].get("path") != ev["path"]:
+            li += 1
+        cursor_by_scene[ev["index"]] = li + 1
+        if sc and li < len(sc.lines):
+            out.append({"start": ev["start"], "end": ev["end"], "text": sc.lines[li].text})
+    if out:
+        return out
+    # fallback: старый формат subtitle_ru (одна подпись на сцену)
     for pos, v in enumerate(survived):
         sc = _scene_by_index(state, v["index"])
         if sc and sc.subtitle_ru:
