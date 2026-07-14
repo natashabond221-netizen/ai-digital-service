@@ -145,33 +145,46 @@ def assemble_node(
     return {"final_video_path": current, "errors": errors}
 
 
-def _voiceover_events(scene_voices, survived, scene_starts) -> list[tuple[str, float]]:
-    """Собирает (путь_voice, offset_сек) закадровых реплик уцелевших сцен.
+def _line_events(scene_voices, survived, scene_starts, probe=_probe_duration) -> list[dict]:
+    """Per-line события с АБСОЛЮТНЫМ временем финала, реплики сцены встык.
 
-    on_screen-реплики НЕ включаются — их звук уже в Avatar-видео. Offset реплики =
-    начало сцены в финале + сумма длительностей предыдущих реплик сцены.
-    Длительности голосов заранее не пробируем — упрощение: закадровые реплики
-    стартуют от начала сцены встык по порядку (offset начала сцены как база).
+    Все реплики с path включаются (фильтра on_screen нет — липсинка нет, весь
+    звук идёт закадром). Внутри сцены реплики идут последовательно:
+    start(i) = начало_сцены + Σ длительностей реплик [0..i-1]. text=None здесь;
+    заполняется в _subtitle_scenes по brief. Единый источник таймингов для
+    voice-over и субтитров — иначе рассинхрон.
 
     Args:
-        scene_voices: [{index, lines:[{role,on_screen,path}]}].
+        scene_voices: [{index, lines:[{role,on_screen,path|None}]}].
         survived: уцелевшие scene_videos [{index, path}].
         scene_starts: начала сцен во времени финала (по позиции в survived).
+        probe: ffprobe-длительность mp3 (тесты подменяют).
 
     Returns:
-        Список (voice_path, offset_сек) для build_voiceover_mix_cmd.
+        [{index, path, text, start, end}] по порядку сцен и реплик.
     """
     by_index = {v["index"]: v for v in scene_voices}
-    events: list[tuple[str, float]] = []
+    events: list[dict] = []
     for pos, sv_video in enumerate(survived):
         start = scene_starts[pos] if pos < len(scene_starts) else 0.0
         sv = by_index.get(sv_video["index"])
         if not sv:
             continue
+        cursor = start
         for ln in sv.get("lines", []):
-            if not ln["on_screen"] and ln.get("path"):
-                events.append((ln["path"], start))
+            if not ln.get("path"):
+                continue
+            dur = probe(ln["path"])
+            events.append({"index": sv_video["index"], "path": ln["path"],
+                           "text": None, "start": cursor, "end": cursor + dur})
+            cursor += dur
     return events
+
+
+def _voiceover_events(scene_voices, survived, scene_starts, probe=_probe_duration) -> list[tuple[str, float]]:
+    """(путь_voice, offset_сек) закадровых реплик — тонкая обёртка над _line_events."""
+    return [(e["path"], e["start"])
+            for e in _line_events(scene_voices, survived, scene_starts, probe)]
 
 
 def _scene_by_index(state: GeneratorState, index: int):

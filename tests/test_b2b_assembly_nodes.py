@@ -129,6 +129,38 @@ def test_voiceover_events_collects_offscreen_lines():
     ]}]
     survived = [{"index": 0, "path": "scene0.mp4"}]
     scene_starts = [0.0]
-    events = an._voiceover_events(scene_voices, survived, scene_starts)
-    # только закадровая идёт в overlay, с offset начала сцены
-    assert events == [("vo0.mp3", 0.0)]
+    events = an._voiceover_events(scene_voices, survived, scene_starts, probe=lambda p: 1.5)
+    # ПОВОРОТ: липсинка нет, обе реплики идут в закадр, встык по порядку
+    assert events == [("vo0.mp3", 0.0), ("v0_1.mp3", 1.5)]
+
+
+def test_line_events_sequential_offset_no_overlap():
+    # 2 реплики в сцене 0: длительности 2.0 и 3.0; сцена стартует в 0.0
+    scene_voices = [{"index": 0, "lines": [
+        {"role": "hero", "on_screen": True, "path": "/a.mp3"},
+        {"role": "assistant", "on_screen": False, "path": "/b.mp3"},
+    ]}]
+    survived = [{"index": 0, "path": "/v0.mp4"}]
+    durs = {"/a.mp3": 2.0, "/b.mp3": 3.0}
+    evs = an._line_events(scene_voices, survived, [0.0], probe=lambda p: durs[p])
+    # обе реплики попадают (on_screen НЕ фильтруется), идут встык
+    assert [(e["path"], e["start"], e["end"]) for e in evs] == [
+        ("/a.mp3", 0.0, 2.0), ("/b.mp3", 2.0, 5.0)]
+
+
+def test_line_events_monolog_regression():
+    # одиночная реплика: start = начало сцены, как раньше
+    scene_voices = [{"index": 1, "lines": [
+        {"role": "hero", "on_screen": True, "path": "/m.mp3"}]}]
+    survived = [{"index": 1, "path": "/v1.mp4"}]
+    evs = an._line_events(scene_voices, survived, [4.0], probe=lambda p: 1.5)
+    assert [(e["path"], e["start"]) for e in evs] == [("/m.mp3", 4.0)]
+
+
+def test_voiceover_events_uses_line_events():
+    scene_voices = [{"index": 0, "lines": [
+        {"role": "a", "on_screen": True, "path": "/x.mp3"},
+        {"role": "b", "on_screen": False, "path": "/y.mp3"}]}]
+    survived = [{"index": 0, "path": "/v.mp4"}]
+    evs = an._voiceover_events(scene_voices, survived, [0.0], probe=lambda p: 1.0)
+    assert evs == [("/x.mp3", 0.0), ("/y.mp3", 1.0)]
