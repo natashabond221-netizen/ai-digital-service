@@ -83,6 +83,10 @@ OPENROUTER_VIDEO_MODELS: dict[str, str] = {
 OPENROUTER_AUDIO_MODEL = "openai/gpt-audio-mini"
 OPENROUTER_VIDEO_MAX_WAIT = 600              # видео долгое
 OPENROUTER_VIDEO_POLL = 6
+# Озвучка: прокси/OpenAI изредка отдают 400/5xx эпизодически (как KIE-502) →
+# одиночный сбой = немая сцена. Повторяем, чтобы всплеск не убивал голос.
+OPENROUTER_VOICE_ATTEMPTS = 3
+OPENROUTER_VOICE_RETRY_DELAY = 3             # сек между попытками
 
 # Suno: ОТДЕЛЬНЫЙ эндпоинт /api/v1/generate (НЕ jobs/createTask), нужен callBackUrl
 # (см. media_clients.generate_music_suno). model=V4, результат в sunoData[].audioUrl.

@@ -3,6 +3,7 @@ import base64
 from pathlib import Path
 
 import httpx
+import pytest
 
 from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory import openrouter_media_client as orc
@@ -154,3 +155,52 @@ def test_video_polls_and_downloads_with_bearer(tmp_path, monkeypatch):
             orc._transport_for_test = None
 
     asyncio.run(scenario())
+
+
+def test_voice_retries_on_http_error_then_succeeds(tmp_path, monkeypatch):
+    """Эпизодический 400 на первой попытке → ретрай → успех (немой сцены нет)."""
+    monkeypatch.setattr(orc.settings, "openrouter_api_key", "test-key")
+    monkeypatch.setattr(orc.cfg, "OPENROUTER_VOICE_RETRY_DELAY", 0)
+    monkeypatch.setattr(orc, "_pcm_to_mp3", lambda pcm, dest: Path(dest).write_bytes(b"ID3mp3"))
+    pcm_b64 = base64.b64encode(b"\x00\x01" * 8).decode()
+    state = {"n": 0}
+
+    def handler(request):
+        state["n"] += 1
+        if state["n"] == 1:
+            return httpx.Response(400, json={"error": "transient"})
+        return httpx.Response(200, content=_sse([pcm_b64], done=True),
+                              headers={"content-type": "text/event-stream"})
+    orc._transport_for_test = httpx.MockTransport(handler)
+    try:
+        client = orc.OpenRouterMediaClient()
+        url, _ = asyncio.run(client.create_and_wait(
+            model=orc.cfg.OPENROUTER_AUDIO_MODEL,
+            input={"_media": "voice", "text": "t", "voice": "onyx",
+                   "dest": str(tmp_path / "v.mp3")},
+            max_wait=90, poll_interval=2))
+        assert state["n"] == 2, "должна быть 2-я попытка после 400"
+        assert (tmp_path / "v.mp3").read_bytes() == b"ID3mp3"
+    finally:
+        orc._transport_for_test = None
+
+
+def test_voice_raises_after_all_retries_exhausted(tmp_path, monkeypatch):
+    """Все попытки 400 → OpenRouterMediaError (не тихий пропуск)."""
+    monkeypatch.setattr(orc.settings, "openrouter_api_key", "test-key")
+    monkeypatch.setattr(orc.cfg, "OPENROUTER_VOICE_RETRY_DELAY", 0)
+    monkeypatch.setattr(orc.cfg, "OPENROUTER_VOICE_ATTEMPTS", 2)
+
+    def handler(request):
+        return httpx.Response(400, json={"error": "down"})
+    orc._transport_for_test = httpx.MockTransport(handler)
+    try:
+        client = orc.OpenRouterMediaClient()
+        with pytest.raises(orc.OpenRouterMediaError):
+            asyncio.run(client.create_and_wait(
+                model=orc.cfg.OPENROUTER_AUDIO_MODEL,
+                input={"_media": "voice", "text": "t", "voice": "onyx",
+                       "dest": str(tmp_path / "v.mp3")},
+                max_wait=90, poll_interval=2))
+    finally:
+        orc._transport_for_test = None

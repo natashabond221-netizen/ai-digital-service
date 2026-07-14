@@ -131,6 +131,20 @@ class OpenRouterMediaClient:
         """
         if not settings.openrouter_api_key:
             raise OpenRouterMediaError("OPENROUTER_API_KEY не задан")
+        # Эпизодический 400/5xx прокси/OpenAI (как KIE-502) → повторяем, иначе
+        # одиночный сбой оставляет сцену без голоса (немой b-roll).
+        last: Exception | None = None
+        for attempt in range(cfg.OPENROUTER_VOICE_ATTEMPTS):
+            try:
+                return await self._voice_once(model, input)
+            except OpenRouterMediaError as e:
+                last = e
+                if attempt < cfg.OPENROUTER_VOICE_ATTEMPTS - 1:
+                    await asyncio.sleep(cfg.OPENROUTER_VOICE_RETRY_DELAY)
+        raise last  # type: ignore[misc]
+
+    async def _voice_once(self, model: str, input: dict) -> tuple[str, str]:
+        """Одна попытка синтеза (без ретрая). См. _voice для контракта."""
         body = {
             "model": model, "stream": True,
             "modalities": ["text", "audio"],
