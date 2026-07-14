@@ -43,6 +43,10 @@ class ScriptsIn(BaseModel):
     topic: str
     aspect_ratio: str = ""
     icp_pain: str | None = None
+    image_provider: str = "kie"
+    video_provider_platform: str = "kie"
+    audio_provider: str = "kie"
+    video_model: str = "wan-2.6"
 
 
 class ChooseIn(BaseModel):
@@ -81,7 +85,32 @@ async def create_scripts(body: ScriptsIn) -> dict:
     out = await screenwriter_run(
         mode=body.mode, topic=body.topic,
         aspect_ratio=body.aspect_ratio, icp_pain=body.icp_pain)
+    _persist_provider_flags(out["variant_group"], body)
     return _scripts_payload(out)
+
+
+def _persist_provider_flags(
+    variant_group: str, body: ScriptsIn, *, session_factory=None,
+) -> None:
+    """Проставляет 4 флага провайдера на все строки свежесозданной группы.
+
+    Args:
+        variant_group: UUID группы вариантов (str).
+        body: вход генерации с флагами провайдера.
+        session_factory: фабрика сессии (None → SessionLocal); для тестов.
+    """
+    factory = session_factory or _session_module.SessionLocal
+    with factory() as s:
+        rows = s.execute(
+            select(ContentScript).where(
+                ContentScript.variant_group == uuid.UUID(variant_group))
+        ).scalars().all()
+        for row in rows:
+            row.image_provider = body.image_provider
+            row.video_provider_platform = body.video_provider_platform
+            row.audio_provider = body.audio_provider
+            row.video_model = body.video_model
+        s.commit()
 
 
 def _scripts_payload(out: dict) -> dict:

@@ -16,6 +16,8 @@ def test_post_scripts_returns_three(monkeypatch):
                 "scripts": [_script(), _script(), _script()]}
 
     monkeypatch.setattr("backend.api.screenwriter.screenwriter_run", _fake_run)
+    monkeypatch.setattr("backend.api.screenwriter._persist_provider_flags",
+                        lambda *a, **k: None)
     c = TestClient(app)
     r = c.post("/screenwriter/scripts",
                json={"mode": "sales_reels", "topic": "t", "aspect_ratio": "9:16"})
