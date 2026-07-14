@@ -165,12 +165,19 @@ def _line_events(scene_voices, survived, scene_starts, probe=_probe_duration) ->
     """
     by_index = {v["index"]: v for v in scene_voices}
     events: list[dict] = []
+    # Глобальный непрерывный курсор: реплики идут ВСТЫК через все сцены, не
+    # сбрасываются на границе сцены. Иначе при закадре, где реплика длиннее
+    # своей сцены (напр. 21с голоса на 5с видео), голос следующей сцены стартует
+    # поверх недоговорившей предыдущей → каша наложенных голосов. Реплика не может
+    # начаться раньше появления своей сцены (иначе субтитр раньше кадра), но если
+    # прошлая ещё звучит — ждёт её конца: start = max(начало_сцены, конец_прошлой).
+    cursor = 0.0
     for pos, sv_video in enumerate(survived):
-        start = scene_starts[pos] if pos < len(scene_starts) else 0.0
+        scene_start = scene_starts[pos] if pos < len(scene_starts) else cursor
         sv = by_index.get(sv_video["index"])
         if not sv:
             continue
-        cursor = start
+        cursor = max(cursor, scene_start)
         for ln in sv.get("lines", []):
             if not ln.get("path"):
                 continue

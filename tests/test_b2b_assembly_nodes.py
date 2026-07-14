@@ -157,6 +157,28 @@ def test_line_events_monolog_regression():
     assert [(e["path"], e["start"]) for e in evs] == [("/m.mp3", 4.0)]
 
 
+def test_line_events_long_lines_no_cross_scene_overlap():
+    # РЕГРЕСС smoke #3: реплика (14с) длиннее своей сцены (5с) → голос сцены 1
+    # НЕ должен стартовать на её scene_start (5с), пока сцена 0 не договорила (14с).
+    scene_voices = [
+        {"index": 0, "lines": [{"role": "a", "on_screen": False, "path": "/v0.mp3"}]},
+        {"index": 1, "lines": [{"role": "a", "on_screen": False, "path": "/v1.mp3"}]},
+        {"index": 2, "lines": [{"role": "a", "on_screen": False, "path": "/v2.mp3"}]},
+    ]
+    survived = [{"index": 0, "path": "/s0.mp4"},
+                {"index": 1, "path": "/s1.mp4"},
+                {"index": 2, "path": "/s2.mp4"}]
+    durs = {"/v0.mp3": 14.0, "/v1.mp3": 14.0, "/v2.mp3": 8.0}
+    scene_starts = [0.0, 5.0, 10.0]   # сцены по ~5с, а реплики по 14с
+    evs = an._line_events(scene_voices, survived, scene_starts, probe=lambda p: durs[p])
+    starts = [e["start"] for e in evs]
+    # встык: 0 → 14 → 28 (а НЕ 0, 5, 10 — иначе наложение)
+    assert starts == [0.0, 14.0, 28.0]
+    # проверка отсутствия наложения: каждая начинается не раньше конца предыдущей
+    for prev, nxt in zip(evs, evs[1:]):
+        assert nxt["start"] >= prev["end"]
+
+
 def test_voiceover_events_uses_line_events():
     scene_voices = [{"index": 0, "lines": [
         {"role": "a", "on_screen": True, "path": "/x.mp3"},
