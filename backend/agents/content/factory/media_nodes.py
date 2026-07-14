@@ -28,6 +28,7 @@ from backend.agents.content.factory.openrouter_media_client import (
 )
 from backend.agents.content.factory.schemas import ASSISTANT_ROLE, Line
 from backend.agents.content.factory.storyboard_repo import load_approved
+from backend.core.settings import settings
 from backend.db.models import ContentHero
 from backend.db.session import get_session
 
@@ -292,7 +293,25 @@ def _run_ffmpeg(cmd: list[str]) -> None:
 _JITTER = ", clean anatomy, stable motion, no distortion"
 
 
-async def _silent_start_frame(client, prompt: str, niche: str, index: int) -> str:
+def _public_media_url(dest: Path) -> str:
+    """Строит наш публичный /media-URL для файла под MEDIA_DIR (H3-обход).
+
+    MEDIA_DIR (.../media/factory) смонтирована как MEDIA_DIR.parent → '/media'
+    (main.py). Файл .../media/factory/<niche>/<f> доступен снаружи по
+    api_base_url/media/factory/<niche>/<f> — публично, без TTL, наш хост.
+
+    Args:
+        dest: локальный путь файла под MEDIA_DIR.
+
+    Returns:
+        Абсолютный URL вида '<api_base_url>/media/factory/<niche>/<file>'.
+    """
+    rel = dest.relative_to(cfg.MEDIA_DIR.parent)
+    return f"{settings.api_base_url.rstrip('/')}/media/{rel.as_posix()}"
+
+
+async def _silent_start_frame(client, prompt: str, niche: str, index: int,
+                              *, frame_host: str = "redpanda") -> str:
     """Старт-кадр немой сцены: Nano-Banana text→image по промпту сцены.
 
     Kling image→video требует обязательный image_url, а немым сценам кадр не
@@ -304,9 +323,12 @@ async def _silent_start_frame(client, prompt: str, niche: str, index: int) -> st
         prompt: провайдер-промпт сцены.
         niche: ниша (папка ассетов).
         index: индекс сцены.
+        frame_host: хостинг URL кадра — "redpanda" (upload_file, дефолт/KIE) или
+            "media" (наш публичный /media-mount; H3-обход для OpenRouter, если
+            Wan/Seedance не берут redpandaai-URL).
 
     Returns:
-        Публичный URL кадра для image_url Kling.
+        Публичный URL кадра для image_url.
 
     Raises:
         Exception: сбой генерации/скачивания/загрузки (ловит вызывающий узел).
@@ -317,6 +339,8 @@ async def _silent_start_frame(client, prompt: str, niche: str, index: int) -> st
         max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
     dest = cfg.MEDIA_DIR / niche / f"silent_start_{index}.png"
     await _download(url, dest)
+    if frame_host == "media":
+        return _public_media_url(dest)
     return await upload_file(str(dest))
 
 
@@ -413,9 +437,14 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
                     prompt = prompt + _JITTER
                 # обязательный старт-кадр немой сцены (наш Nano-кадр → чинит
                 # этничность: Kling анимирует НАШ кадр, не генерит человека с нуля)
+                is_or_video = (state.get("video_provider_platform", "kie")
+                               == "openrouter")
+                # OpenRouter-модели тянут image_url со своей стороны — при H3-блокере
+                # redpandaai отдаём кадр через наш публичный /media (cfg.OPENROUTER_FRAME_HOST)
+                frame_host = cfg.OPENROUTER_FRAME_HOST if is_or_video else "redpanda"
                 start_url = await _silent_start_frame(
-                    client, prompt, state["niche"], sc.index)
-                if state.get("video_provider_platform", "kie") == "openrouter":
+                    client, prompt, state["niche"], sc.index, frame_host=frame_host)
+                if is_or_video:
                     # OpenRouter немая: клиент сам пишет mp4 на dest, БЕЗ _download.
                     # tail_image_url для OpenRouter не передаём (v1). model_key →
                     # маппинг модели внутри клиента.

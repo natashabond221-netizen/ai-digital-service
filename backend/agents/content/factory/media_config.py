@@ -109,6 +109,12 @@ MUSIC_POLL = 5
 # Куда складывать сгенерированные ассеты
 MEDIA_DIR = Path(__file__).resolve().parents[4] / "media" / "factory"
 
+# Хостинг старт-кадра для OpenRouter-видео (H3): "redpanda" (upload_file, как KIE)
+# или "media" (наш публичный /media-mount, api_base_url/media/...). redpanda —
+# дефолт; переключить на "media", если проба покажет, что Wan/Seedance не берут
+# redpandaai-URL в image_url. Env-override: OPENROUTER_FRAME_HOST=media.
+OPENROUTER_FRAME_HOST = os.environ.get("OPENROUTER_FRAME_HOST", "redpanda")
+
 # ── VLM-QA артефактов (Sprint video-artifacts) ──────────────────────────
 QA_ENABLED = True              # мастер-выключатель; False → узел проходит насквозь
 QA_SCORE_THRESHOLD = 6         # score < порога → reject

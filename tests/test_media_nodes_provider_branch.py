@@ -151,3 +151,22 @@ def test_videos_node_openrouter_silent(monkeypatch, tmp_path):
     kie.create_and_wait.assert_not_called()
     v0 = next(v for v in out["scene_videos"] if v["index"] == 0)
     assert v0["path"] and v0["muted"] is True
+
+
+def test_public_media_url_builds_absolute_url(monkeypatch):
+    """H3-обход: локальный путь под MEDIA_DIR → абсолютный /media-URL нашего хоста."""
+    from pathlib import Path
+    from backend.agents.content.factory import media_nodes as mn
+    monkeypatch.setattr(mn.settings, "api_base_url", "https://api.aidigitalservice.ru")
+    dest = mn.cfg.MEDIA_DIR / "sales_reels" / "silent_start_0.png"
+    url = mn._public_media_url(Path(dest))
+    assert url == "https://api.aidigitalservice.ru/media/factory/sales_reels/silent_start_0.png"
+
+
+def test_public_media_url_strips_trailing_slash(monkeypatch):
+    from pathlib import Path
+    from backend.agents.content.factory import media_nodes as mn
+    monkeypatch.setattr(mn.settings, "api_base_url", "https://api.aidigitalservice.ru/")
+    dest = mn.cfg.MEDIA_DIR / "legal" / "silent_start_2.png"
+    url = mn._public_media_url(Path(dest))
+    assert url == "https://api.aidigitalservice.ru/media/factory/legal/silent_start_2.png"
