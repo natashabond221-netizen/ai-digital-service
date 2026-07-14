@@ -17,6 +17,9 @@ import httpx
 import streamlit as st
 
 API_BASE = os.environ.get("AIDS_API_BASE", "http://127.0.0.1:8001")
+# Публичный адрес для ССЫЛОК В БРАУЗЕРЕ (скачивание/плеер): API_BASE может быть
+# внутренним docker-именем (backend:8001), которое браузер не резолвит.
+PUBLIC_API_BASE = os.environ.get("AIDS_PUBLIC_API_BASE", "https://api.aidigitalservice.ru")
 TIMEOUT_S = 15.0
 GEN_TIMEOUT_S = 120.0  # генерация сценариев — LLM думает долго
 
@@ -199,7 +202,8 @@ if chosen:
                                f"(не вышли: {failed}).")
                 url = job.get("final_video_url")
                 if url:
-                    dl = url if url.startswith("http") else f"{API_BASE}{url}"
+                    # ссылка открывается в БРАУЗЕРЕ → публичный хост, не backend:8001
+                    dl = url if url.startswith("http") else f"{PUBLIC_API_BASE}{url}"
                     st.link_button("⬇ Скачать видео", dl)
                     st.video(dl)
                 elif job.get("final_video_path"):
