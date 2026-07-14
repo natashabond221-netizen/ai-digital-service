@@ -87,28 +87,28 @@ def _scene_v2(lines, cast_in_scene, index=0):
                  duration_sec=2.0, cast_in_scene=cast_in_scene, lines=lines)
 
 
-def test_two_on_screen_lines_rejected():
+def test_two_on_screen_lines_rejected_for_music_clip():
     cast = [_hero("мастер"), _hero("клиент")]
     sc = _scene_v2([Line(role="мастер", text="а", on_screen=True),
                    Line(role="клиент", text="б", on_screen=True)],
                   cast_in_scene=["мастер", "клиент"])
-    errors = validate_brief(_brief_v2([sc], cast))
+    errors = validate_brief(_brief_v2([sc], cast), is_music_clip=True)
     assert any("on_screen" in e.lower() for e in errors)
 
 
-def test_on_screen_role_must_be_in_cast_in_scene():
+def test_on_screen_role_must_be_in_cast_in_scene_for_music_clip():
     cast = [_hero("мастер"), _hero("клиент")]
     sc = _scene_v2([Line(role="клиент", text="а", on_screen=True)],
                   cast_in_scene=["мастер"])  # клиент говорит, но его нет в кадре
-    errors = validate_brief(_brief_v2([sc], cast))
+    errors = validate_brief(_brief_v2([sc], cast), is_music_clip=True)
     assert any("клиент" in e for e in errors)
 
 
-def test_assistant_on_screen_rejected():
+def test_assistant_on_screen_rejected_for_music_clip():
     cast = [_hero("мастер")]
     sc = _scene_v2([Line(role=ASSISTANT_ROLE, text="а", on_screen=True)],
                   cast_in_scene=["мастер"])
-    errors = validate_brief(_brief_v2([sc], cast))
+    errors = validate_brief(_brief_v2([sc], cast), is_music_clip=True)
     assert any(ASSISTANT_ROLE in e for e in errors)
 
 
@@ -117,5 +117,27 @@ def test_valid_mixed_scene_passes():
     sc = _scene_v2([Line(role=ASSISTANT_ROLE, text="Записал", on_screen=False),
                    Line(role="клиент", text="Спасибо", on_screen=True)],
                   cast_in_scene=["клиент"])
-    errors = validate_brief(_brief_v2([sc], cast))
+    errors = validate_brief(_brief_v2([sc], cast), is_music_clip=True)
     assert errors == []
+
+
+def test_multiline_assistant_brief_passes_when_not_music_clip():
+    """Закадр-поворот: sales_reels multi-line + assistant-реплика без явного
+    on_screen (default True) должна проходить — on_screen игнорируется вне music_clip."""
+    cast = [_hero("клиент")]
+    sc = _scene_v2([Line(role=ASSISTANT_ROLE, text="Записал"),
+                   Line(role="клиент", text="Спасибо")],
+                  cast_in_scene=["клиент"])
+    errors = validate_brief(_brief_v2([sc], cast), is_music_clip=False)
+    assert not any("on_screen" in e.lower() or ASSISTANT_ROLE in e for e in errors)
+
+
+def test_same_multiline_assistant_brief_still_rejected_for_music_clip():
+    """Тот же бриф под is_music_clip=True — инвариант липсинка не ослаблен."""
+    cast = [_hero("клиент")]
+    sc = _scene_v2([Line(role=ASSISTANT_ROLE, text="Записал"),
+                   Line(role="клиент", text="Спасибо")],
+                  cast_in_scene=["клиент"])
+    errors = validate_brief(_brief_v2([sc], cast), is_music_clip=True)
+    assert any("on_screen" in e.lower() for e in errors)
+    assert any(ASSISTANT_ROLE in e for e in errors)

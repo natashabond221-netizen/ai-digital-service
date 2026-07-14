@@ -2,7 +2,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from backend.agents.content.factory import assembly_nodes as an
-from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
+from backend.agents.content.factory.schemas import HeroProfile, Line, Scene, VideoBrief
 
 
 def _brief(scenes):
@@ -129,6 +129,120 @@ def test_voiceover_events_collects_offscreen_lines():
     ]}]
     survived = [{"index": 0, "path": "scene0.mp4"}]
     scene_starts = [0.0]
-    events = an._voiceover_events(scene_voices, survived, scene_starts)
-    # только закадровая идёт в overlay, с offset начала сцены
-    assert events == [("vo0.mp3", 0.0)]
+    events = an._voiceover_events(scene_voices, survived, scene_starts, probe=lambda p: 1.5)
+    # ПОВОРОТ: липсинка нет, обе реплики идут в закадр, встык по порядку
+    assert events == [("vo0.mp3", 0.0), ("v0_1.mp3", 1.5)]
+
+
+def test_line_events_sequential_offset_no_overlap():
+    # 2 реплики в сцене 0: длительности 2.0 и 3.0; сцена стартует в 0.0
+    scene_voices = [{"index": 0, "lines": [
+        {"role": "hero", "on_screen": True, "path": "/a.mp3"},
+        {"role": "assistant", "on_screen": False, "path": "/b.mp3"},
+    ]}]
+    survived = [{"index": 0, "path": "/v0.mp4"}]
+    durs = {"/a.mp3": 2.0, "/b.mp3": 3.0}
+    evs = an._line_events(scene_voices, survived, [0.0], probe=lambda p: durs[p])
+    # обе реплики попадают (on_screen НЕ фильтруется), идут встык
+    assert [(e["path"], e["start"], e["end"]) for e in evs] == [
+        ("/a.mp3", 0.0, 2.0), ("/b.mp3", 2.0, 5.0)]
+
+
+def test_line_events_monolog_regression():
+    # одиночная реплика: start = начало сцены, как раньше
+    scene_voices = [{"index": 1, "lines": [
+        {"role": "hero", "on_screen": True, "path": "/m.mp3"}]}]
+    survived = [{"index": 1, "path": "/v1.mp4"}]
+    evs = an._line_events(scene_voices, survived, [4.0], probe=lambda p: 1.5)
+    assert [(e["path"], e["start"]) for e in evs] == [("/m.mp3", 4.0)]
+
+
+def test_voiceover_events_uses_line_events():
+    scene_voices = [{"index": 0, "lines": [
+        {"role": "a", "on_screen": True, "path": "/x.mp3"},
+        {"role": "b", "on_screen": False, "path": "/y.mp3"}]}]
+    survived = [{"index": 0, "path": "/v.mp4"}]
+    evs = an._voiceover_events(scene_voices, survived, [0.0], probe=lambda p: 1.0)
+    assert evs == [("/x.mp3", 0.0), ("/y.mp3", 1.0)]
+
+
+def test_assemble_node_voiceover_sequential(monkeypatch, tmp_path):
+    """assemble_node передаёт probe в _voiceover_events → offset последователен."""
+    # 1 сцена, 2 реплики по 1с → второй голос сдвинут на 1с (не 0)
+    cmds = []
+    brief = _brief([_scene(0, dialogue=None)])
+    a_path = str(tmp_path / "a.mp3")
+    b_path = str(tmp_path / "b.mp3")
+    v_path = str(tmp_path / "v.mp4")
+    scene_voices = [{"index": 0, "lines": [
+        {"role": "a", "on_screen": True, "path": a_path},
+        {"role": "b", "on_screen": False, "path": b_path}]}]
+
+    st = _gstate(brief=brief, scene_voices=scene_voices,
+                 scene_videos=[{"index": 0, "path": v_path, "status": "ok", "muted": True}])
+
+    # Контракт: assemble_node должен передавать probe в _voiceover_events
+    # Проверяем, что _voiceover_events получит кастомный probe (не дефолт)
+    captured_probe = []
+    orig_voe = an._voiceover_events
+    def capturing_voe(sv, survived, ss, probe=an._probe_duration):
+        captured_probe.append(probe)
+        # Используем stub, чтобы не вызывать ffprobe
+        return orig_voe(sv, survived, ss, lambda p: 1.0)
+    monkeypatch.setattr(an, "_voiceover_events", capturing_voe)
+
+    # Передаём кастомный probe в assemble_node
+    custom_probe = lambda p: 2.5
+    an.assemble_node(st, run=lambda c: cmds.append(c), probe=custom_probe)
+
+    # Проверяем, что _voiceover_events был вызван с переданным probe (не дефолтом)
+    assert captured_probe, "_voiceover_events не был вызван"
+    assert captured_probe[0] is custom_probe, \
+        f"assemble_node должен передавать свой probe в _voiceover_events, " \
+        f"получили {captured_probe[0]}"
+
+
+def test_subtitle_scenes_per_line():
+    # 2 реплики озвучены → 2 субтитра, тайминг = тайминг голоса (не длина сцены)
+    sc = Scene(index=0, visual_desc="x", motion="m", shot_type="общий",
+               duration_sec=5.0, cast_in_scene=["hero"], lines=[
+                   Line(role="hero", text="Привет", on_screen=True),
+                   Line(role="assistant", text="Записал вас", on_screen=False)])
+    brief = _brief([sc])
+    state = {"brief": brief, "scene_voices": [{"index": 0, "lines": [
+        {"role": "hero", "on_screen": True, "path": "/a.mp3"},
+        {"role": "assistant", "on_screen": False, "path": "/b.mp3"}]}]}
+    survived = [{"index": 0, "path": "/v.mp4"}]
+    out = an._subtitle_scenes(state, survived, [0.0], [5.0], probe=lambda p: 2.0)
+    assert out == [
+        {"start": 0.0, "end": 2.0, "text": "Привет"},
+        {"start": 2.0, "end": 4.0, "text": "Записал вас"}]
+
+
+def test_subtitle_scenes_legacy_subtitle_ru():
+    # старый storyboard без озвученных lines, но с subtitle_ru → одна подпись на сцену
+    sc = Scene(index=0, visual_desc="x", motion="m", shot_type="общий",
+               duration_sec=5.0, subtitle_ru="Итог сцены", cast_in_scene=[], lines=[])
+    brief = _brief([sc])
+    state = {"brief": brief, "scene_voices": [{"index": 0, "lines": []}]}
+    survived = [{"index": 0, "path": "/v.mp4"}]
+    out = an._subtitle_scenes(state, survived, [0.0], [5.0], probe=lambda p: 2.0)
+    assert out == [{"start": 0.0, "end": 5.0, "text": "Итог сцены"}]
+
+
+def test_subtitle_scenes_text_matches_voiced_line_not_positional_index():
+    # РАССИНХРОН: в сцене 2 реплики, у ПЕРВОЙ path=None (не озвучена — пропущена
+    # _line_events), у ВТОРОЙ путь есть. Событие одно — и оно должно нести текст
+    # ВТОРОЙ реплики, а не sc.lines[0] (который был бы "Первая" при наивном
+    # позиционном сопоставлении по sc.lines).
+    sc = Scene(index=0, visual_desc="x", motion="m", shot_type="общий",
+               duration_sec=5.0, cast_in_scene=["hero"], lines=[
+                   Line(role="hero", text="Первая", on_screen=True),
+                   Line(role="assistant", text="Вторая", on_screen=False)])
+    brief = _brief([sc])
+    state = {"brief": brief, "scene_voices": [{"index": 0, "lines": [
+        {"role": "hero", "on_screen": True, "path": None},
+        {"role": "assistant", "on_screen": False, "path": "/b.mp3"}]}]}
+    survived = [{"index": 0, "path": "/v.mp4"}]
+    out = an._subtitle_scenes(state, survived, [0.0], [5.0], probe=lambda p: 2.0)
+    assert out == [{"start": 0.0, "end": 2.0, "text": "Вторая"}]

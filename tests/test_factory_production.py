@@ -30,10 +30,10 @@ def test_director_prompt_lists_cast_roles():
 def test_director_system_prompt_specifies_scene_contract():
     # баг E2E 2026-07-07: промпт не перечислял обязательные поля Scene и не диктовал
     # тип dialogue → Claude слал объект {'character','text'} и терял visual_desc/motion.
-    # (dialogue заменено на lines/on_screen в multi-line scene, Task 3)
+    # (Task 5: on_screen убран — фабрика перешла на закадр+субтитры, режиссёр его не размечает)
     p = DIRECTOR_SYSTEM_PROMPT
     for field in ("index", "visual_desc", "motion", "shot_type",
-                  "duration_sec", "cast_in_scene", "lines", "on_screen"):
+                  "duration_sec", "cast_in_scene", "lines"):
         assert field in p, f"промпт режиссёра не упоминает обязательное поле {field}"
     # dialogue должен быть строкой-или-null, а не объектом
     low = p.lower()

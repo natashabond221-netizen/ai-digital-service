@@ -196,24 +196,65 @@ def _index(lst, i):
     return next(x for x in lst if x["index"] == i)
 
 
-def test_videos_talking_uses_avatar(monkeypatch):
+def test_videos_talking_uses_avatar(monkeypatch, tmp_path):
+    # sales_reels: даже говорящая (on_screen) сцена больше не Avatar — липсинка
+    # нет, всё немое видео (закадр+субтитры). Avatar остаётся только music_clip.
     brief = _brief([_scene(0, dialogue="Привет")])
     client = AsyncMock()
     client.create_and_wait.return_value = ("http://x/v0.mp4", "t0")
     monkeypatch.setattr(mn, "_download", AsyncMock())
-    monkeypatch.setattr(mn, "upload_file", AsyncMock(side_effect=[
-        "https://cdn/f0.png", "https://cdn/voice0.mp3"]))
+    monkeypatch.setattr(mn, "_silent_start_frame",
+                        AsyncMock(return_value="https://cdn/start0.png"))
+    monkeypatch.setattr(mn.cfg, "MEDIA_DIR", tmp_path)
     st = _gstate(brief=brief, scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
                  scene_voices=[{"index": 0, "lines": [
                      {"role": "мастер", "on_screen": True, "path": "/tmp/voice0.mp3"}]}])
     out = asyncio.run(mn.generate_videos_node(st, client=client))
     v0 = _index(out["scene_videos"], 0)
-    assert v0["path"] and v0["muted"] is False   # avatar-клип со звуком
-    # avatar-модель с ПУБЛИЧНЫМИ url image+audio
+    assert v0["path"] and v0["muted"] is True   # немой клип, не avatar
+    call = client.create_and_wait.call_args
+    assert call.kwargs["model"] == mn.cfg.KIE_SILENT_VIDEO_MODEL
+
+
+def test_sales_reels_on_screen_line_still_silent(monkeypatch, tmp_path):
+    # sales_reels-сцена с on_screen-репликой → НЕ Avatar, а Kling silent
+    brief = _brief([_scene(0, dialogue="Привет")])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/v0.mp4", "t0")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "_silent_start_frame",
+                        AsyncMock(return_value="https://cdn/start0.png"))
+    monkeypatch.setattr(mn.cfg, "MEDIA_DIR", tmp_path)
+    st = _gstate(brief=brief, scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
+                 scene_voices=[{"index": 0, "lines": [
+                     {"role": "мастер", "on_screen": True, "path": "/tmp/voice0.mp3"}]}])
+    out = asyncio.run(mn.generate_videos_node(st, client=client))
+    v0 = _index(out["scene_videos"], 0)
+    assert v0["muted"] is True
+    call = client.create_and_wait.call_args
+    assert call.kwargs["model"] == mn.cfg.KIE_SILENT_VIDEO_MODEL
+    assert call.kwargs["model"] != mn.cfg.KIE_AVATAR_MODEL
+
+
+def test_music_clip_sung_on_screen_still_uses_avatar(monkeypatch):
+    # регресс-страховка: music_clip с sung_on_screen=True по-прежнему Avatar
+    sc = Scene(index=0, visual_desc="v", motion="m", shot_type="общий",
+               duration_sec=2.0, dialogue="ла-ла", cast_in_scene=["мастер"],
+               sung_on_screen=True)
+    brief = _brief([sc])
+    client = AsyncMock()
+    client.create_and_wait.return_value = ("http://x/v0.mp4", "t0")
+    monkeypatch.setattr(mn, "_download", AsyncMock())
+    monkeypatch.setattr(mn, "upload_file", AsyncMock(side_effect=[
+        "https://cdn/f0.png", "https://cdn/seg0.mp3"]))
+    monkeypatch.setattr(mn, "_run_ffmpeg", MagicMock())
+    st = _gstate(brief=brief, mode="music_clip", music_path="/tmp/track.mp3",
+                 scene_frames=[{"index": 0, "path": "/tmp/f0.png"}])
+    out = asyncio.run(mn.generate_videos_node(st, client=client))
     call = client.create_and_wait.call_args
     assert call.kwargs["model"] == mn.cfg.KIE_AVATAR_MODEL
-    assert call.kwargs["input"]["image_url"] == "https://cdn/f0.png"
-    assert call.kwargs["input"]["audio_url"] == "https://cdn/voice0.mp3"
+    v0 = _index(out["scene_videos"], 0)
+    assert v0["path"] is not None
 
 
 def test_silent_start_frame_generates_and_uploads(monkeypatch):
@@ -284,8 +325,13 @@ def test_videos_continuity_uses_tail_image(monkeypatch):
 
 
 def test_videos_no_continuity_across_class_boundary(monkeypatch):
-    # говорящая (0) → немая continuity (1): last-frame НЕ берётся из avatar-лица
-    brief = _brief([_scene(0, dialogue="Привет"), _scene(1, dialogue=None)])
+    # music_clip: поющая в кадре (0, avatar) → немая continuity (1): last-frame
+    # НЕ берётся из avatar-лица (sales_reels больше не знает avatar-сцен вовсе).
+    sc0 = Scene(index=0, visual_desc="v", motion="m", shot_type="общий",
+                duration_sec=2.0, dialogue="ла-ла", cast_in_scene=["мастер"],
+                sung_on_screen=True)
+    sc1 = _scene(1, dialogue=None)
+    brief = _brief([sc0, sc1])
     client = AsyncMock()
     # сцена 0 (avatar) и сцена 1 (Kling) — обе через create_and_wait
     client.create_and_wait.return_value = ("http://x/v.mp4", "t")
@@ -293,13 +339,13 @@ def test_videos_no_continuity_across_class_boundary(monkeypatch):
                         AsyncMock(return_value="https://cdn/start.png"))
     monkeypatch.setattr(mn, "_download", AsyncMock())
     monkeypatch.setattr(mn, "upload_file", AsyncMock(return_value="https://cdn/x"))
+    monkeypatch.setattr(mn, "_run_ffmpeg", MagicMock())
     called = {}
     monkeypatch.setattr(mn, "extract_last_frame",
                         lambda v, d: called.setdefault("hit", True))
-    st = _gstate(brief=brief, video_provider="kling",
+    st = _gstate(brief=brief, mode="music_clip", music_path="/tmp/track.mp3",
+                 video_provider="kling",
                  scene_frames=[{"index": 0, "path": "/tmp/f0.png"}],
-                 scene_voices=[{"index": 0, "lines": [
-                     {"role": "мастер", "on_screen": True, "path": "/tmp/v0.mp3"}]}],
                  scene_prompts=[
                      {"index": 0, "provider_prompt": "P0", "is_continuity": False},
                      {"index": 1, "provider_prompt": "P1", "is_continuity": True}])

@@ -103,8 +103,8 @@ def assemble_node(
     scene_starts = [0.0] + offs   # приблизительное начало каждой сцены во времени финала
 
     # 2.5) voice-over: закадровые реплики поверх видео (ДО музыки — музыка duck'ается
-    # под весь голос). on_screen-реплики уже вшиты в Avatar-видео, их не накладываем.
-    vo_events = _voiceover_events(state["scene_voices"], survived, scene_starts)
+    # под весь голос). Все реплики идут закадром (липсинк отключен), offset последователен.
+    vo_events = _voiceover_events(state["scene_voices"], survived, scene_starts, probe)
     if vo_events:
         vo_dest = str(workdir / "voiceover.mp4")
         run(asm.build_voiceover_mix_cmd(current, vo_events, vo_dest))
@@ -132,7 +132,7 @@ def assemble_node(
 
     # 4) субтитры по тумблеру
     if state["subtitles_enabled"]:
-        ass_scenes = _subtitle_scenes(state, survived, scene_starts, durations)
+        ass_scenes = _subtitle_scenes(state, survived, scene_starts, durations, probe)
         ass_path = str(workdir / "subs.ass")
         with open(ass_path, "w", encoding="utf-8") as fh:
             fh.write(asm.build_ass(ass_scenes))
@@ -145,33 +145,46 @@ def assemble_node(
     return {"final_video_path": current, "errors": errors}
 
 
-def _voiceover_events(scene_voices, survived, scene_starts) -> list[tuple[str, float]]:
-    """Собирает (путь_voice, offset_сек) закадровых реплик уцелевших сцен.
+def _line_events(scene_voices, survived, scene_starts, probe=_probe_duration) -> list[dict]:
+    """Per-line события с АБСОЛЮТНЫМ временем финала, реплики сцены встык.
 
-    on_screen-реплики НЕ включаются — их звук уже в Avatar-видео. Offset реплики =
-    начало сцены в финале + сумма длительностей предыдущих реплик сцены.
-    Длительности голосов заранее не пробируем — упрощение: закадровые реплики
-    стартуют от начала сцены встык по порядку (offset начала сцены как база).
+    Все реплики с path включаются (фильтра on_screen нет — липсинка нет, весь
+    звук идёт закадром). Внутри сцены реплики идут последовательно:
+    start(i) = начало_сцены + Σ длительностей реплик [0..i-1]. text=None здесь;
+    заполняется в _subtitle_scenes по brief. Единый источник таймингов для
+    voice-over и субтитров — иначе рассинхрон.
 
     Args:
-        scene_voices: [{index, lines:[{role,on_screen,path}]}].
+        scene_voices: [{index, lines:[{role,on_screen,path|None}]}].
         survived: уцелевшие scene_videos [{index, path}].
         scene_starts: начала сцен во времени финала (по позиции в survived).
+        probe: ffprobe-длительность mp3 (тесты подменяют).
 
     Returns:
-        Список (voice_path, offset_сек) для build_voiceover_mix_cmd.
+        [{index, path, text, start, end}] по порядку сцен и реплик.
     """
     by_index = {v["index"]: v for v in scene_voices}
-    events: list[tuple[str, float]] = []
+    events: list[dict] = []
     for pos, sv_video in enumerate(survived):
         start = scene_starts[pos] if pos < len(scene_starts) else 0.0
         sv = by_index.get(sv_video["index"])
         if not sv:
             continue
+        cursor = start
         for ln in sv.get("lines", []):
-            if not ln["on_screen"] and ln.get("path"):
-                events.append((ln["path"], start))
+            if not ln.get("path"):
+                continue
+            dur = probe(ln["path"])
+            events.append({"index": sv_video["index"], "path": ln["path"],
+                           "text": None, "start": cursor, "end": cursor + dur})
+            cursor += dur
     return events
+
+
+def _voiceover_events(scene_voices, survived, scene_starts, probe=_probe_duration) -> list[tuple[str, float]]:
+    """(путь_voice, offset_сек) закадровых реплик — тонкая обёртка над _line_events."""
+    return [(e["path"], e["start"])
+            for e in _line_events(scene_voices, survived, scene_starts, probe)]
 
 
 def _scene_by_index(state: GeneratorState, index: int):
@@ -182,9 +195,41 @@ def _scene_by_index(state: GeneratorState, index: int):
     return None
 
 
-def _subtitle_scenes(state, survived, scene_starts, durations) -> list[dict]:
-    """Собирает [{start, end, text}] для ASS из subtitle_ru уцелевших сцен."""
+def _subtitle_scenes(state, survived, scene_starts, durations, probe=_probe_duration) -> list[dict]:
+    """Собирает [{start, end, text}] для ASS.
+
+    Приоритет — по репликам (новый формат): каждая озвученная Line → субтитр с
+    таймингом её голоса (тот же offset+длительность, что voice-over → синхрон без
+    STT). text = line.text дословно (что произнёс TTS). Fallback (старые
+    storyboard без озвученных lines): одна подпись subtitle_ru на всю сцену.
+
+    scene_voices["lines"] несёт {role, on_screen, path|None} — БЕЗ text (см.
+    media_nodes._synthesize_voices_node). Но он строится 1:1 позиционно из
+    brief.scenes[].lines (та же длина, тот же порядок, path=None не выбрасывает
+    элемент — только помечает неудачу). Поэтому текст берём из sc.lines[li] по
+    ТОЙ ЖЕ позиции li в scene_voices["lines"], на которой найден path — а не из
+    отдельно re-индексированного списка "только озвученные". Так индекс не
+    съезжает, если в сцене есть реплика без голоса (path=None) перед озвученной.
+    """
+    events = _line_events(state["scene_voices"], survived, scene_starts, probe)
+    by_index = {sv["index"]: sv for sv in state["scene_voices"]}
     out: list[dict] = []
+    cursor_by_scene: dict[int, int] = {}
+    for ev in events:
+        sv = by_index.get(ev["index"])
+        sc = _scene_by_index(state, ev["index"])
+        sv_lines = sv["lines"] if sv else []
+        # ищем следующую (после cursor) позицию li в scene_voices["lines"] с этим path,
+        # чтобы взять sc.lines[li].text той же позиции — синхронно с _line_events
+        li = cursor_by_scene.get(ev["index"], 0)
+        while li < len(sv_lines) and sv_lines[li].get("path") != ev["path"]:
+            li += 1
+        cursor_by_scene[ev["index"]] = li + 1
+        if sc and li < len(sc.lines):
+            out.append({"start": ev["start"], "end": ev["end"], "text": sc.lines[li].text})
+    if out:
+        return out
+    # fallback: старый формат subtitle_ru (одна подпись на сцену)
     for pos, v in enumerate(survived):
         sc = _scene_by_index(state, v["index"])
         if sc and sc.subtitle_ru:

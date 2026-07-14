@@ -72,6 +72,49 @@ def test_worker_marks_done_partial(script_id, db_factory):
         assert job.finished_at is not None
 
 
+def test_worker_passes_subtitles_enabled_true_for_sales_reels(script_id, db_factory):
+    captured = {}
+
+    async def fake_director(**kw):
+        captured.update(kw)
+        return {"storyboard_id": "sb-1"}
+
+    async def fake_generator(**kw):
+        return {"scene_videos": [], "final_video_path": "final.mp4",
+                "storyboard_id": "sb-1", "draft_id": "d-1"}
+
+    job_id = pj.create_produce_job(script_id, session_factory=db_factory)
+    asyncio.run(pj.run_produce_job(job_id, script_id, session_factory=db_factory,
+                                   director=fake_director, generator=fake_generator))
+    assert captured["subtitles_enabled"] is True
+
+
+def test_worker_passes_subtitles_enabled_false_for_music_clip(db_factory):
+    sid = uuid.uuid4()
+    music_script = {**_SCRIPT_JSON, "mode": "music_clip"}
+    with db_factory() as s:
+        s.add(ContentScript(id=sid, mode="music_clip", topic="t",
+                            script=music_script, status="chosen",
+                            variant_group=uuid.uuid4()))
+        s.commit()
+    script_id = str(sid)
+
+    captured = {}
+
+    async def fake_director(**kw):
+        captured.update(kw)
+        return {"storyboard_id": "sb-1"}
+
+    async def fake_generator(**kw):
+        return {"scene_videos": [], "final_video_path": "final.mp4",
+                "storyboard_id": "sb-1", "draft_id": "d-1"}
+
+    job_id = pj.create_produce_job(script_id, session_factory=db_factory)
+    asyncio.run(pj.run_produce_job(job_id, script_id, session_factory=db_factory,
+                                   director=fake_director, generator=fake_generator))
+    assert captured["subtitles_enabled"] is False
+
+
 def test_worker_no_storyboard_fails(script_id, db_factory):
     async def fake_director(**kw):
         return {"storyboard_id": None}
