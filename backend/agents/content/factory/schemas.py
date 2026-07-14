@@ -47,6 +47,9 @@ class Line(BaseModel):
         text: текст реплики (RU) для TTS.
         on_screen: True — говорящий в кадре (Kling Avatar, липсинк, голос по его
             полу из каста); False — закадровый голос (voice-over поверх видео).
+            DEPRECATED: липсинка нет (фабрика на закадре+субтитрах); поле
+            сохранено только для graceful-чтения старых storyboard через
+            _migrate_legacy_dialogue; на генерацию не влияет.
     """
 
     role: str

@@ -134,10 +134,12 @@ async def run_produce_job(
                 return
             script = effective_script(row)
         niche = script.mode
-        # 1) Режиссёр → раскадровка
+        # 1) Режиссёр → раскадровка. Субтитры везде, кроме music_clip (лирика
+        # в кадре — субтитры поверх мешают).
+        subtitles_enabled = niche != "music_clip"
         dstate = await director(niche=niche, forced_topic=script.topic,
                                 script=script, aspect_ratio=script.aspect_ratio,
-                                subtitles_enabled=False)
+                                subtitles_enabled=subtitles_enabled)
         storyboard_id = dstate.get("storyboard_id")
         if storyboard_id is None:
             _finalize(job_id, session_factory=session_factory, status="failed",
