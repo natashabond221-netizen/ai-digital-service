@@ -6,7 +6,7 @@ LLM решает ЧТО снять, backend проверяет, что РАЗР�
 """
 from __future__ import annotations
 
-from backend.agents.content.factory.schemas import ASSISTANT_ROLE, VideoBrief
+from backend.agents.content.factory.schemas import ASSISTANT_ROLE, NARRATOR_ROLE, VideoBrief
 
 MAX_SCENES = 8
 MAX_TOTAL_SEC = 60.0
@@ -19,6 +19,7 @@ class StoryboardError(ValueError):
 
 def validate_brief(
     brief: VideoBrief, known_roles: set[str] | None = None, is_music_clip: bool = False,
+    is_narrator: bool = False,
 ) -> list[str]:
     """Проверяет бриф по детерминированным правилам continuity/хронометража.
 
@@ -30,6 +31,8 @@ def validate_brief(
             (≤1 on_screen-реплика на сцену, assistant всегда закадром). Для
             остальных режимов (sales_reels и т.п.) весь звук закадровый
             (voice-over) — on_screen на генерацию не влияет, инварианты не нужны.
+        is_narrator: формат «закадр-нарратив» (sales_reels) — каждая сцена обязана
+            нести ровно одну реплику role==NARRATOR_ROLE, других ролей быть не должно.
 
     Returns:
         Список человекочитаемых ошибок; пустой список = бриф валиден.
@@ -65,6 +68,18 @@ def validate_brief(
                     errors.append(
                         f"сцена {pos}: on_screen-реплика роли '{ln.role}' отсутствует "
                         f"в cast_in_scene {sc.cast_in_scene}")
+
+        if is_narrator:
+            narrator_lines = [ln for ln in sc.lines if ln.role == NARRATOR_ROLE]
+            if len(narrator_lines) != 1:
+                errors.append(
+                    f"сцена {pos}: формат нарратив требует ровно 1 реплику narrator, "
+                    f"получено {len(narrator_lines)}")
+            non_narrator = [ln for ln in sc.lines if ln.role != NARRATOR_ROLE]
+            if non_narrator:
+                errors.append(
+                    f"сцена {pos}: в нарративе допустима только роль '{NARRATOR_ROLE}', "
+                    f"найдены другие: {[ln.role for ln in non_narrator]}")
 
     total = sum(sc.duration_sec for sc in scenes)
     if total > MAX_TOTAL_SEC:
