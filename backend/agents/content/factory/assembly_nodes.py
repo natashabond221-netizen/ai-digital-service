@@ -89,6 +89,18 @@ def assemble_node(
         norm_paths.append(dest)
         durations.append(probe(dest))
 
+    # аутро: PNG-эмблема → mp4 → нормализация → последняя muted-сцена в concat.
+    # НЕ пост-проход: так total (для -shortest музыки и -t voice-over) включает аутро.
+    if cfg.OUTRO_ENABLED and cfg.OUTRO_EMBLEM_PATH.exists():
+        outro_raw = str(workdir / "outro_raw.mp4")
+        run(asm.build_outro_cmd(str(cfg.OUTRO_EMBLEM_PATH), cfg.OUTRO_DURATION_SEC, aspect, outro_raw))
+        outro_norm = str(workdir / "outro_norm.mp4")
+        run(asm.build_norm_cmd(outro_raw, outro_norm, muted=True, aspect_ratio=aspect))
+        norm_paths.append(outro_norm)
+        durations.append(probe(outro_norm))
+    elif cfg.OUTRO_ENABLED:
+        errors.append(f"assemble: аутро включено, но нет эмблемы {cfg.OUTRO_EMBLEM_PATH} — ролик без аутро")
+
     # 2) склейка видео+голос
     concat_dest = str(workdir / "concat.mp4")
     run(asm.build_concat_cmd(norm_paths, durations, concat_dest))
@@ -226,7 +238,16 @@ def _subtitle_scenes(state, survived, scene_starts, durations, probe=_probe_dura
             li += 1
         cursor_by_scene[ev["index"]] = li + 1
         if sc and li < len(sc.lines):
-            out.append({"start": ev["start"], "end": ev["end"], "text": sc.lines[li].text})
+            full_text = sc.lines[li].text
+            chunks = asm.split_into_chunks(full_text)
+            total_words = sum(len(c.split()) for c in chunks)
+            window = ev["end"] - ev["start"]
+            cur = ev["start"]
+            for ch in chunks:
+                frac = len(ch.split()) / total_words if total_words else 0.0
+                seg = window * frac
+                out.append({"start": cur, "end": cur + seg, "text": ch})
+                cur += seg
     if out:
         return out
     # fallback: старый формат subtitle_ru (одна подпись на сцену)
