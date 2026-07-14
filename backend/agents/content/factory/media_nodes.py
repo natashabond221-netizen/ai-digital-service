@@ -23,10 +23,17 @@ from backend.agents.content.factory.media_clients import (
     generate_music_suno, upload_file,
 )
 from backend.agents.content.factory.media_state import GeneratorState
+from backend.agents.content.factory.openrouter_media_client import (
+    OpenRouterMediaClient,
+)
 from backend.agents.content.factory.schemas import ASSISTANT_ROLE, Line
 from backend.agents.content.factory.storyboard_repo import load_approved
 from backend.db.models import ContentHero
 from backend.db.session import get_session
+
+# Единственный инстанс OpenRouter-клиента: 4 медиа-узла выбирают его вместо KIE
+# по флагу состояния (image_provider/video_provider_platform/audio_provider).
+openrouter_client = OpenRouterMediaClient()
 
 
 async def _download(url: str, dest: Path) -> None:
@@ -103,21 +110,31 @@ async def generate_voices_node(state: GeneratorState, *, client) -> dict:
             continue
         line_results: list[dict] = []
         for li, ln in enumerate(sc.lines):
+            openrouter = state.get("audio_provider", "kie") == "openrouter"
             if ln.role == ASSISTANT_ROLE:
-                voice = cfg.ASSISTANT_VOICE_ID
+                voice = (cfg.OPENROUTER_ASSISTANT_VOICE_ID if openrouter
+                         else cfg.ASSISTANT_VOICE_ID)
             else:
                 hero = by_role.get(ln.role)
                 voice = hero.voice_id if (hero and hero.voice_id) else cfg.VOICE_FALLBACK
             try:
-                # ElevenLabs text-to-dialogue-v3: input = dialogue-МАССИВ + язык
-                # (доказано R&D; {"text","voice"} даёт 422)
-                url, _ = await client.create_and_wait(
-                    model=cfg.TTS_MODEL,
-                    input={"dialogue": [{"text": ln.text, "voice": voice}],
-                           "language_code": cfg.TTS_LANGUAGE},
-                    max_wait=cfg.VOICE_MAX_WAIT, poll_interval=cfg.VOICE_POLL)
                 dest = cfg.MEDIA_DIR / state["niche"] / f"voice_{sc.index}_{li}.mp3"
-                await _download(url, dest)
+                if openrouter:
+                    # OpenRouter (gpt-audio): клиент сам пишет mp3 на dest, БЕЗ _download
+                    await openrouter_client.create_and_wait(
+                        model=cfg.OPENROUTER_AUDIO_MODEL,
+                        input={"_media": "voice", "text": ln.text, "voice": voice,
+                               "dest": str(dest)},
+                        max_wait=cfg.VOICE_MAX_WAIT, poll_interval=cfg.VOICE_POLL)
+                else:
+                    # ElevenLabs text-to-dialogue-v3: input = dialogue-МАССИВ + язык
+                    # (доказано R&D; {"text","voice"} даёт 422)
+                    url, _ = await client.create_and_wait(
+                        model=cfg.TTS_MODEL,
+                        input={"dialogue": [{"text": ln.text, "voice": voice}],
+                               "language_code": cfg.TTS_LANGUAGE},
+                        max_wait=cfg.VOICE_MAX_WAIT, poll_interval=cfg.VOICE_POLL)
+                    await _download(url, dest)
                 path = str(dest)
             except Exception as e:  # noqa: BLE001 — graceful по дизайну
                 logger.warning("voice scene {} line {} failed: {}", sc.index, li, e)
@@ -152,13 +169,21 @@ async def ensure_ref_frames_node(
             frames[hero.role] = hero.ref_image_path
             continue
         try:
-            url, _ = await client.create_and_wait(
-                model=cfg.KIE_REF_MODEL,
-                input={"prompt": hero.appearance, "aspect_ratio": "9:16",
-                       "output_format": "png"},
-                max_wait=cfg.REF_MAX_WAIT, poll_interval=cfg.REF_POLL)
             dest = cfg.MEDIA_DIR / state["niche"] / f"ref_{hero.role}.png"
-            await _download(url, dest)
+            if state.get("image_provider", "kie") == "openrouter":
+                # OpenRouter (v1 text→image): клиент сам пишет png на dest
+                await openrouter_client.create_and_wait(
+                    model=cfg.OPENROUTER_REF_MODEL,
+                    input={"_media": "image", "prompt": hero.appearance,
+                           "aspect_ratio": "9:16", "dest": str(dest)},
+                    max_wait=cfg.REF_MAX_WAIT, poll_interval=cfg.REF_POLL)
+            else:
+                url, _ = await client.create_and_wait(
+                    model=cfg.KIE_REF_MODEL,
+                    input={"prompt": hero.appearance, "aspect_ratio": "9:16",
+                           "output_format": "png"},
+                    max_wait=cfg.REF_MAX_WAIT, poll_interval=cfg.REF_POLL)
+                await _download(url, dest)
             frames[hero.role] = str(dest)
             with session_factory() as s:
                 rows = s.execute(
@@ -205,16 +230,24 @@ async def generate_scene_frames_node(state: GeneratorState, *, client) -> dict:
             prompt = (f"Тот же самый человек с референс-фото, сохрани лицо и "
                       f"внешность без изменений. Обстановка: {brief.world}. "
                       f"В кадре: {sc.visual_desc}. Вертикальный кадр 9:16.")
-            input_payload = {"prompt": prompt, "aspect_ratio": "9:16",
-                             "output_format": "png"}
-            if ref:
-                # image-to-image требует ПУБЛИЧНЫЙ URL, локальный путь не примут
-                input_payload["image_url"] = await upload_file(ref)
-            url, _ = await client.create_and_wait(
-                model=cfg.KIE_SCENE_FRAME_MODEL, input=input_payload,
-                max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
             dest = cfg.MEDIA_DIR / state["niche"] / f"frame_{sc.index}.png"
-            await _download(url, dest)
+            if state.get("image_provider", "kie") == "openrouter":
+                # OpenRouter (v1 text→image): реф image_url НЕ передаём
+                await openrouter_client.create_and_wait(
+                    model=cfg.OPENROUTER_SCENE_FRAME_MODEL,
+                    input={"_media": "image", "prompt": prompt,
+                           "aspect_ratio": "9:16", "dest": str(dest)},
+                    max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
+            else:
+                input_payload = {"prompt": prompt, "aspect_ratio": "9:16",
+                                 "output_format": "png"}
+                if ref:
+                    # image-to-image требует ПУБЛИЧНЫЙ URL, локальный путь не примут
+                    input_payload["image_url"] = await upload_file(ref)
+                url, _ = await client.create_and_wait(
+                    model=cfg.KIE_SCENE_FRAME_MODEL, input=input_payload,
+                    max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
+                await _download(url, dest)
             frames.append({"index": sc.index, "path": str(dest)})
         except Exception as e:  # noqa: BLE001 — graceful по дизайну
             logger.warning("scene_frame {} failed: {}", sc.index, e)
@@ -380,27 +413,46 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
                 # этничность: Kling анимирует НАШ кадр, не генерит человека с нуля)
                 start_url = await _silent_start_frame(
                     client, prompt, state["niche"], sc.index)
-                kling_input: dict = {
-                    "prompt": prompt, "image_url": start_url, "duration": "5",
-                    "negative_prompt": cfg.KLING_NEGATIVE_PROMPT,
-                    "cfg_scale": cfg.KLING_CFG_SCALE,
-                }
-                # continuity: last-frame ПРЕДЫДУЩЕЙ НЕМОЙ сцены → хвостовой кадр
-                # (Kling tail_image_url, а не костыль veo со стартовым кадром;
-                # лицо из avatar-сцены как хвост заезда машины = мусор → только немые)
-                if prompt_row.get("is_continuity") and prev_silent_path:
-                    frame_dest = str(cfg.MEDIA_DIR / state["niche"]
-                                     / f"lastframe_{sc.index}.png")
-                    last = extract_last_frame(prev_silent_path, frame_dest)
-                    if last:
-                        kling_input["tail_image_url"] = await upload_file(last)
-                url, task_id = await client.create_and_wait(
-                    model=cfg.KIE_SILENT_VIDEO_MODEL, input=kling_input,
-                    max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL)
+                if state.get("video_provider_platform", "kie") == "openrouter":
+                    # OpenRouter немая: клиент сам пишет mp4 на dest, БЕЗ _download.
+                    # tail_image_url для OpenRouter не передаём (v1). model_key →
+                    # маппинг модели внутри клиента.
+                    or_attempt = attempts.get(sc.index, 0)
+                    or_dest = (cfg.MEDIA_DIR / state["niche"]
+                               / f"scene_{sc.index}_take{or_attempt}.mp4")
+                    await openrouter_client.create_and_wait(
+                        model="",
+                        input={"_media": "video", "model_key": state["video_model"],
+                               "prompt": prompt, "image_url": start_url,
+                               "duration": 5, "aspect_ratio": state["aspect_ratio"],
+                               "dest": str(or_dest)},
+                        max_wait=cfg.OPENROUTER_VIDEO_MAX_WAIT,
+                        poll_interval=cfg.OPENROUTER_VIDEO_POLL)
+                    url = None            # файл уже на диске — общий _download пропустим
+                    task_id = None
+                else:
+                    kling_input: dict = {
+                        "prompt": prompt, "image_url": start_url, "duration": "5",
+                        "negative_prompt": cfg.KLING_NEGATIVE_PROMPT,
+                        "cfg_scale": cfg.KLING_CFG_SCALE,
+                    }
+                    # continuity: last-frame ПРЕДЫДУЩЕЙ НЕМОЙ сцены → хвостовой кадр
+                    # (Kling tail_image_url, а не костыль veo со стартовым кадром;
+                    # лицо из avatar-сцены как хвост заезда машины = мусор → только немые)
+                    if prompt_row.get("is_continuity") and prev_silent_path:
+                        frame_dest = str(cfg.MEDIA_DIR / state["niche"]
+                                         / f"lastframe_{sc.index}.png")
+                        last = extract_last_frame(prev_silent_path, frame_dest)
+                        if last:
+                            kling_input["tail_image_url"] = await upload_file(last)
+                    url, task_id = await client.create_and_wait(
+                        model=cfg.KIE_SILENT_VIDEO_MODEL, input=kling_input,
+                        max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL)
                 muted = True
             attempt = attempts.get(sc.index, 0)
             dest = cfg.MEDIA_DIR / state["niche"] / f"scene_{sc.index}_take{attempt}.mp4"
-            await _download(url, dest)
+            if url is not None:            # OpenRouter уже записал файл на dest
+                await _download(url, dest)
             if not talking:
                 prev_silent_path = str(dest)
             # music_clip: звук финала = цельный трек Suno, потому ВСЕ сцены muted
