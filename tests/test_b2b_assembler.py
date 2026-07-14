@@ -158,6 +158,48 @@ def test_voiceover_mix_empty_is_passthrough_or_copy():
     assert "concat.mp4" in cmd
 
 
+def test_split_into_chunks_basic():
+    assert asm.split_into_chunks("раз два три четыре пять шесть") == ["раз два три", "четыре пять шесть"]
+
+
+def test_split_into_chunks_one_word():
+    assert asm.split_into_chunks("привет") == ["привет"]
+
+
+def test_split_into_chunks_empty():
+    assert asm.split_into_chunks("") == []
+    assert asm.split_into_chunks("   ") == []
+
+
+def test_split_into_chunks_multiple_spaces_no_empty_tokens():
+    # двойные пробелы не дают пустых чанков
+    out = asm.split_into_chunks("раз  два   три")
+    assert out == ["раз два три"]
+
+
+def test_split_into_chunks_preserves_all_words():
+    text = "AI-агент отвечает клиентам 24/7 и не теряет заявки"
+    out = asm.split_into_chunks(text, max_words=3)
+    # сумма слов чанков == числу слов исходника (ничего не потеряно/не задвоено)
+    assert sum(len(c.split()) for c in out) == len(text.split())
+    # дефис-слова и числа не разорваны
+    assert "AI-агент" in " ".join(out)
+    assert "24/7" in " ".join(out)
+
+
+def test_build_outro_cmd_args():
+    cmd = asm.build_outro_cmd("emblem.png", 3.5, "9:16", "outro.mp4")
+    joined = " ".join(cmd)
+    assert "emblem.png" in joined
+    assert "3.5" in joined                 # длительность
+    assert "scale=720:1280" in joined      # нормализация под 9:16
+    assert "outro.mp4" == cmd[-1]
+    # своего fade нет — переход даёт xfade concat
+    assert "fade=" not in joined
+    # H1: длительность задана и в anullsrc (конечный аудиовход для -shortest)
+    assert "anullsrc=r=48000:cl=stereo:d=3.5" in joined
+
+
 @pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")),
                     reason="нужны ffmpeg/ffprobe")
 def test_voiceover_mix_real_duration_is_max_not_hour(tmp_path):

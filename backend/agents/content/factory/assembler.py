@@ -385,6 +385,55 @@ def build_ass(scenes: list[dict]) -> str:
     return header + "\n".join(lines) + "\n"
 
 
+def split_into_chunks(text: str, max_words: int = 3) -> list[str]:
+    """Бьёт текст на короткие фразы по ≤max_words СЛОВ (для субтитров-фраз).
+
+    Работает по СЛОВАМ (str.split), не по символам: дефис-слова («AI-агент») и
+    числа («24/7», «30%») остаются одним словом; множественные пробелы не дают
+    пустых токенов. Сумма слов всех чанков равна числу слов исходника.
+
+    Args:
+        text: исходный текст фрагмента.
+        max_words: максимум слов в одной фразе-субтитре.
+
+    Returns:
+        Список фраз; пустой список для пустой/пробельной строки.
+    """
+    words = text.split()
+    return [" ".join(words[i:i + max_words]) for i in range(0, len(words), max_words)]
+
+
+def build_outro_cmd(emblem_png: str, dur: float, aspect_ratio: str = "9:16",
+                    dest: str = "outro.mp4") -> list[str]:
+    """PNG-эмблема → немой mp4-клип dur сек (loop статичного кадра), нормализованный.
+
+    Своего fade НЕ добавляет — переход в аутро даёт xfade из build_concat_cmd
+    (аутро идёт последней muted-сценой в norm_paths). Звук — сгенерированная
+    тишина (клип пойдёт в общий concat как немая сцена).
+
+    Args:
+        emblem_png: путь к PNG-эмблеме.
+        dur: длительность клипа (сек).
+        aspect_ratio: целевая ориентация "9:16"|"16:9"|"1:1".
+        dest: путь выходного mp4.
+
+    Returns:
+        Список аргументов ffmpeg (без запуска).
+    """
+    # H1: длительность задана И в anullsrc (d={dur}), И через -t → -shortest опирается
+    # на КОНЕЧНЫЙ аудиовход, не только на -t; убирает хрупкость «1 кадр / зависание»
+    # при -loop 1 (бесконечная картинка) + бесконечный anullsrc.
+    return [
+        "ffmpeg", "-y", "-loop", "1", "-i", emblem_png,
+        "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={dur}",
+        "-t", str(dur),
+        "-vf", norm_target(aspect_ratio),
+        "-map", "0:v", "-map", "1:a", "-shortest",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+        "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", dest,
+    ]
+
+
 def build_subtitles_cmd(video: str, ass_path: str, dest: str) -> list[str]:
     """Прожигает ASS-субтитры в видео.
 
