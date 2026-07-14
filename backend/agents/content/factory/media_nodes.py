@@ -23,7 +23,7 @@ from backend.agents.content.factory.media_clients import (
     generate_music_suno, upload_file,
 )
 from backend.agents.content.factory.media_state import GeneratorState
-from backend.agents.content.factory.schemas import ASSISTANT_ROLE, Line
+from backend.agents.content.factory.schemas import ASSISTANT_ROLE, NARRATOR_ROLE, Line
 from backend.agents.content.factory.storyboard_repo import load_approved
 from backend.db.models import ContentHero
 from backend.db.session import get_session
@@ -102,6 +102,8 @@ async def generate_voices_node(state: GeneratorState, *, client) -> dict:
         for li, ln in enumerate(sc.lines):
             if ln.role == ASSISTANT_ROLE:
                 voice = cfg.ASSISTANT_VOICE_ID
+            elif ln.role == NARRATOR_ROLE:
+                voice = cfg.NARRATOR_VOICE_ID
             else:
                 hero = by_role.get(ln.role)
                 voice = hero.voice_id if (hero and hero.voice_id) else cfg.VOICE_FALLBACK
