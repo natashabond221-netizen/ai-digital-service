@@ -78,7 +78,7 @@ FRAME_POLL = 3
 # env-настройка в едином стиле с ref/frame-таймаутами (префикс FACTORY_).
 VIDEO_MAX_WAIT = int(os.environ.get("FACTORY_VIDEO_MAX_WAIT", "600"))
 VIDEO_POLL = 5
-VOICE_MAX_WAIT = 90
+VOICE_MAX_WAIT = int(os.environ.get("FACTORY_VOICE_MAX_WAIT", "180"))
 VOICE_POLL = 3
 MUSIC_MAX_WAIT = 180
 MUSIC_POLL = 5
