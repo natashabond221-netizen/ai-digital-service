@@ -110,11 +110,13 @@ async def generate_music_suno(
                 rr.raise_for_status()
                 data = (rr.json() or {}).get("data") or {}
                 status = data.get("status")
-                if status in ("SUCCESS", "FIRST_SUCCESS"):
-                    items = ((data.get("response") or {}).get("sunoData") or [])
-                    if items and items[0].get("audioUrl"):
-                        return items[0]["audioUrl"]
-                    raise MediaClientError("suno success but no audioUrl")
+                # audioUrl догоняет статус: на TEXT_SUCCESS он ещё пуст, появляется
+                # на FIRST_SUCCESS/SUCCESS (probe 2026-07-14). Не бросаем ошибку на
+                # пустой URL — продолжаем поллинг до появления (или таймаута), иначе
+                # race «статус успешный, но URL ещё пуст» = ролик без музыки.
+                items = ((data.get("response") or {}).get("sunoData") or [])
+                if items and items[0].get("audioUrl"):
+                    return items[0]["audioUrl"]
                 if status in ("FAILED", "CREATE_TASK_FAILED", "SENSITIVE_WORD_ERROR"):
                     raise MediaClientError(f"suno failed: {status}")
                 await asyncio.sleep(poll_interval)

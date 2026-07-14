@@ -42,6 +42,32 @@ def test_suno_polls_until_audio(monkeypatch):
     assert url == "https://cdn/music.mp3"
 
 
+def test_suno_waits_when_status_success_but_audiourl_empty(monkeypatch):
+    """audioUrl догоняет статус (TEXT_SUCCESS→FIRST_SUCCESS): пустой URL при
+    успешном статусе НЕ ошибка — поллинг продолжается до появления URL."""
+    calls = {"n": 0}
+
+    def handler(request):
+        if request.url.path.endswith("/generate") and request.method == "POST":
+            return httpx.Response(200, json={"data": {"taskId": "T2"}})
+        calls["n"] += 1
+        # TEXT_SUCCESS с пустым audioUrl (только streamAudioUrl) — раньше это
+        # роняло "suno success but no audioUrl", теперь ждём.
+        if calls["n"] < 3:
+            return httpx.Response(200, json={"data": {"status": "TEXT_SUCCESS",
+                "response": {"sunoData": [{"audioUrl": "",
+                    "streamAudioUrl": "https://musicfile.kie.ai/abc"}]}}})
+        return httpx.Response(200, json={"data": {"status": "FIRST_SUCCESS",
+            "response": {"sunoData": [{"audioUrl": "https://cdn/final.mp3"}]}}})
+
+    monkeypatch.setattr(mc, "_transport_for_test", _mock_transport(handler))
+    url = asyncio.run(mc.generate_music_suno(
+        "calm", callback_url="https://noop", model="V4",
+        max_wait=10, poll_interval=0))
+    assert url == "https://cdn/final.mp3"
+    assert calls["n"] >= 3, "должен был подождать, а не упасть на пустом URL"
+
+
 def test_veo_generate_polls_until_result(monkeypatch):
     # veo — ОТДЕЛЬНЫЙ эндпоинт /api/v1/veo/generate (НЕ jobs/createTask), результат
     # в response.resultUrls, статус в successFlag (probe 2026-07-07).
