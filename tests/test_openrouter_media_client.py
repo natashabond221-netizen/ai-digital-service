@@ -1,4 +1,10 @@
+import asyncio
+import base64
+
+import httpx
+
 from backend.agents.content.factory import media_config as cfg
+from backend.agents.content.factory import openrouter_media_client as orc
 
 
 def test_openrouter_voice_constants_exist():
@@ -15,3 +21,38 @@ def test_openrouter_model_constants_exist():
     assert cfg.OPENROUTER_VIDEO_MODELS["wan-2.6"] == "alibaba/wan-2.6"
     assert cfg.OPENROUTER_VIDEO_MODELS["seedance-1-5-pro"] == "bytedance/seedance-1-5-pro"
     assert cfg.OPENROUTER_REF_MODEL == "google/gemini-3.1-flash-lite-image"
+
+
+def _png_data_url() -> str:
+    raw = b"\x89PNG\r\n\x1a\nFAKE"
+    return "data:image/png;base64," + base64.b64encode(raw).decode()
+
+
+def test_image_returns_url_and_id(tmp_path, monkeypatch):
+    async def scenario():
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert request.url.path.endswith("/chat/completions")
+            body = request.read().decode()
+            assert "image" in body  # modalities
+            return httpx.Response(200, json={
+                "id": "gen-1",
+                "choices": [{"message": {"images": [
+                    {"image_url": {"url": _png_data_url()}}]}}],
+            })
+        monkeypatch.setattr(orc.settings, "openrouter_api_key", "test-key")
+        orc._transport_for_test = httpx.MockTransport(handler)
+        monkeypatch.setattr(orc.cfg, "MEDIA_DIR", tmp_path)
+        try:
+            client = orc.OpenRouterMediaClient()
+            url, task_id = await client.create_and_wait(
+                model=orc.cfg.OPENROUTER_REF_MODEL,
+                input={"_media": "image", "prompt": "p", "aspect_ratio": "9:16",
+                       "dest": str(tmp_path / "ref.png")},
+                max_wait=60, poll_interval=2)
+            assert task_id == "gen-1"
+            assert url == str(tmp_path / "ref.png")
+            assert (tmp_path / "ref.png").read_bytes().startswith(b"\x89PNG")
+        finally:
+            orc._transport_for_test = None
+
+    asyncio.run(scenario())
