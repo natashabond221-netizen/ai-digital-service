@@ -10,19 +10,25 @@ def _reload():
 
 def test_defaults_raised():
     for var in ("FACTORY_REF_MAX_WAIT", "FACTORY_FRAME_MAX_WAIT",
-                "FACTORY_VIDEO_MAX_WAIT"):
+                "FACTORY_VIDEO_MAX_WAIT", "FACTORY_VOICE_MAX_WAIT"):
         os.environ.pop(var, None)
     cfg = _reload()
     assert cfg.REF_MAX_WAIT == 180
     assert cfg.FRAME_MAX_WAIT == 180
     assert cfg.VIDEO_MAX_WAIT == 600
+    # голос: ElevenLabs text-to-dialogue-v3 идёт ~100с+, прежний хардкод 90с
+    # рубил живую KIE-задачу до готовности (KieTimeoutError) → 180 с запасом.
+    assert cfg.VOICE_MAX_WAIT == 180
 
 
 def test_env_override():
     os.environ["FACTORY_VIDEO_MAX_WAIT"] = "900"
+    os.environ["FACTORY_VOICE_MAX_WAIT"] = "240"
     cfg = _reload()
     assert cfg.VIDEO_MAX_WAIT == 900
+    assert cfg.VOICE_MAX_WAIT == 240
     os.environ.pop("FACTORY_VIDEO_MAX_WAIT", None)
+    os.environ.pop("FACTORY_VOICE_MAX_WAIT", None)
     _reload()
 
 
