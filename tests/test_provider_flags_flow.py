@@ -6,6 +6,7 @@ ScriptsIn долетают до колонок content_scripts свежей гр
 """
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import pytest
@@ -13,6 +14,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from backend.agents.content.factory import produce_job as pj
 from backend.api.screenwriter import ScriptsIn, _persist_provider_flags
 from backend.db.models import Base, ContentScript
 from tests.conftest import register_sqlite_json_merge
@@ -81,3 +83,34 @@ def test_scripts_in_defaults_are_kie(db_factory):
     assert all(r.video_provider_platform == "kie" for r in rows)
     assert all(r.audio_provider == "kie" for r in rows)
     assert all(r.video_model == "wan-2.6" for r in rows)
+
+
+def test_worker_passes_provider_flags_to_director(db_factory):
+    """4 флага провайдера из ContentScript долетают до director (produce_job)."""
+    sid = uuid.uuid4()
+    with db_factory() as s:
+        s.add(ContentScript(
+            id=sid, mode="sales_reels", topic="t", script=_SCRIPT_JSON,
+            status="chosen", variant_group=uuid.uuid4(),
+            image_provider="openrouter", audio_provider="openrouter",
+            video_provider_platform="openrouter", video_model="seedance-1-5-pro"))
+        s.commit()
+    script_id = str(sid)
+    captured = {}
+
+    async def fake_director(**kw):
+        captured.update(kw)
+        return {"storyboard_id": None}
+
+    async def fake_generator(**kw):
+        return {"final_video_path": None}
+
+    job_id = pj.create_produce_job(script_id, session_factory=db_factory)
+    asyncio.run(pj.run_produce_job(
+        job_id, script_id, session_factory=db_factory,
+        director=fake_director, generator=fake_generator))
+
+    assert captured["image_provider"] == "openrouter"
+    assert captured["audio_provider"] == "openrouter"
+    assert captured["video_provider_platform"] == "openrouter"
+    assert captured["video_model"] == "seedance-1-5-pro"

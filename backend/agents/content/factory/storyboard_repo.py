@@ -19,7 +19,9 @@ from backend.db.session import get_session
 def save_storyboard(
     *, session_factory=get_session, niche: str, topic: str, plan_id: str | None,
     video_provider: str, subtitles_enabled: bool, brief: VideoBrief,
-    scene_prompts: list[dict],
+    scene_prompts: list[dict], image_provider: str = "kie",
+    video_provider_platform: str = "kie", audio_provider: str = "kie",
+    video_model: str = "wan-2.6",
 ) -> str:
     """Пишет раскадровку (status=draft), возвращает str(id).
 
@@ -32,6 +34,10 @@ def save_storyboard(
         subtitles_enabled: нужны ли субтитры.
         brief: валидированный VideoBrief от B1.
         scene_prompts: список provider-промптов сцен от B1.
+        image_provider: провайдер кадров (kie | openrouter).
+        video_provider_platform: платформа видео-сцен (kie | openrouter).
+        audio_provider: провайдер озвучки (kie | openrouter).
+        video_model: модель видео (wan-2.6 | seedance-1-5-pro | ...).
 
     Returns:
         Строковый UUID сохранённой раскадровки.
@@ -41,6 +47,9 @@ def save_storyboard(
         niche=niche, topic=topic,
         plan_id=uuid.UUID(plan_id) if plan_id else None,
         video_provider=video_provider, subtitles_enabled=subtitles_enabled,
+        image_provider=image_provider,
+        video_provider_platform=video_provider_platform,
+        audio_provider=audio_provider, video_model=video_model,
         brief=brief.model_dump(), scene_prompts=scene_prompts, status="draft")
     row.id = sid
     with session_factory() as s:
@@ -79,6 +88,9 @@ def load_approved(
             "id": str(row.id), "niche": row.niche, "topic": row.topic,
             "video_provider": row.video_provider,
             "subtitles_enabled": row.subtitles_enabled,
+            "image_provider": row.image_provider,
+            "video_provider_platform": row.video_provider_platform,
+            "audio_provider": row.audio_provider, "video_model": row.video_model,
             "brief": VideoBrief.model_validate(row.brief),
             "scene_prompts": list(row.scene_prompts),
         }

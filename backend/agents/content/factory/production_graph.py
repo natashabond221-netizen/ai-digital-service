@@ -43,6 +43,8 @@ def _build_graph(*, router, session_factory):
 async def run(
     *, niche: str, provider: str = "grok", forced_topic: str | None = None,
     subtitles_enabled: bool = False, script=None, aspect_ratio: str = "9:16",
+    image_provider: str = "kie", video_provider_platform: str = "kie",
+    audio_provider: str = "kie", video_model: str = "wan-2.6",
     router=None, session_factory=None,
 ) -> dict:
     """Прогоняет граф B1 и возвращает финальный state (со scene_prompts).
@@ -54,6 +56,10 @@ async def run(
         subtitles_enabled: нужны ли субтитры.
         script: готовый сценарий от Сценариста (None → Режиссёр выдумывает сам).
         aspect_ratio: ориентация кадра "9:16"|"16:9"|"1:1".
+        image_provider: провайдер кадров (kie | openrouter).
+        video_provider_platform: платформа видео-сцен (kie | openrouter).
+        audio_provider: провайдер озвучки (kie | openrouter).
+        video_model: модель видео (wan-2.6 | seedance-1-5-pro | ...).
         router: LLM-роутер (None → дефолтный).
         session_factory: фабрика сессии (None → get_session).
 
@@ -69,5 +75,8 @@ async def run(
         "subtitles_enabled": subtitles_enabled, "cast": [], "brief": None,
         "scene_prompts": [], "validation_attempts": 0, "errors": [],
         "storyboard_id": None, "script": script, "aspect_ratio": aspect_ratio,
+        "image_provider": image_provider,
+        "video_provider_platform": video_provider_platform,
+        "audio_provider": audio_provider, "video_model": video_model,
     }
     return await compiled.ainvoke(initial)

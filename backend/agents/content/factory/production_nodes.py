@@ -120,7 +120,7 @@ async def ensure_cast_node(
         ]
         # backfill: старые записи без voice_id (после миграции) — добираем и пишем в БД
         if any(not h.voice_id for h in cast):
-            assign_voices(cast)
+            assign_voices(cast, provider=state["audio_provider"])
             with session_factory() as s:
                 for h in cast:
                     for row in s.execute(
@@ -144,7 +144,7 @@ async def ensure_cast_node(
                     gender=d.get("gender", ""), age=d.get("age", "adult"))
         for d in data
     ]
-    assign_voices(cast)
+    assign_voices(cast, provider=state["audio_provider"])
     with session_factory() as s:
         for h in cast:
             row = ContentHero(
@@ -310,5 +310,8 @@ def persist_storyboard_node(
         topic=state["topic"], plan_id=state["plan_id"],
         video_provider=media_cfg.DEFAULT_VIDEO_PROVIDER,
         subtitles_enabled=state["subtitles_enabled"],
+        image_provider=state["image_provider"],
+        video_provider_platform=state["video_provider_platform"],
+        audio_provider=state["audio_provider"], video_model=state["video_model"],
         brief=brief, scene_prompts=state["scene_prompts"])
     return {"storyboard_id": sid}
