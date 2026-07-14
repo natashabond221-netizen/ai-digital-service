@@ -76,9 +76,11 @@ def load_storyboard_node(
         "storyboard_id": data["id"], "topic": data["topic"],
         "video_provider": data["video_provider"],
         "subtitles_enabled": data["subtitles_enabled"],
-        "image_provider": data["image_provider"],
-        "video_provider_platform": data["video_provider_platform"],
-        "audio_provider": data["audio_provider"], "video_model": data["video_model"],
+        # graceful (R2): старые storyboard/моки без новых ключей → дефолт KIE-путь
+        "image_provider": data.get("image_provider", "kie"),
+        "video_provider_platform": data.get("video_provider_platform", "kie"),
+        "audio_provider": data.get("audio_provider", "kie"),
+        "video_model": data.get("video_model", "wan-2.6"),
         # aspect_ratio уже в стейте (из run(); дефолт 9:16) — не перетираем данными storyboard
         "brief": data["brief"], "scene_prompts": data["scene_prompts"],
     }
