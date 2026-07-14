@@ -42,9 +42,15 @@ CF-прокси = `settings.openrouter_base_url` (обходит ТСПУ, во�
 
 ## Что уже есть (переиспользуем)
 
-- `subtitles_enabled` — доказанный путь протекания флага: ScriptsIn → produce → director →
-  `Storyboard.subtitles_enabled` (БД) → `load_storyboard_node` перезаписывает placeholder →
-  стейт → узлы. НОВЫЕ флаги провайдера текут ТАК ЖЕ.
+- `subtitles_enabled` — доказанный путь протекания флага ВНУТРИ produce: воркер
+  (`produce_job.py:139`, `subtitles_enabled = niche != "music_clip"`) → `director(...)` →
+  `production_graph.run` → `ProductionState` → `_build_brief`/промпт → `persist_storyboard_node`
+  → `save_storyboard` → `Storyboard.subtitles_enabled` (БД) → `load_approved` →
+  `load_storyboard_node` → `GeneratorState` → узлы.
+  ⚠️ **ВАЖНО:** субтитры вычисляются на бэке из ниши и **НЕ приходят из UI/ScriptsIn**. Наши 4
+  флага — ВЫБОР пользователя в UI, поэтому их путь ДЛИННЕЕ: он начинается РАНЬШЕ (ScriptsIn +
+  produce-эндпоинт), а с director и далее совпадает с путём субтитров. Не копировать «путь
+  субтитров» слепо — у нас добавляется головной участок UI→ScriptsIn→воркер.
 - `GET /produce-jobs/{job_id}` возвращает `final_video_path` (models.py:588).
 - Медиа раздаётся по HTTP `app.mount("/media")` (открывали ролики по api.aidigitalservice.ru/media/…).
 - `upload_file` заливает локальный файл → публичный URL (tempfile.redpandaai) — для image→video.
@@ -65,11 +71,24 @@ CF-прокси = `settings.openrouter_base_url` (обходит ТСПУ, во�
 ⚠️ Существующее `Storyboard.video_provider` (`veo|seedance|kling` — модель ВНУТРИ KIE) НЕ
 трогаем/не путаем. Новые поля — уровень платформы.
 
-Поток: `ScriptsIn` (+4 поля) → `create_scripts` → produce → director → **4 новые колонки
-в `Storyboard`** (server_default `"kie"` / `"wan-2.6"`) → `load_storyboard_node` → стейт
-генератора (`GeneratorState` в media_state.py расширяется 4 полями) → узлы. **Миграция БД:**
-4 колонки в ОДНОЙ ревизии, `down_revision = "20260709_1300"` (последняя в цепочке, паттерн как
+Поток (полная цепочка, точки правки):
+`ScriptsIn (+4 поля, screenwriter.py:39)` → сохранить в `ContentScript` (чтобы produce-эндпоинт,
+который тела не принимает, их достал) → `run_produce_job (produce_job.py:112)` прокидывает в
+`director(...)` → `production_graph.run (production_graph.py:43)` → `ProductionState
+(production_state.py)` → `_build_brief`/промпт → `persist_storyboard_node` → `save_storyboard
+(storyboard_repo.py:19)` → **4 новые колонки в `Storyboard` (models.py:792)** (server_default
+`"kie"` / `"wan-2.6"`) → `load_approved (storyboard_repo.py:78)` → `load_storyboard_node
+(media_nodes.py:68)` → `GeneratorState (media_state.py:9)` расширяется 4 полями + инициализация
+в `generator_graph.run_full` → узлы. **Миграция БД:** 4 колонки в ОДНОЙ ревизии,
+`down_revision = "20260709_1300"` (последняя в цепочке, паттерн как
 `20260709_1300_hero_voice_fields.py`), дефолты для graceful-чтения старых storyboard.
+
+Хранение флагов (решение Михаила): **4 новые колонки в `content_scripts`** (не JSONB, не тело
+produce). `POST /scripts` (screenwriter.py:66) принимает флаги в `ScriptsIn` → сохраняются в
+`ContentScript` (модель models.py:815, миграция content_scripts) → `POST /scripts/{id}/produce`
+(тела не меняем) → `run_produce_job` читает `row.image_provider` и т.д. из `ContentScript` →
+прокидывает в `director(...)`. Итого **две миграции**: content_scripts (4 колонки) + storyboards
+(4 колонки). Флаги отделены от LLM-JSONB `script`, явная схема.
 
 ⚠️ **U4 — `audio_provider` нужен РАНЬШЕ остальных флагов.** Выбор голоса решает КАСТ
 (`voice_casting.assign_voices`, не узел — см. Секцию 4), а кастинг происходит до
