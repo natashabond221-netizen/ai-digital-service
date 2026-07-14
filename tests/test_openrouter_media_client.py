@@ -118,3 +118,39 @@ def test_voice_truncated_stream_raises(tmp_path, monkeypatch):
             orc._transport_for_test = None
 
     asyncio.run(scenario())
+
+
+def test_video_polls_and_downloads_with_bearer(tmp_path, monkeypatch):
+    async def scenario():
+        state = {"polls": 0}
+
+        def handler(request):
+            p = request.url.path
+            if request.method == "POST" and p.endswith("/videos"):
+                return httpx.Response(202, json={"id": "vid-1"})
+            if request.method == "GET" and p.endswith("/videos/vid-1"):
+                state["polls"] += 1
+                status = "completed" if state["polls"] >= 2 else "pending"
+                return httpx.Response(200, json={"id": "vid-1", "status": status})
+            if p.endswith("/videos/vid-1/content"):
+                assert request.headers.get("authorization", "").startswith("Bearer")
+                return httpx.Response(200, content=b"\x00\x00mp4bytes")
+            return httpx.Response(404)
+        monkeypatch.setattr(orc.settings, "openrouter_api_key", "test-key")
+        orc._transport_for_test = httpx.MockTransport(handler)
+        try:
+            client = orc.OpenRouterMediaClient()
+            url, tid = await client.create_and_wait(
+                model="ignored",
+                input={"_media": "video", "model_key": "seedance-1-5-pro",
+                       "prompt": "p", "image_url": "https://x/y.png",
+                       "duration": 5, "aspect_ratio": "9:16",
+                       "dest": str(tmp_path / "s.mp4")},
+                max_wait=30, poll_interval=0)
+            assert tid == "vid-1"
+            assert url == str(tmp_path / "s.mp4")
+            assert (tmp_path / "s.mp4").read_bytes() == b"\x00\x00mp4bytes"
+        finally:
+            orc._transport_for_test = None
+
+    asyncio.run(scenario())

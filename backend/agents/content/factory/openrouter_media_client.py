@@ -5,6 +5,7 @@ KIE-совместимый интерфейс: create_and_wait(model, input, ...
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import subprocess
@@ -73,6 +74,8 @@ class OpenRouterMediaClient:
             return await self._image(model, input)
         if media == "voice":
             return await self._voice(model, input)
+        if media == "video":
+            return await self._video(input, max_wait, poll_interval)
         raise OpenRouterMediaError(f"неизвестный тип медиа {media!r}")
 
     async def _image(self, model: str, input: dict) -> tuple[str, str]:
@@ -160,6 +163,60 @@ class OpenRouterMediaClient:
         dest = input["dest"]
         _pcm_to_mp3(pcm, dest)
         return str(dest), model
+
+    async def _video(
+        self, input: dict, max_wait: int, poll_interval: int,
+    ) -> tuple[str, str]:
+        """Генерирует немое видео: POST /videos → poll → Bearer-скачивание mp4.
+
+        Args:
+            input: {'model_key', 'prompt', 'image_url', 'duration',
+                'aspect_ratio', 'dest'}.
+            max_wait: предельное ожидание готовности (секунды).
+            poll_interval: интервал опроса статуса (секунды).
+
+        Returns:
+            Кортеж (путь_к_mp4, task_id).
+
+        Raises:
+            OpenRouterMediaError: нет ключа, таймаут, статус failed или сетевой сбой.
+        """
+        if not settings.openrouter_api_key:
+            raise OpenRouterMediaError("OPENROUTER_API_KEY не задан")
+        model = cfg.OPENROUTER_VIDEO_MODELS[input["model_key"]]
+        body = {
+            "model": model, "prompt": input["prompt"],
+            "image_url": input["image_url"],
+            "duration": input.get("duration", 5),
+            "aspect_ratio": input.get("aspect_ratio", "9:16"),
+        }
+        try:
+            async with self._client(timeout=float(cfg.OPENROUTER_VIDEO_MAX_WAIT)) as c:
+                r = await c.post("/videos", json=body)
+                r.raise_for_status()
+                vid = r.json()["id"]
+                waited = 0
+                while True:
+                    pr = await c.get(f"/videos/{vid}")
+                    pr.raise_for_status()
+                    status = pr.json().get("status")
+                    if status == "completed":
+                        break
+                    if status in ("failed", "error"):
+                        raise OpenRouterMediaError(f"video status={status}")
+                    if waited >= max_wait:
+                        raise OpenRouterMediaError("video poll timeout")
+                    await asyncio.sleep(poll_interval)
+                    waited += poll_interval
+                # скачивание с Bearer (клиент уже несёт заголовок)
+                dr = await c.get(f"/videos/{vid}/content", params={"index": 0})
+                dr.raise_for_status()
+        except httpx.HTTPError as e:
+            raise OpenRouterMediaError(f"video HTTP: {e}") from e
+        dest = Path(input["dest"])
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(dr.content)
+        return str(dest), vid
 
 
 def _pcm_to_mp3(pcm: bytes, dest: str) -> None:
