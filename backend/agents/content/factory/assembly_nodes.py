@@ -103,8 +103,8 @@ def assemble_node(
     scene_starts = [0.0] + offs   # приблизительное начало каждой сцены во времени финала
 
     # 2.5) voice-over: закадровые реплики поверх видео (ДО музыки — музыка duck'ается
-    # под весь голос). on_screen-реплики уже вшиты в Avatar-видео, их не накладываем.
-    vo_events = _voiceover_events(state["scene_voices"], survived, scene_starts)
+    # под весь голос). Все реплики идут закадром (липсинк отключен), offset последователен.
+    vo_events = _voiceover_events(state["scene_voices"], survived, scene_starts, probe)
     if vo_events:
         vo_dest = str(workdir / "voiceover.mp4")
         run(asm.build_voiceover_mix_cmd(current, vo_events, vo_dest))

@@ -164,3 +164,39 @@ def test_voiceover_events_uses_line_events():
     survived = [{"index": 0, "path": "/v.mp4"}]
     evs = an._voiceover_events(scene_voices, survived, [0.0], probe=lambda p: 1.0)
     assert evs == [("/x.mp3", 0.0), ("/y.mp3", 1.0)]
+
+
+def test_assemble_node_voiceover_sequential(monkeypatch, tmp_path):
+    """assemble_node передаёт probe в _voiceover_events → offset последователен."""
+    # 1 сцена, 2 реплики по 1с → второй голос сдвинут на 1с (не 0)
+    cmds = []
+    brief = _brief([_scene(0, dialogue=None)])
+    a_path = str(tmp_path / "a.mp3")
+    b_path = str(tmp_path / "b.mp3")
+    v_path = str(tmp_path / "v.mp4")
+    scene_voices = [{"index": 0, "lines": [
+        {"role": "a", "on_screen": True, "path": a_path},
+        {"role": "b", "on_screen": False, "path": b_path}]}]
+
+    st = _gstate(brief=brief, scene_voices=scene_voices,
+                 scene_videos=[{"index": 0, "path": v_path, "status": "ok", "muted": True}])
+
+    # Контракт: assemble_node должен передавать probe в _voiceover_events
+    # Проверяем, что _voiceover_events получит кастомный probe (не дефолт)
+    captured_probe = []
+    orig_voe = an._voiceover_events
+    def capturing_voe(sv, survived, ss, probe=an._probe_duration):
+        captured_probe.append(probe)
+        # Используем stub, чтобы не вызывать ffprobe
+        return orig_voe(sv, survived, ss, lambda p: 1.0)
+    monkeypatch.setattr(an, "_voiceover_events", capturing_voe)
+
+    # Передаём кастомный probe в assemble_node
+    custom_probe = lambda p: 2.5
+    an.assemble_node(st, run=lambda c: cmds.append(c), probe=custom_probe)
+
+    # Проверяем, что _voiceover_events был вызван с переданным probe (не дефолтом)
+    assert captured_probe, "_voiceover_events не был вызван"
+    assert captured_probe[0] is custom_probe, \
+        f"assemble_node должен передавать свой probe в _voiceover_events, " \
+        f"получили {captured_probe[0]}"
