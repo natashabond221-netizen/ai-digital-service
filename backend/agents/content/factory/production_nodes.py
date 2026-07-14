@@ -227,7 +227,9 @@ async def direct_storyboard_node(state: ProductionState, *, router) -> dict:
             last_errors = [f"невалидный VideoBrief: {e}"]
             logger.warning("director attempt {} parse failed: {}", attempt, e)
             continue
-        errors = validate_brief(brief, known_roles=known_roles)
+        errors = validate_brief(
+            brief, known_roles=known_roles, is_music_clip=state["niche"] == "music_clip",
+        )
         if not errors:
             logger.info("director ok on attempt {}", attempt)
             return {"brief": brief, "validation_attempts": attempt}
