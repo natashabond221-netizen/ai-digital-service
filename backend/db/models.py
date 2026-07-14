@@ -832,3 +832,11 @@ class ContentScript(Base):
     lyrics_final: Mapped[str | None] = mapped_column(Text)
     track_url: Mapped[str | None] = mapped_column(Text)
     storyboard_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    image_provider: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="kie")
+    video_provider_platform: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="kie")
+    audio_provider: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="kie")
+    video_model: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default="wan-2.6")
