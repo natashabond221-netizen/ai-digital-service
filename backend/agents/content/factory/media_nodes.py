@@ -285,9 +285,11 @@ async def _silent_start_frame(client, prompt: str, niche: str, index: int) -> st
 async def generate_videos_node(state: GeneratorState, *, client) -> dict:
     """Видео сцен с развилкой по классу сцены. Graceful посценно.
 
-    Говорящая (dialogue): Kling Avatar (публичные URL scene_frame + voice),
-    звук вшит. Немая: Kling v2.5 Turbo image→video (Nano старт-кадр как
-    image_url, continuity → last-frame предыдущей НЕМОЙ как tail_image_url), muted.
+    sales_reels: ВСЕ сцены немые (закадр+субтитры, липсинка нет). music_clip:
+    поющая в кадре (sung_on_screen) — Kling Avatar (публичные URL scene_frame +
+    сегмент трека), звук вшит. Немая: Kling v2.5 Turbo image→video (Nano
+    старт-кадр как image_url, continuity → last-frame предыдущей НЕМОЙ как
+    tail_image_url), muted.
 
     Args:
         state: стейт (brief, scene_frames, scene_voices, scene_prompts).
@@ -330,8 +332,9 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
             if old and old.get("muted") and old.get("path"):
                 prev_silent_path = old["path"]
             continue
-        # sales_reels: говорит тот, у кого on_screen-реплика. music_clip: «говорит» = поёт в кадре.
-        talking = bool(sc.sung_on_screen) if is_music_clip else (_on_screen_line(sc) is not None)
+        # sales_reels: липсинка нет — ВСЕ сцены немые (закадр+субтитры). Avatar
+        # остаётся только для music_clip (пение в кадре под сегмент трека).
+        talking = bool(sc.sung_on_screen) if is_music_clip else False
         try:
             if talking:
                 frame = _by_index(state["scene_frames"], sc.index)
