@@ -311,21 +311,26 @@ def _public_media_url(dest: Path) -> str:
 
 
 async def _silent_start_frame(client, prompt: str, niche: str, index: int,
-                              *, frame_host: str = "redpanda") -> str:
+                              *, frame_host: str = "redpanda",
+                              image_provider: str = "kie") -> str:
     """Старт-кадр немой сцены: Nano-Banana text→image по промпту сцены.
 
-    Kling image→video требует обязательный image_url, а немым сценам кадр не
-    генерят (generate_scene_frames_node — только dialogue). Лёгкий кадр (~4 кр)
+    Kling/Seedance image→video требует обязательный image_url, а немым сценам
+    кадр не генерят (generate_scene_frames_node — только dialogue). Лёгкий кадр
     по provider_prompt → анимируем НАШ кадр (не veo с нуля → чинит этничность).
 
+    Провайдер кадра выбирается флагом image_provider (в voiceover-формате ВСЕ
+    сцены немые → это основной поставщик кадров, поэтому флаг обязан влиять сюда).
+
     Args:
-        client: KieClient.
+        client: KieClient (KIE-путь).
         prompt: провайдер-промпт сцены.
         niche: ниша (папка ассетов).
         index: индекс сцены.
-        frame_host: хостинг URL кадра — "redpanda" (upload_file, дефолт/KIE) или
-            "media" (наш публичный /media-mount; H3-обход для OpenRouter, если
-            Wan/Seedance не берут redpandaai-URL).
+        frame_host: хостинг URL кадра — "redpanda" (upload_file, дефолт) или
+            "media" (наш публичный /media-mount; H3-обход, если модель не берёт
+            redpandaai-URL).
+        image_provider: "kie" (KIE Nano) | "openrouter" (OpenRouter Nano Banana).
 
     Returns:
         Публичный URL кадра для image_url.
@@ -333,12 +338,20 @@ async def _silent_start_frame(client, prompt: str, niche: str, index: int,
     Raises:
         Exception: сбой генерации/скачивания/загрузки (ловит вызывающий узел).
     """
-    url, _ = await client.create_and_wait(
-        model=cfg.KIE_REF_MODEL,
-        input={"prompt": prompt, "aspect_ratio": "9:16", "output_format": "png"},
-        max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
     dest = cfg.MEDIA_DIR / niche / f"silent_start_{index}.png"
-    await _download(url, dest)
+    if image_provider == "openrouter":
+        # OpenRouter (v1 text→image): клиент сам пишет png на dest
+        await openrouter_client.create_and_wait(
+            model=cfg.OPENROUTER_REF_MODEL,
+            input={"_media": "image", "prompt": prompt,
+                   "aspect_ratio": "9:16", "dest": str(dest)},
+            max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
+    else:
+        url, _ = await client.create_and_wait(
+            model=cfg.KIE_REF_MODEL,
+            input={"prompt": prompt, "aspect_ratio": "9:16", "output_format": "png"},
+            max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
+        await _download(url, dest)
     if frame_host == "media":
         return _public_media_url(dest)
     return await upload_file(str(dest))
@@ -443,7 +456,8 @@ async def generate_videos_node(state: GeneratorState, *, client) -> dict:
                 # redpandaai отдаём кадр через наш публичный /media (cfg.OPENROUTER_FRAME_HOST)
                 frame_host = cfg.OPENROUTER_FRAME_HOST if is_or_video else "redpanda"
                 start_url = await _silent_start_frame(
-                    client, prompt, state["niche"], sc.index, frame_host=frame_host)
+                    client, prompt, state["niche"], sc.index, frame_host=frame_host,
+                    image_provider=state.get("image_provider", "kie"))
                 if is_or_video:
                     # OpenRouter немая: клиент сам пишет mp4 на dest, БЕЗ _download.
                     # tail_image_url для OpenRouter не передаём (v1). model_key →

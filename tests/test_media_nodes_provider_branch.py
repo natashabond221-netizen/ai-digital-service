@@ -170,3 +170,71 @@ def test_public_media_url_strips_trailing_slash(monkeypatch):
     dest = mn.cfg.MEDIA_DIR / "legal" / "silent_start_2.png"
     url = mn._public_media_url(Path(dest))
     assert url == "https://api.aidigitalservice.ru/media/factory/legal/silent_start_2.png"
+
+
+def test_silent_start_frame_openrouter_uses_or_client(monkeypatch, tmp_path):
+    """image_provider=openrouter → старт-кадр немой сцены через OpenRouter, не KIE."""
+    import asyncio
+    from pathlib import Path
+    from backend.agents.content.factory import media_nodes as mn
+
+    or_calls, kie_calls = [], []
+
+    class FakeOR:
+        async def create_and_wait(self, *, model, input, max_wait, poll_interval):
+            or_calls.append(input)
+            Path(input["dest"]).parent.mkdir(parents=True, exist_ok=True)
+            Path(input["dest"]).write_bytes(b"png")
+            return input["dest"], "or-id"
+
+    class FakeKIE:
+        async def create_and_wait(self, *, model, input, max_wait, poll_interval):
+            kie_calls.append(input)
+            return "http://kie/x.png", "kie-id"
+
+    async def _up(p):
+        return f"http://host/{Path(p).name}"
+
+    monkeypatch.setattr(mn, "openrouter_client", FakeOR())
+    monkeypatch.setattr(mn.cfg, "MEDIA_DIR", tmp_path)
+    monkeypatch.setattr(mn, "upload_file", _up)
+
+    async def scenario():
+        url = await mn._silent_start_frame(
+            FakeKIE(), "заезд", "sto", 0, image_provider="openrouter")
+        return url
+
+    asyncio.run(scenario())
+    assert or_calls and or_calls[0]["_media"] == "image", "должен звать OpenRouter image"
+    assert not kie_calls, "KIE-клиент НЕ должен вызываться при openrouter"
+
+
+def test_silent_start_frame_kie_default_uses_kie(monkeypatch, tmp_path):
+    """image_provider=kie (дефолт) → старт-кадр через KIE, регресс."""
+    import asyncio
+    from pathlib import Path
+    from backend.agents.content.factory import media_nodes as mn
+
+    kie_calls = []
+
+    class FakeKIE:
+        async def create_and_wait(self, *, model, input, max_wait, poll_interval):
+            kie_calls.append(model)
+            return "http://kie/x.png", "kie-id"
+
+    async def _dl(url, dest):
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        Path(dest).write_bytes(b"png")
+
+    async def _up(p):
+        return f"http://host/{Path(p).name}"
+
+    monkeypatch.setattr(mn.cfg, "MEDIA_DIR", tmp_path)
+    monkeypatch.setattr(mn, "_download", _dl)
+    monkeypatch.setattr(mn, "upload_file", _up)
+
+    async def scenario():
+        return await mn._silent_start_frame(FakeKIE(), "заезд", "sto", 1)
+
+    asyncio.run(scenario())
+    assert kie_calls == [mn.cfg.KIE_REF_MODEL], "KIE-путь по дефолту"
