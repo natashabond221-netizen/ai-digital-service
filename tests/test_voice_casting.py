@@ -71,3 +71,25 @@ def test_openrouter_unknown_group_falls_back_to_alloy():
     cast = [_Hero(gender="robot", age="ancient")]
     assign_voices(cast, provider="openrouter")
     assert cast[0].voice_id == mc.OPENROUTER_VOICE_FALLBACK
+
+
+def test_voices_match_provider_detects_elevenlabs_on_openrouter():
+    """ElevenLabs-имена при провайдере openrouter → рассинхрон (False)."""
+    from backend.agents.content.factory.voice_casting import voices_match_provider
+    cast = [_Hero(gender="male", age="adult", voice_id="Adam")]  # ElevenLabs
+    assert voices_match_provider(cast, "kie") is True
+    assert voices_match_provider(cast, "openrouter") is False
+
+
+def test_voices_match_provider_openai_names_valid_for_openrouter():
+    from backend.agents.content.factory.voice_casting import voices_match_provider
+    cast = [_Hero(gender="female", age="young", voice_id="nova")]  # OpenAI
+    assert voices_match_provider(cast, "openrouter") is True
+    assert voices_match_provider(cast, "kie") is False
+
+
+def test_voices_match_provider_empty_is_false():
+    from backend.agents.content.factory.voice_casting import voices_match_provider
+    cast = [_Hero(gender="male", age="adult", voice_id="")]
+    assert voices_match_provider(cast, "kie") is False
+    assert voices_match_provider(cast, "openrouter") is False

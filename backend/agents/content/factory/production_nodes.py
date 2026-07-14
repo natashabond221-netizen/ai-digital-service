@@ -25,7 +25,9 @@ from backend.agents.content.factory.production_state import ProductionState
 from backend.agents.content.factory.schemas import HeroProfile, Scene, VideoBrief
 from backend.agents.content.factory.storyboard_repo import save_storyboard
 from backend.agents.content.factory.validation import validate_brief
-from backend.agents.content.factory.voice_casting import assign_voices
+from backend.agents.content.factory.voice_casting import (
+    assign_voices, voices_match_provider,
+)
 from backend.db.models import ContentHero, ContentPlan, PromptLibrary
 from backend.db.session import get_session
 
@@ -118,8 +120,10 @@ async def ensure_cast_node(
                         gender=r.gender, age=r.age, voice_id=r.voice_id)
             for r in rows
         ]
-        # backfill: старые записи без voice_id (после миграции) — добираем и пишем в БД
-        if any(not h.voice_id for h in cast):
+        # Пересчёт голосов, если они не соответствуют текущему провайдеру:
+        # пустой voice_id (после миграции) ИЛИ ElevenLabs-имя при audio_provider=
+        # openrouter (иначе gpt-audio отбивает 400 на 'Adam'/'Sarah' — U4 спеки).
+        if not voices_match_provider(cast, state["audio_provider"]):
             assign_voices(cast, provider=state["audio_provider"])
             with session_factory() as s:
                 for h in cast:
