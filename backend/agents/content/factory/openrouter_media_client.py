@@ -6,6 +6,8 @@ KIE-совместимый интерфейс: create_and_wait(model, input, ...
 from __future__ import annotations
 
 import base64
+import json
+import subprocess
 from pathlib import Path
 
 import httpx
@@ -69,6 +71,8 @@ class OpenRouterMediaClient:
         media = input.get("_media")
         if media == "image":
             return await self._image(model, input)
+        if media == "voice":
+            return await self._voice(model, input)
         raise OpenRouterMediaError(f"неизвестный тип медиа {media!r}")
 
     async def _image(self, model: str, input: dict) -> tuple[str, str]:
@@ -105,3 +109,73 @@ class OpenRouterMediaClient:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(base64.b64decode(b64))
         return str(dest), task_id
+
+    async def _voice(self, model: str, input: dict) -> tuple[str, str]:
+        """Синтезирует речь (gpt-audio, SSE-стрим pcm16), собирает mp3.
+
+        Проверяет полноту потока по маркеру ``[DONE]``: обрыв → ошибка,
+        чтобы в монтаж не ушёл усечённый (обрезанный) звук.
+
+        Args:
+            model: OpenRouter audio-модель (gpt-audio).
+            input: {'text', 'voice', 'dest'}.
+
+        Returns:
+            Кортеж (путь_к_mp3, model).
+
+        Raises:
+            OpenRouterMediaError: нет ключа, сетевой/HTTP-сбой или обрыв потока.
+        """
+        if not settings.openrouter_api_key:
+            raise OpenRouterMediaError("OPENROUTER_API_KEY не задан")
+        body = {
+            "model": model, "stream": True,
+            "modalities": ["text", "audio"],
+            "audio": {"voice": input["voice"], "format": "pcm16"},
+            "messages": [{"role": "user", "content": input["text"]}],
+        }
+        b64_parts: list[str] = []
+        done = False
+        try:
+            async with self._client(timeout=180.0) as c:
+                async with c.stream("POST", "/chat/completions", json=body) as r:
+                    r.raise_for_status()
+                    async for line in r.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        payload = line[len("data:"):].strip()
+                        if payload == "[DONE]":
+                            done = True
+                            break
+                        obj = json.loads(payload)
+                        delta = obj["choices"][0].get("delta", {})
+                        audio = delta.get("audio")
+                        if audio and audio.get("data"):
+                            b64_parts.append(audio["data"])
+        except httpx.HTTPError as e:
+            raise OpenRouterMediaError(f"voice HTTP: {e}") from e
+        if not done:
+            raise OpenRouterMediaError("SSE-поток оборван (нет [DONE]) — mp3 неполный")
+        pcm = base64.b64decode("".join(b64_parts))
+        dest = input["dest"]
+        _pcm_to_mp3(pcm, dest)
+        return str(dest), model
+
+
+def _pcm_to_mp3(pcm: bytes, dest: str) -> None:
+    """Конвертирует pcm16 24k mono → mp3 через ffmpeg (stdin).
+
+    Args:
+        pcm: сырые pcm16-байты.
+        dest: путь к выходному mp3.
+
+    Raises:
+        OpenRouterMediaError: ненулевой код возврата ffmpeg.
+    """
+    Path(dest).parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        ["ffmpeg", "-y", "-f", "s16le", "-ar", "24000", "-ac", "1",
+         "-i", "pipe:0", dest],
+        input=pcm, capture_output=True)
+    if proc.returncode != 0:
+        raise OpenRouterMediaError(f"ffmpeg pcm→mp3: {proc.stderr[:200]!r}")

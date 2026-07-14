@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from pathlib import Path
 
 import httpx
 
@@ -52,6 +53,67 @@ def test_image_returns_url_and_id(tmp_path, monkeypatch):
             assert task_id == "gen-1"
             assert url == str(tmp_path / "ref.png")
             assert (tmp_path / "ref.png").read_bytes().startswith(b"\x89PNG")
+        finally:
+            orc._transport_for_test = None
+
+    asyncio.run(scenario())
+
+
+def _sse(chunks: list[str], done: bool) -> bytes:
+    lines = []
+    for ch in chunks:
+        lines.append('data: {"choices":[{"delta":{"audio":{"data":"%s"}}}]}' % ch)
+    if done:
+        lines.append("data: [DONE]")
+    return ("\n\n".join(lines) + "\n\n").encode()
+
+
+def test_voice_ok(tmp_path, monkeypatch):
+    async def scenario():
+        pcm_b64 = base64.b64encode(b"\x00\x01" * 8).decode()
+
+        def handler(request):
+            return httpx.Response(200, content=_sse([pcm_b64, pcm_b64], done=True),
+                                  headers={"content-type": "text/event-stream"})
+        monkeypatch.setattr(orc.settings, "openrouter_api_key", "test-key")
+        orc._transport_for_test = httpx.MockTransport(handler)
+        monkeypatch.setattr(orc, "_pcm_to_mp3",
+                            lambda pcm, dest: Path(dest).write_bytes(b"ID3mp3"))
+        try:
+            client = orc.OpenRouterMediaClient()
+            url, tid = await client.create_and_wait(
+                model=orc.cfg.OPENROUTER_AUDIO_MODEL,
+                input={"_media": "voice", "text": "привет", "voice": "onyx",
+                       "dest": str(tmp_path / "v.mp3")},
+                max_wait=90, poll_interval=2)
+            assert (tmp_path / "v.mp3").read_bytes() == b"ID3mp3"
+        finally:
+            orc._transport_for_test = None
+
+    asyncio.run(scenario())
+
+
+def test_voice_truncated_stream_raises(tmp_path, monkeypatch):
+    async def scenario():
+        pcm_b64 = base64.b64encode(b"\x00\x01").decode()
+
+        def handler(request):
+            return httpx.Response(200, content=_sse([pcm_b64], done=False),
+                                  headers={"content-type": "text/event-stream"})
+        monkeypatch.setattr(orc.settings, "openrouter_api_key", "test-key")
+        orc._transport_for_test = httpx.MockTransport(handler)
+        try:
+            client = orc.OpenRouterMediaClient()
+            raised = False
+            try:
+                await client.create_and_wait(
+                    model=orc.cfg.OPENROUTER_AUDIO_MODEL,
+                    input={"_media": "voice", "text": "t", "voice": "onyx",
+                           "dest": str(tmp_path / "v.mp3")},
+                    max_wait=90, poll_interval=2)
+            except orc.OpenRouterMediaError:
+                raised = True
+            assert raised, "оборванный SSE-поток должен поднять OpenRouterMediaError"
         finally:
             orc._transport_for_test = None
 
