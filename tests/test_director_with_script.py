@@ -13,8 +13,12 @@ from backend.agents.content.factory.script_schemas import Beat, Script
 def test_system_prompt_describes_lines_not_dialogue():
     p = DIRECTOR_SYSTEM_PROMPT
     assert '"lines"' in p or "lines (" in p
-    assert "on_screen" in p
     assert "assistant" in p  # закадровый ассистент упомянут
+    # Новое поведение: закадр вместо on_screen
+    assert "НЕ БОЛЕЕ ОДНОЙ реплики с on_screen" not in p  # old constraint gone
+    assert "ЗАКАДРОМ" in p or "закадром" in p  # требование закадра
+    assert "коротк" in p.lower()  # требование краткости реплик
+    assert "5" in p  # упоминание про ~5 сек
 
 
 def _cast():
