@@ -27,6 +27,27 @@ from backend.db.models import ContentScript, ProduceJob
 router = APIRouter(prefix="/screenwriter", tags=["screenwriter"])
 
 
+def _final_video_url(path: str | None) -> str | None:
+    """Локальный путь ролика → HTTP-URL, раздаваемый app.mount('/media').
+
+    media смонтирована как MEDIA_DIR.parent → '/media'. Берём хвост от '/media/'
+    (относительный URL: браузер/Streamlit разрешат его от api-хоста).
+
+    Args:
+        path: абсолютный локальный путь ролика (или None).
+
+    Returns:
+        URL вида '/media/factory/<niche>/<file>.mp4' или None.
+    """
+    if not path:
+        return None
+    marker = "/media/"
+    idx = path.find(marker)
+    if idx != -1:
+        return path[idx:]
+    return f"/media/{path.lstrip('/')}"
+
+
 def get_db() -> Session:
     """FastAPI-зависимость: сессия на запрос, закрывается по выходу."""
     db = _session_module.SessionLocal()
@@ -254,6 +275,7 @@ def produce_job_status(job_id: str, db: Session = Depends(get_db)) -> dict:
     return {
         "status": job.status, "stats": job.stats,
         "final_video_path": job.final_video_path,
+        "final_video_url": _final_video_url(job.final_video_path),
         "error_msg": job.error_msg,
         "started_at": job.started_at.isoformat() if job.started_at else None,
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,

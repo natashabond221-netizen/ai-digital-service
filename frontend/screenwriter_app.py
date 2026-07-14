@@ -73,13 +73,26 @@ with st.form("gen"):
     mode = col1.selectbox("Режим", MODES, index=0)
     aspect = col2.radio("Формат кадра", ASPECTS, index=0, horizontal=True)
     topic = st.text_area("Тема / бриф", placeholder="о чём ролик (любая тема)")
+    st.caption("Провайдер медиа (KIE ↔ OpenRouter) — по каналам")
+    col_a, col_b, col_c = st.columns(3)
+    image_provider = col_a.radio("Кадры", ["kie", "openrouter"], index=0)
+    video_provider_platform = col_b.radio("Видео", ["kie", "openrouter"], index=0)
+    audio_provider = col_c.radio("Звук", ["kie", "openrouter"], index=0)
+    video_model = "wan-2.6"
+    if video_provider_platform == "openrouter":
+        video_model = st.selectbox(
+            "Модель видео", ["wan-2.6", "seedance-1-5-pro"], index=0)
     submitted = st.form_submit_button("Сгенерировать 3 сценария")
 
 if submitted and topic.strip():
     with st.spinner("Сценарист пишет 3 варианта…"):
         try:
             res = _post("/screenwriter/scripts",
-                        {"mode": mode, "topic": topic, "aspect_ratio": aspect},
+                        {"mode": mode, "topic": topic, "aspect_ratio": aspect,
+                         "image_provider": image_provider,
+                         "video_provider_platform": video_provider_platform,
+                         "audio_provider": audio_provider,
+                         "video_model": video_model},
                         timeout=GEN_TIMEOUT_S)
             st.session_state["sw_group"] = res["variant_group"]
             st.session_state["sw_scripts"] = res["scripts"]
@@ -184,7 +197,12 @@ if chosen:
                     failed = s.get("scenes_failed") or []
                     st.warning(f"⚠️ Готово частично. Сцен {ok} из {total} "
                                f"(не вышли: {failed}).")
-                if job.get("final_video_path"):
+                url = job.get("final_video_url")
+                if url:
+                    dl = url if url.startswith("http") else f"{API_BASE}{url}"
+                    st.link_button("⬇ Скачать видео", dl)
+                    st.video(dl)
+                elif job.get("final_video_path"):
                     st.write(f"Файл: `{job['final_video_path']}`")
             elif job["status"] == "failed":
                 st.error(f"❌ Упало: {job.get('error_msg') or 'unknown'}")
