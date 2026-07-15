@@ -1,9 +1,14 @@
 import uuid
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from backend.db.models import SongDraft, SongJob
 from backend.db.session import Base
+from backend.main import app
 
 
 def _mem_session():
@@ -25,3 +30,109 @@ def test_song_draft_and_job_persist():
     j = SongJob(status="running", draft_id=d.id, stage="lyrics")
     s.add(j); s.commit()
     assert j.id and j.status == "running"
+
+
+@pytest.fixture()
+def client(monkeypatch):
+    """Строит TestClient с SQLite in-memory и подменяет SessionLocal."""
+    from backend.db import session as sm
+
+    engine = create_engine("sqlite:///:memory:",
+                           connect_args={"check_same_thread": False},
+                           poolclass=StaticPool, future=True)
+    Base.metadata.create_all(engine)
+    Session_ = sm.sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(sm, "SessionLocal", Session_)
+    return TestClient(app)
+
+
+def test_post_lyrics_creates_draft_and_returns_text(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "[chorus] ура"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "ДР", "heroes": [{"name": "Анна", "bio": "горы"}],
+            "guests": [], "theme": "счастья", "genre": "pop"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["draft_id"] and "[chorus]" in body["lyrics"]
+
+    r2 = client.get(f"/studio/song/{body['draft_id']}")
+    assert r2.status_code == 200 and r2.json()["genre"] == "pop"
+
+
+def test_post_lyrics_llm_down_returns_503(client):
+    from backend.core.llm_router import LLMChainExhaustedError
+
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(side_effect=LLMChainExhaustedError("content", "all down"))):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "ДР", "heroes": [{"name": "Анна", "bio": "горы"}],
+            "guests": [], "theme": "счастья", "genre": "pop"})
+    assert r.status_code == 503
+
+
+def test_get_draft_not_found_returns_404(client):
+    r = client.get(f"/studio/song/{uuid.uuid4()}")
+    assert r.status_code == 404
+
+
+def test_get_draft_invalid_id_returns_404(client):
+    r = client.get("/studio/song/not-a-uuid")
+    assert r.status_code == 404
+
+
+def test_post_generate_starts_job_and_returns_job_id(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "[chorus] ура"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "ДР", "heroes": [{"name": "Анна", "bio": "горы"}],
+            "guests": [], "theme": "счастья", "genre": "pop"})
+    draft_id = r.json()["draft_id"]
+
+    with patch("backend.api.studio.run_song_job", new=AsyncMock(return_value=None)):
+        r2 = client.post(f"/studio/song/{draft_id}/generate", json={})
+    assert r2.status_code == 200
+    assert r2.json()["job_id"]
+
+
+def test_post_generate_overrides_lyrics_when_provided(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "[chorus] ура"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "ДР", "heroes": [{"name": "Анна", "bio": "горы"}],
+            "guests": [], "theme": "счастья", "genre": "pop"})
+    draft_id = r.json()["draft_id"]
+
+    with patch("backend.api.studio.run_song_job", new=AsyncMock(return_value=None)):
+        r2 = client.post(f"/studio/song/{draft_id}/generate",
+                         json={"lyrics": "[verse] правленый текст"})
+    assert r2.status_code == 200
+
+    r3 = client.get(f"/studio/song/{draft_id}")
+    assert r3.json()["lyrics"] == "[verse] правленый текст"
+
+
+def test_post_generate_draft_not_found_returns_404(client):
+    with patch("backend.api.studio.run_song_job", new=AsyncMock(return_value=None)):
+        r = client.post(f"/studio/song/{uuid.uuid4()}/generate", json={})
+    assert r.status_code == 404
+
+
+def test_post_stt_saves_file_and_returns_transcript(client, tmp_path):
+    with patch("backend.api.studio.transcribe", return_value="привет мир"):
+        r = client.post("/studio/stt",
+                        files={"file": ("voice.mp3", b"fake-mp3-bytes", "audio/mpeg")})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["transcript"] == "привет мир"
+    assert body["audio_path"].endswith(".mp3")
+    from pathlib import Path
+    assert Path(body["audio_path"]).exists()
+
+
+def test_post_stt_graceful_none_transcript(client):
+    with patch("backend.api.studio.transcribe", return_value=None):
+        r = client.post("/studio/stt",
+                        files={"file": ("voice.mp3", b"fake-mp3-bytes", "audio/mpeg")})
+    assert r.status_code == 200
+    assert r.json()["transcript"] is None

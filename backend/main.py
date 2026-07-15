@@ -14,6 +14,7 @@ from backend.api.leads import router as leads_router
 from backend.api.redirects import router as redirects_router
 from backend.api.screenwriter import router as screenwriter_router
 from backend.api.sow import router as sow_router
+from backend.api.studio import router as studio_router
 from backend.api.webhooks import router as webhooks_router
 from backend.core.settings import settings
 
@@ -57,6 +58,7 @@ app.include_router(redirects_router)
 app.include_router(chat_router)
 app.include_router(content_router)
 app.include_router(screenwriter_router)
+app.include_router(studio_router)
 
 # StaticFiles mount для контент-агента: медиа из media/content_drafts доступны по /media/content_drafts/<file>
 # Монтируем MEDIA_DIR.parent (media/), чтобы URL совпал со структурой.
