@@ -10,7 +10,7 @@ from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
                      UploadFile)
 from fastapi.responses import StreamingResponse
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -47,11 +47,18 @@ class Guest(BaseModel):
 
 
 class LyricsIn(BaseModel):
-    event: str
-    heroes: list[Hero]
+    event: str = Field(min_length=1)
+    heroes: list[Hero] = Field(min_length=1)
     guests: list[Guest] = []
     theme: str = ""
-    genre: str
+    genre: str = Field(min_length=1)
+
+    @field_validator("heroes")
+    @classmethod
+    def _heroes_named(cls, v: list[Hero]) -> list[Hero]:
+        if not any(h.name.strip() for h in v):
+            raise ValueError("хотя бы один герой с непустым именем")
+        return v
 
 
 class LyricsOut(BaseModel):

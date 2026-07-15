@@ -60,6 +60,17 @@ def test_post_lyrics_creates_draft_and_returns_text(client):
     assert r2.status_code == 200 and r2.json()["genre"] == "pop"
 
 
+def test_lyrics_requires_event_and_genre_and_hero(client):
+    # пустой event → 422
+    r = client.post("/studio/song/lyrics", json={
+        "event": "", "heroes": [{"name": "Анна"}], "genre": "pop"})
+    assert r.status_code == 422
+    # нет героев → 422
+    r2 = client.post("/studio/song/lyrics", json={
+        "event": "ДР", "heroes": [], "genre": "pop"})
+    assert r2.status_code == 422
+
+
 def test_post_lyrics_llm_down_returns_503(client):
     from backend.core.llm_router import LLMChainExhaustedError
 
