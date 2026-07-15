@@ -27,11 +27,11 @@ def test_media_config_has_kling_silent_model():
 
 
 def test_video_max_wait_from_env(monkeypatch):
-    monkeypatch.setenv("VIDEO_MAX_WAIT_S", "777")
+    monkeypatch.setenv("FACTORY_VIDEO_MAX_WAIT", "777")
     import importlib
     importlib.reload(mc)
     assert mc.VIDEO_MAX_WAIT == 777
-    monkeypatch.delenv("VIDEO_MAX_WAIT_S", raising=False)
+    monkeypatch.delenv("FACTORY_VIDEO_MAX_WAIT", raising=False)
     importlib.reload(mc)
     assert mc.VIDEO_MAX_WAIT == 600
 
@@ -381,9 +381,10 @@ def test_voice_cast_groups_and_fallback():
                   "female_child", "male_child"):
         ids = mc.VOICE_CAST[group]
         assert isinstance(ids, list) and ids and all(isinstance(v, str) and v for v in ids)
-    # fallback — конкретный id, входящий в каст (не легаси EkK5)
-    all_ids = {v for ids in mc.VOICE_CAST.values() for v in ids}
-    assert mc.VOICE_FALLBACK in all_ids
+    # fallback — конкретное имя-голос из каталога ElevenLabs v3 (не hex-id, не легаси
+    # EkK5). Намеренно нейтральный/андрогинный и ВНЕ групп каста, чтобы не «красить»
+    # неопределённый пол ни мужским, ни женским тембром.
+    assert isinstance(mc.VOICE_FALLBACK, str) and mc.VOICE_FALLBACK
     assert mc.VOICE_FALLBACK != mc.TTS_VOICE
 
 
