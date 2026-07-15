@@ -11,6 +11,10 @@ from backend.agents.content.factory.schemas import ASSISTANT_ROLE, NARRATOR_ROLE
 MAX_SCENES = 8
 MAX_TOTAL_SEC = 60.0
 MIN_HERO_APPEARANCE = 20
+# Видео-сцена немого b-roll = 5с (KIE Kling принимает только 5/10с). TTS-темп
+# ~2 слова/сек → реплика длиннее ~10 слов не влезает в 5с, голос+субтитр уезжают
+# в следующую сцену/аутро (боевой ролик 2026-07-15). Валидатор рубит до генерации.
+MAX_NARRATOR_WORDS = 10
 
 
 class StoryboardError(ValueError):
@@ -80,6 +84,13 @@ def validate_brief(
                 errors.append(
                     f"сцена {pos}: в нарративе допустима только роль '{NARRATOR_ROLE}', "
                     f"найдены другие: {[ln.role for ln in non_narrator]}")
+            for ln in narrator_lines:
+                n_words = len(ln.text.split())
+                if n_words > MAX_NARRATOR_WORDS:
+                    errors.append(
+                        f"сцена {pos}: реплика нарратора {n_words} слов > "
+                        f"{MAX_NARRATOR_WORDS} — не влезет в 5с видео, голос и субтитр "
+                        f"уедут в следующую сцену; сократи фразу")
 
     total = sum(sc.duration_sec for sc in scenes)
     if total > MAX_TOTAL_SEC:

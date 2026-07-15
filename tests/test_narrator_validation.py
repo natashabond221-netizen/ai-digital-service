@@ -27,6 +27,23 @@ def test_narrator_brief_rejects_non_narrator_role():
     assert errs  # роль не narrator → ошибка
 
 
+def test_narrator_line_within_word_limit_ok():
+    # 10 слов укладываются в 5с видео (~2 слова/сек) — брифа не роняем
+    brief = _brief([Line(role="narrator",
+                         text="один два три четыре пять шесть семь восемь девять десять")])
+    assert validate_brief(brief, is_narrator=True) == []
+
+
+def test_narrator_line_too_long_rejected():
+    # 14 слов ≈ 6.5с голоса на 5с видео → субтитр уедет в след.сцену/аутро.
+    # Валидатор обязан отклонить бриф ДО дорогой генерации.
+    long_text = " ".join(f"слово{i}" for i in range(14))
+    brief = _brief([Line(role="narrator", text=long_text)])
+    errs = validate_brief(brief, is_narrator=True)
+    assert any("слов" in e.lower() for e in errs), (
+        f"реплика из 14 слов должна быть отклонена по лимиту, errs={errs}")
+
+
 def test_music_clip_invariant_unchanged():
     # регресс: music_clip-ветка не задета narrator-логикой. Бриф, который при
     # is_narrator=True упал бы (роль не narrator), при is_music_clip=True НЕ должен

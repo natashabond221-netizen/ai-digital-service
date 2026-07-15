@@ -62,8 +62,10 @@ class _Router:
 def test_director_prompt_narrator_one_line():
     p = DIRECTOR_SYSTEM_PROMPT.lower()
     assert "narrator" in p or "рассказчик" in p
-    # бюджет длины фрагмента (H1): явное ограничение слов на сцену
-    assert "слов" in p and ("12" in p or "14" in p)
+    # бюджет длины фрагмента (H1): явное ограничение слов на сцену.
+    # Лимит 9 слов — чтобы голос влез в 5с видео (боевой ролик 2026-07-15:
+    # 12-14 слов = 6-7с → субтитр уезжал в аутро).
+    assert "слов" in p and "9" in p
 
 
 def test_director_prompt_few_shot_is_narrator_not_dialogue():
