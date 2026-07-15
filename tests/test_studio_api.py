@@ -60,6 +60,21 @@ def test_post_lyrics_creates_draft_and_returns_text(client):
     assert r2.status_code == 200 and r2.json()["genre"] == "pop"
 
 
+def test_post_lyrics_theme_audio_path_roundtrip(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "[chorus] ура"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "ДР", "heroes": [{"name": "Анна", "bio": "горы"}],
+            "guests": [], "theme": "счастья",
+            "theme_audio_path": "/media/song_voice/x.mp3", "genre": "pop"})
+    assert r.status_code == 200
+    draft_id = r.json()["draft_id"]
+
+    r2 = client.get(f"/studio/song/{draft_id}")
+    assert r2.status_code == 200
+    assert r2.json()["theme_audio_path"] == "/media/song_voice/x.mp3"
+
+
 def test_lyrics_requires_event_and_genre_and_hero(client):
     # пустой event → 422
     r = client.post("/studio/song/lyrics", json={

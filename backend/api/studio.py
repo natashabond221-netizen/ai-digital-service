@@ -51,6 +51,7 @@ class LyricsIn(BaseModel):
     heroes: list[Hero] = Field(min_length=1)
     guests: list[Guest] = []
     theme: str = ""
+    theme_audio_path: str | None = None
     genre: str = Field(min_length=1)
 
     @field_validator("heroes")
@@ -88,6 +89,7 @@ async def create_lyrics(body: LyricsIn, db: Session = Depends(get_db)) -> Lyrics
         raise HTTPException(status_code=503, detail="LLM недоступен, попробуйте позже")
     draft = SongDraft(
         event=body.event, genre=body.genre, theme=body.theme,
+        theme_audio_path=body.theme_audio_path,
         heroes=[h.model_dump() for h in body.heroes],
         guests=[g.model_dump() for g in body.guests],
         lyrics=out["lyrics"])
@@ -155,7 +157,8 @@ async def get_draft(draft_id: str, db: Session = Depends(get_db)) -> dict:
     if d is None:
         raise HTTPException(status_code=404, detail="Черновик не найден")
     return {"draft_id": str(d.id), "event": d.event, "genre": d.genre,
-            "theme": d.theme, "heroes": d.heroes, "guests": d.guests,
+            "theme": d.theme, "theme_audio_path": d.theme_audio_path,
+            "heroes": d.heroes, "guests": d.guests,
             "lyrics": d.lyrics, "track_path": d.track_path, "status": d.status}
 
 
