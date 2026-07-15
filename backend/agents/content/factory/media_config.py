@@ -88,6 +88,10 @@ OPENROUTER_VIDEO_POLL = 6
 OPENROUTER_VOICE_ATTEMPTS = 3
 OPENROUTER_VOICE_RETRY_DELAY = 3             # сек между попытками
 
+# Единый голос-рассказчик для формата «закадр-нарратив» (весь монолог одним голосом).
+# Имя из каталога ElevenLabs v3 (probe 2026-07-10), НЕ hex-id (иначе 422).
+NARRATOR_VOICE_ID = os.environ.get("NARRATOR_VOICE_ID", "Charlotte")
+
 # Suno: ОТДЕЛЬНЫЙ эндпоинт /api/v1/generate (НЕ jobs/createTask), нужен callBackUrl
 # (см. media_clients.generate_music_suno). model=V4, результат в sunoData[].audioUrl.
 SUNO_MODEL = "V4"
@@ -118,6 +122,11 @@ MEDIA_DIR = Path(__file__).resolve().parents[4] / "media" / "factory"
 # дефолт; переключить на "media", если проба покажет, что Wan/Seedance не берут
 # redpandaai-URL в image_url. Env-override: OPENROUTER_FRAME_HOST=media.
 OPENROUTER_FRAME_HOST = os.environ.get("OPENROUTER_FRAME_HOST", "redpanda")
+
+# Аутро-заставка: статичная PNG-эмблема (неоновая A) → 3.5с muted-сцена в конце ролика.
+OUTRO_ENABLED = True
+OUTRO_EMBLEM_PATH = MEDIA_DIR.parent / "brand" / "outro_emblem.png"  # media/brand/outro_emblem.png
+OUTRO_DURATION_SEC = 3.5
 
 # ── VLM-QA артефактов (Sprint video-artifacts) ──────────────────────────
 QA_ENABLED = True              # мастер-выключатель; False → узел проходит насквозь

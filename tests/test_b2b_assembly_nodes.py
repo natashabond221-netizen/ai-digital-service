@@ -268,3 +268,75 @@ def test_subtitle_scenes_text_matches_voiced_line_not_positional_index():
     survived = [{"index": 0, "path": "/v.mp4"}]
     out = an._subtitle_scenes(state, survived, [0.0], [5.0], probe=lambda p: 2.0)
     assert out == [{"start": 0.0, "end": 2.0, "text": "Вторая"}]
+
+
+def _state_one_narrator_scene(text):
+    sc = Scene(index=0, visual_desc="v", motion="m", shot_type="средний",
+               duration_sec=5.0, lines=[Line(role="narrator", text=text)], cast_in_scene=[])
+    hero = HeroProfile(name="X", appearance="a"*30, voice_desc="d", role="r", voice_id="Adam")
+    brief = VideoBrief(world="w", style_preset="c", scenes=[sc], hero=hero, cast=[hero],
+                       niche="sales_reels", topic="t")
+    scene_voices = [{"index": 0, "lines": [{"role": "narrator", "on_screen": False, "path": "/v0.mp3"}]}]
+    return {"brief": brief, "scene_voices": scene_voices, "niche": "sales_reels"}
+
+
+def test_subtitle_scenes_splits_into_phrases():
+    # 6 слов, max 3/фраза → 2 события; голос сцены 6с → окна пропорциональны словам
+    state = _state_one_narrator_scene("раз два три четыре пять шесть")
+    survived = [{"index": 0, "path": "/vid0.mp4"}]
+    out = an._subtitle_scenes(state, survived, [0.0], [6.0], probe=lambda p: 6.0)
+    assert len(out) == 2
+    assert out[0]["text"] == "раз два три"
+    assert out[1]["text"] == "четыре пять шесть"
+    # окна пропорциональны словам (тут поровну по 3 слова → по 3с)
+    assert abs((out[0]["end"] - out[0]["start"]) - 3.0) < 0.1
+    # первое окно стартует с начала голоса сцены, последнее кончается на конце голоса
+    assert abs(out[0]["start"] - 0.0) < 0.01
+    assert abs(out[-1]["end"] - 6.0) < 0.1
+
+
+def test_subtitle_scenes_window_proportional_to_words():
+    # «раз» (1 слово) vs «двадцать четыре часа семь» (4 слова, max_words=4) → окна ∝ словам
+    state = _state_one_narrator_scene("раз двадцать четыре часа семь")
+    survived = [{"index": 0, "path": "/vid0.mp4"}]
+    # max_words по умолчанию 3: «раз двадцать четыре» + «часа семь» → 3 и 2 слова
+    out = an._subtitle_scenes(state, survived, [0.0], [5.0], probe=lambda p: 5.0)
+    w0 = out[0]["end"] - out[0]["start"]
+    w1 = out[1]["end"] - out[1]["start"]
+    # 3 слова vs 2 слова → w0/w1 ≈ 3/2
+    assert w0 > w1
+
+
+def test_assemble_appends_outro_scene(monkeypatch, tmp_path):
+    from backend.agents.content.factory import media_config as cfg
+    calls = []
+
+    def fake_run(cmd):
+        calls.append(cmd)
+
+    def fake_probe(path):
+        return 3.5 if "outro" in path else 5.0
+
+    # эмблема существует
+    emblem = tmp_path / "outro_emblem.png"
+    emblem.write_bytes(b"\x89PNG")
+    monkeypatch.setattr(cfg, "OUTRO_ENABLED", True)
+    monkeypatch.setattr(cfg, "OUTRO_EMBLEM_PATH", emblem)
+    monkeypatch.setattr(cfg, "MEDIA_DIR", tmp_path)
+
+    sc = Scene(index=0, visual_desc="v", motion="m", shot_type="средний",
+               duration_sec=5.0, lines=[Line(role="narrator", text="боль")], cast_in_scene=[])
+    hero = HeroProfile(name="X", appearance="a"*30, voice_desc="d", role="r", voice_id="Adam")
+    brief = VideoBrief(world="w", style_preset="c", scenes=[sc], hero=hero, cast=[hero],
+                       niche="sales_reels", topic="t")
+    state = {"brief": brief, "niche": "sales_reels", "errors": [],
+             "scene_videos": [{"index": 0, "path": str(tmp_path/"v0.mp4"), "muted": True}],
+             "scene_voices": [{"index": 0, "lines": [{"role": "narrator", "on_screen": False, "path": None}]}],
+             "scene_prompts": [], "music_path": None, "subtitles_enabled": False,
+             "aspect_ratio": "9:16", "mode": "sales_reels", "final_video_path": None}
+    an.assemble_node(state, run=fake_run, probe=fake_probe)
+    # среди вызовов ffmpeg есть build_outro_cmd (loop эмблемы)
+    assert any("outro_emblem.png" in " ".join(c) for c in calls)
+    # аутро прошло через нормализацию (build_norm_cmd) — есть norm-вызов с outro-источником
+    joined_all = [" ".join(c) for c in calls]
+    assert any("outro" in j and "scale=720:1280" in j for j in joined_all)

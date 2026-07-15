@@ -26,7 +26,7 @@ from backend.agents.content.factory.media_state import GeneratorState
 from backend.agents.content.factory.openrouter_media_client import (
     OpenRouterMediaClient,
 )
-from backend.agents.content.factory.schemas import ASSISTANT_ROLE, Line
+from backend.agents.content.factory.schemas import ASSISTANT_ROLE, NARRATOR_ROLE, Line
 from backend.agents.content.factory.storyboard_repo import load_approved
 from backend.core.settings import settings
 from backend.db.models import ContentHero
@@ -117,6 +117,11 @@ async def generate_voices_node(state: GeneratorState, *, client) -> dict:
             if ln.role == ASSISTANT_ROLE:
                 voice = (cfg.OPENROUTER_ASSISTANT_VOICE_ID if openrouter
                          else cfg.ASSISTANT_VOICE_ID)
+            elif ln.role == NARRATOR_ROLE:
+                # единый голос-рассказчик; под OpenRouter — бренд-голос закадра (onyx),
+                # иначе ElevenLabs NARRATOR_VOICE_ID (Charlotte). Симметрично assistant.
+                voice = (cfg.OPENROUTER_ASSISTANT_VOICE_ID if openrouter
+                         else cfg.NARRATOR_VOICE_ID)
             else:
                 hero = by_role.get(ln.role)
                 voice = hero.voice_id if (hero and hero.voice_id) else cfg.VOICE_FALLBACK

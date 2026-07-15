@@ -506,3 +506,24 @@ def test_scene_frame_picked_by_speaker_not_first_in_cast(monkeypatch):
         _gstate(brief=brief, ref_frames=ref_frames), client=client))
     uploaded_ref = mn.upload_file.call_args.args[0]
     assert uploaded_ref == "passport_m.png"  # референс мастера, не девушки
+
+
+def test_narrator_line_uses_narrator_voice(monkeypatch):
+    from backend.agents.content.factory.schemas import NARRATOR_ROLE
+    async def fake_dl(url, dest):
+        return None
+    monkeypatch.setattr(mn, "_download", fake_dl)
+    hero = HeroProfile(name="X", appearance="a"*30, voice_desc="d", role="мастер", voice_id="Adam")
+    sc = Scene(index=0, visual_desc="боль", motion="наезд", shot_type="средний",
+               duration_sec=5.0, lines=[Line(role=NARRATOR_ROLE, text="Заявки теряются каждый день")],
+               cast_in_scene=[])
+    brief = VideoBrief(world="w", style_preset="cinematic", scenes=[sc], hero=hero, cast=[hero],
+                       niche="sales_reels", topic="t")
+    captured = {}
+    class FakeClient:
+        async def create_and_wait(self, *, model, input, max_wait, poll_interval):
+            captured["voice"] = input["dialogue"][0]["voice"]
+            return "http://x/v.mp3", {}
+    state = {"brief": brief, "niche": "sales_reels", "errors": [], "scene_voices": [], "audio_retry_indices": []}
+    asyncio.run(mn.generate_voices_node(state, client=FakeClient()))
+    assert captured["voice"] == mc.NARRATOR_VOICE_ID

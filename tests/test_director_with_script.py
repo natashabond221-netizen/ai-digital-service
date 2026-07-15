@@ -13,7 +13,8 @@ from backend.agents.content.factory.script_schemas import Beat, Script
 def test_system_prompt_describes_lines_not_dialogue():
     p = DIRECTOR_SYSTEM_PROMPT
     assert '"lines"' in p or "lines (" in p
-    assert "assistant" in p  # закадровый ассистент упомянут
+    # Формат «закадр-нарратив»: единый голос-рассказчик, не персонажи/диалог (Task 4)
+    assert "narrator" in p
     # Новое поведение: закадр вместо on_screen
     assert "НЕ БОЛЕЕ ОДНОЙ реплики с on_screen" not in p  # old constraint gone
     assert "ЗАКАДРОМ" in p or "закадром" in p  # требование закадра
@@ -56,6 +57,21 @@ class _Router:
     async def acomplete(self, *, prompt, **kw):
         self.last_prompt = prompt
         return self.reply
+
+
+def test_director_prompt_narrator_one_line():
+    p = DIRECTOR_SYSTEM_PROMPT.lower()
+    assert "narrator" in p or "рассказчик" in p
+    # бюджет длины фрагмента (H1): явное ограничение слов на сцену
+    assert "слов" in p and ("12" in p or "14" in p)
+
+
+def test_director_prompt_few_shot_is_narrator_not_dialogue():
+    # C1: few-shot пример НЕ должен быть диалоговым (role:мастер + cast_in_scene:[мастер]),
+    # иначе LLM копирует его сильнее инструкции → генерит role:мастер → narrator-инвариант
+    # (Task 8) бракует → цикл перегенераций, жжём кредиты. Пример обязан быть narrator.
+    assert '"role": "мастер"' not in DIRECTOR_SYSTEM_PROMPT
+    assert '"role": "narrator"' in DIRECTOR_SYSTEM_PROMPT
 
 
 def test_direct_storyboard_passes_script_into_prompt():
