@@ -1,0 +1,89 @@
+"""Фоновый song-job Studio: Suno custom-mode + скачивание трека.
+
+create_song_job — заводит running-job. run_song_job — работник для
+BackgroundTasks: генерит песню через Suno, качает mp3, пишет track_path в
+draft и job, ставит статус/стадии. Graceful: сбой Suno → status=failed,
+текст песни в draft.lyrics НЕ теряется.
+"""
+from __future__ import annotations
+
+import uuid as _uuid
+from datetime import datetime, timezone
+
+from loguru import logger
+from sqlalchemy import update
+
+from backend.agents.content.factory import media_config as cfg
+from backend.agents.content.factory.media_clients import (
+    MediaClientError, generate_song_suno,
+)
+from backend.agents.content.factory.media_nodes import _download
+from backend.db.models import SongDraft, SongJob
+from backend.db.session import get_session
+
+
+async def _download_track(url: str) -> str:
+    """Качает готовый mp3 песни в media-каталог, возвращает путь.
+
+    Args:
+        url: audioUrl от Suno.
+
+    Returns:
+        Локальный путь к скачанному mp3.
+    """
+    dest = cfg.MEDIA_DIR / "song" / f"{_uuid.uuid4()}.mp3"
+    await _download(url, dest)
+    return str(dest)
+
+
+def create_song_job(draft_id: str, *, session_factory=get_session) -> str:
+    """Создаёт running song-job, возвращает job_id."""
+    jid = _uuid.uuid4()
+    with session_factory() as s:
+        s.add(SongJob(id=jid, status="running",
+                      draft_id=_uuid.UUID(draft_id), stage="queued"))
+        s.commit()
+    return str(jid)
+
+
+def _set_stage(session_factory, jid: _uuid.UUID, stage: str) -> None:
+    with session_factory() as s:
+        s.execute(update(SongJob).where(SongJob.id == jid)
+                  .values(stage=stage, last_seen_at=datetime.now(timezone.utc)))
+        s.commit()
+
+
+async def run_song_job(job_id: str, draft_id: str, *,
+                       session_factory=get_session) -> None:
+    """Работник: Suno-песня → mp3 → track_path в draft+job. Graceful."""
+    jid, did = _uuid.UUID(job_id), _uuid.UUID(draft_id)
+    with session_factory() as s:
+        draft = s.get(SongDraft, did)
+        lyrics = draft.lyrics or ""
+        genre = draft.genre
+        event = draft.event
+    style = cfg.GENRE_STYLES.get(genre, cfg.GENRE_STYLE_FALLBACK)
+    try:
+        _set_stage(session_factory, jid, "suno")
+        url = await generate_song_suno(
+            lyrics=lyrics, style=style, title=event,
+            callback_url=cfg.SUNO_CALLBACK_URL, model=cfg.SUNO_MODEL,
+            max_wait=cfg.SONG_MAX_WAIT, poll_interval=cfg.SONG_POLL)
+        _set_stage(session_factory, jid, "download")
+        path = await _download_track(url)
+        with session_factory() as s:
+            s.execute(update(SongDraft).where(SongDraft.id == did)
+                      .values(track_path=path))
+            s.execute(update(SongJob).where(SongJob.id == jid)
+                      .values(status="done", stage="done", track_path=path,
+                              finished_at=datetime.now(timezone.utc)))
+            s.commit()
+        logger.info("song_job {} done: {}", job_id, path)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("song_job {} failed: {}", job_id, e)
+        with session_factory() as s:
+            s.execute(update(SongJob).where(SongJob.id == jid)
+                      .values(status="failed", stage="failed",
+                              error_msg=str(e)[:512],
+                              finished_at=datetime.now(timezone.utc)))
+            s.commit()
