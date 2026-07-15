@@ -56,10 +56,6 @@ def _factory():
     return Session_
 
 
-async def _aret(v):
-    return v
-
-
 def test_song_job_lifecycle_done():
     from backend.agents.content.factory import song_job as sj
     Session_ = _factory()
@@ -75,7 +71,7 @@ def test_song_job_lifecycle_done():
 
     jid = sj.create_song_job(draft_id, session_factory=fac)
     with patch.object(sj, "generate_song_suno",
-                      side_effect=lambda **k: _aret("http://x/a.mp3")), \
+                      new=AsyncMock(return_value="http://x/a.mp3")), \
          patch.object(sj, "_download_track", new=AsyncMock(return_value="/media/song/a.mp3")):
         asyncio.run(sj.run_song_job(jid, draft_id, session_factory=fac))
 
