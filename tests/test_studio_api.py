@@ -136,3 +136,20 @@ def test_post_stt_graceful_none_transcript(client):
                         files={"file": ("voice.mp3", b"fake-mp3-bytes", "audio/mpeg")})
     assert r.status_code == 200
     assert r.json()["transcript"] is None
+
+
+def test_events_stream_reports_stage(client):
+    # создаём draft+job напрямую в той же БД, что у client
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    d = SongDraft(event="ДР", genre="pop", heroes=[], guests=[]); s.add(d); s.commit()
+    j = SongJob(status="done", draft_id=d.id, stage="done", track_path="/m/a.mp3")
+    s.add(j); s.commit()
+    r = client.get(f"/studio/song/{d.id}/events")
+    assert r.status_code == 200
+    assert "done" in r.text     # терминальный статус попал в поток
+
+
+def test_events_stream_invalid_draft_id_returns_404(client):
+    r = client.get("/studio/song/not-a-uuid/events")
+    assert r.status_code == 404

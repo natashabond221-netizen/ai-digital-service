@@ -1,13 +1,17 @@
 """API дашборда песни Studio (тонкий слой над song_agent/song_job/stt)."""
 from __future__ import annotations
 
+import asyncio
+import json
 import uuid
 from pathlib import Path
 
 from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
                      UploadFile)
+from fastapi.responses import StreamingResponse
 from loguru import logger
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.agents.content.factory import media_config as cfg
@@ -16,7 +20,7 @@ from backend.agents.content.factory.song_job import create_song_job, run_song_jo
 from backend.agents.content.factory.stt_client import transcribe
 from backend.core.llm_router import LLMChainExhaustedError, router as default_router
 from backend.db import session as _session_module
-from backend.db.models import SongDraft
+from backend.db.models import SongDraft, SongJob
 
 router = APIRouter(prefix="/studio", tags=["studio"])
 
@@ -146,6 +150,42 @@ async def get_draft(draft_id: str, db: Session = Depends(get_db)) -> dict:
     return {"draft_id": str(d.id), "event": d.event, "genre": d.genre,
             "theme": d.theme, "heroes": d.heroes, "guests": d.guests,
             "lyrics": d.lyrics, "track_path": d.track_path, "status": d.status}
+
+
+@router.get("/song/{draft_id}/events")
+async def song_events(draft_id: str, db: Session = Depends(get_db)):
+    """SSE-прогресс генерации песни по стадиям до терминального статуса.
+
+    Args:
+        draft_id: UUID черновика песни.
+        db: сессия БД (FastAPI-зависимость).
+
+    Returns:
+        StreamingResponse (text/event-stream) с {stage, status} по job'у.
+
+    Raises:
+        HTTPException: 404, если draft_id невалиден.
+    """
+    try:
+        did = uuid.UUID(draft_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Не найдено")
+
+    async def gen():
+        for _ in range(600):   # ~максимум ожидания, шаг 1с
+            job = db.execute(
+                select(SongJob).where(SongJob.draft_id == did)
+                .order_by(SongJob.started_at.desc())).scalars().first()
+            if job is None:
+                yield f"data: {json.dumps({'stage': 'queued', 'status': 'running'})}\n\n"
+            else:
+                payload = json.dumps({"stage": job.stage, "status": job.status})
+                yield f"data: {payload}\n\n"
+                if job.status in ("done", "failed"):
+                    return
+            await asyncio.sleep(1)
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
 
 
 class SttOut(BaseModel):

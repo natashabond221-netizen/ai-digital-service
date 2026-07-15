@@ -8,7 +8,7 @@ draft и job, ставит статус/стадии. Graceful: сбой Suno �
 from __future__ import annotations
 
 import uuid as _uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from loguru import logger
 from sqlalchemy import update
@@ -87,3 +87,34 @@ async def run_song_job(job_id: str, draft_id: str, *,
                               error_msg=str(e)[:512],
                               finished_at=datetime.now(timezone.utc)))
             s.commit()
+
+
+def sanate_stale_song_jobs(
+    stale_after_minutes: int = 25, *, session_factory=get_session,
+) -> int:
+    """Закрыть зависшие running song-job'ы на старте FastAPI.
+
+    last_seen_at старше порога → процесс мёртв (сервер перезапущен).
+
+    Args:
+        stale_after_minutes: порог в минутах.
+        session_factory: фабрика сессии.
+
+    Returns:
+        Число исправленных строк.
+    """
+    threshold = datetime.now(timezone.utc) - timedelta(minutes=stale_after_minutes)
+    with session_factory() as s:
+        result = s.execute(
+            update(SongJob)
+            .where(SongJob.status == "running")
+            .where(SongJob.last_seen_at < threshold)
+            .values(status="failed", stage="failed",
+                    finished_at=datetime.now(timezone.utc),
+                    error_msg="сервер перезапущен, задача не пережила рестарт")
+        )
+        s.commit()
+        count = result.rowcount or 0
+    if count:
+        logger.warning("Song sanation: %d stale jobs → failed", count)
+    return count
