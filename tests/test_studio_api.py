@@ -69,6 +69,10 @@ def test_lyrics_requires_event_and_genre_and_hero(client):
     r2 = client.post("/studio/song/lyrics", json={
         "event": "ДР", "heroes": [], "genre": "pop"})
     assert r2.status_code == 422
+    # герои есть, но у всех имя пустое/пробельное → 422 (field_validator _heroes_named)
+    r3 = client.post("/studio/song/lyrics", json={
+        "event": "ДР", "heroes": [{"name": ""}, {"name": "   "}], "genre": "pop"})
+    assert r3.status_code == 422
 
 
 def test_post_lyrics_llm_down_returns_503(client):
