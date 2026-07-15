@@ -173,6 +173,7 @@ async def song_events(draft_id: str, db: Session = Depends(get_db)):
 
     async def gen():
         for _ in range(600):   # ~максимум ожидания, шаг 1с
+            db.expire_all()  # сбросить снапшот — увидеть статус, записанный ДРУГОЙ сессией (run_song_job)
             job = db.execute(
                 select(SongJob).where(SongJob.draft_id == did)
                 .order_by(SongJob.started_at.desc())).scalars().first()

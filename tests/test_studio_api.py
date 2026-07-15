@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select, update
 from sqlalchemy.pool import StaticPool
 
 from backend.db.models import SongDraft, SongJob
@@ -153,3 +153,41 @@ def test_events_stream_reports_stage(client):
 def test_events_stream_invalid_draft_id_returns_404(client):
     r = client.get("/studio/song/not-a-uuid/events")
     assert r.status_code == 404
+
+
+def test_expire_all_sees_status_written_by_other_session(client):
+    """Регрессия: без db.expire_all() долгоживущая SSE-сессия не видит
+    статус job, записанный ОТДЕЛЬНОЙ сессией (как это делает run_song_job).
+    SQLAlchemy держит identity-map/snapshot — повторный select теми же
+    объектами возвращает закэшированные данные, пока сессию не «протухнуть»
+    через expire_all(). Тест воспроизводит корень бага на уровне сессий,
+    без риска зависнуть на реальном SSE-поллинге."""
+    from backend.db import session as sm
+
+    long_lived = sm.SessionLocal()  # аналог сессии из Depends(get_db) в song_events
+    d = SongDraft(event="ДР", genre="pop", heroes=[], guests=[])
+    long_lived.add(d); long_lived.commit()
+    j = SongJob(status="running", draft_id=d.id, stage="suno")
+    long_lived.add(j); long_lived.commit()
+    jid = j.id
+
+    def read_status():
+        return long_lived.execute(
+            select(SongJob).where(SongJob.id == jid)).scalars().first().status
+
+    assert read_status() == "running"
+
+    # ОТДЕЛЬНАЯ сессия (аналог run_song_job) переводит job в done
+    other = sm.SessionLocal()
+    other.execute(update(SongJob).where(SongJob.id == jid).values(
+        status="done", stage="done"))
+    other.commit()
+    other.close()
+
+    # Без expire_all() долгоживущая сессия всё ещё видит устаревший снапшот
+    assert read_status() == "running"
+
+    # db.expire_all() — фикс из song_events: сбрасывает снапшот
+    long_lived.expire_all()
+    assert read_status() == "done"
+    long_lived.close()
