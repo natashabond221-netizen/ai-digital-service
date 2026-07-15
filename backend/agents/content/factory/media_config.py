@@ -113,6 +113,8 @@ VOICE_MAX_WAIT = int(os.environ.get("FACTORY_VOICE_MAX_WAIT", "180"))
 VOICE_POLL = 3
 MUSIC_MAX_WAIT = 180
 MUSIC_POLL = 5
+SONG_MAX_WAIT = int(os.environ.get("FACTORY_SONG_MAX_WAIT", "240"))  # песня с вокалом дольше инструментала
+SONG_POLL = 5
 
 # Куда складывать сгенерированные ассеты
 MEDIA_DIR = Path(__file__).resolve().parents[4] / "media" / "factory"
