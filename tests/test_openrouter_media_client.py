@@ -94,6 +94,49 @@ def test_voice_ok(tmp_path, monkeypatch):
     asyncio.run(scenario())
 
 
+def test_voice_sends_tts_system_instruction(tmp_path, monkeypatch):
+    """gpt-audio — chat-модель: без system-инструкции ОТВЕЧАЕТ на текст, а не озвучивает.
+
+    Регресс боевого ролика 2026-07-15: голос наговорил минуты отсебятины вместо реплики.
+    Запрос обязан нести system-message «прочитай дословно, не отвечай» + текст в рамке.
+    """
+    import json as _json
+    captured = {}
+
+    async def scenario():
+        pcm_b64 = base64.b64encode(b"\x00\x01" * 8).decode()
+
+        def handler(request):
+            captured["body"] = _json.loads(request.content)
+            return httpx.Response(200, content=_sse([pcm_b64], done=True),
+                                  headers={"content-type": "text/event-stream"})
+        monkeypatch.setattr(orc.settings, "openrouter_api_key", "test-key")
+        orc._transport_for_test = httpx.MockTransport(handler)
+        monkeypatch.setattr(orc, "_pcm_to_mp3",
+                            lambda pcm, dest: Path(dest).write_bytes(b"ID3mp3"))
+        try:
+            client = orc.OpenRouterMediaClient()
+            await client.create_and_wait(
+                model=orc.cfg.OPENROUTER_AUDIO_MODEL,
+                input={"_media": "voice", "text": "Заявки теряются каждый день",
+                       "voice": "onyx", "dest": str(tmp_path / "v.mp3")},
+                max_wait=90, poll_interval=2)
+        finally:
+            orc._transport_for_test = None
+
+    asyncio.run(scenario())
+    msgs = captured["body"]["messages"]
+    roles = [m["role"] for m in msgs]
+    assert "system" in roles, f"нет system-инструкции TTS: {roles}"
+    system_txt = next(m["content"] for m in msgs if m["role"] == "system").lower()
+    # инструкция запрещает отвечать/диалог и требует дословности
+    assert "дословно" in system_txt or "слово в слово" in system_txt
+    assert "не отвечай" in system_txt or "не веди диалог" in system_txt
+    # исходный текст реплики присутствует (в user-сообщении)
+    user_txt = " ".join(m["content"] for m in msgs if m["role"] == "user")
+    assert "Заявки теряются каждый день" in user_txt
+
+
 def test_voice_truncated_stream_raises(tmp_path, monkeypatch):
     async def scenario():
         pcm_b64 = base64.b64encode(b"\x00\x01").decode()
