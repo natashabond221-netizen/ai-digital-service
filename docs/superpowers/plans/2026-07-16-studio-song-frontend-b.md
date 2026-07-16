@@ -19,6 +19,7 @@
   - `GET /studio/song/{draft_id}/events` — SSE, каждое сообщение `data: {"stage","status"}\n\n`. Терминал: `status ∈ {done, failed}`.
 - **SSE-стадии (полный набор):** `queued` → `tagging` → `suno` → `download` → `done`/`failed`. Надписи: queued=«В очереди…», tagging=«Расставляем акценты…», suno=«Генерируем трек…», download=«Скачиваем аудио…», done=плеер, failed=ошибка+«Повторить».
 - **Бренд-токены** (из `frontend/site/assets/site.css`): `--violet:#7c3aed`, `--violet-2:#8b5cf6`, `--blue-accent:#60a5fa`, `--bg-0:#0b0518`, `--bg-1:#1a0b2e`, `--card:#15102a`, `--card-line:rgba(139,92,246,.22)`, `--ink:#f5f3ff`, `--muted:#b8add6`. Шрифты Manrope + Space Grotesk. Радиус карточки 22px.
+- **API вызывается ТОЛЬКО через неймспейс-импорт `import * as studioApi from "@/api/studio"`** — чтобы `vi.spyOn` перехватывал моки в тестах (ESM-ограничение: статически связанный именованный импорт не перехватывается).
 - **Раскладка wizard:** прогресс-полоска сверху (Вариант А), кнопки Назад/Далее снизу.
 - **Валидация:** event/жанр обязательны; ≥1 герой с непустым именем. «Далее» неактивна пока не заполнено.
 - **Вне области:** запись голоса (тема/гости), «Записать клип» (заглушка), push, аккаунты, деплой.
@@ -77,6 +78,8 @@ npm create vite@latest . -- --template react-ts
 npm install
 ```
 
+> Примечание: папка `frontend/studio` должна быть ПУСТОЙ перед `npm create vite` (иначе интерактивный запрос перезаписи зависнет в агенте). Если vite/npm задают вопросы — прогонять неинтерактивно / принимать дефолты. НЕ выбирать rolldown-vite, если предложат — брать обычный vite.
+
 - [ ] **Step 2: Tailwind + shadcn-зависимости**
 
 ```bash
@@ -108,7 +111,24 @@ export default defineConfig({
 Создай `src/test-setup.ts`:
 ```typescript
 import "@testing-library/jest-dom";
+// jsdom не имеет EventSource — заглушка, чтобы импорт api/studio не падал.
+// В тестах SSE-путь всегда мокается через vi.spyOn(streamEvents).
+if (!(globalThis as any).EventSource) {
+  (globalThis as any).EventSource = class {
+    onmessage: ((e: MessageEvent) => void) | null = null;
+    close() {}
+  };
+}
 ```
+
+- [ ] **Step 3b: Прописать path-алиас в tsconfig**
+
+Алиаса в vite.config.ts недостаточно: `npx shadcn init` (Task 3) и `tsc` резолвят `@/*` через tsconfig, не через vite. В `tsconfig.json` (и в `tsconfig.app.json`, если vite-react-ts его создал) добавь в `compilerOptions`:
+```json
+    "baseUrl": ".",
+    "paths": { "@/*": ["./src/*"] }
+```
+Без этого `npx shadcn init` и импорты `@/...` в тестах падают.
 
 - [ ] **Step 4: Бренд-тема — tailwind.config.ts + index.css**
 
@@ -210,10 +230,14 @@ git commit -m "feat(studio-fe): каркас Vite+React+TS+Tailwind (бренд-
 
 ```typescript
 // src/api/studio.test.ts
-import { createLyrics, getDraft, ApiError } from "./studio";
+import { createLyrics, getDraft, ApiError, mediaUrl } from "./studio";
 import { vi, test, expect, beforeEach } from "vitest";
 
 beforeEach(() => { vi.restoreAllMocks(); });
+
+test("mediaUrl вырезает суффикс от /media/", () => {
+  expect(mediaUrl("/data/app/media/factory/song/a.mp3")).toBe("/media/factory/song/a.mp3");
+});
 
 test("createLyrics шлёт POST /studio/song/lyrics и возвращает draft", async () => {
   const fetchMock = vi.fn().mockResolvedValue({
@@ -292,6 +316,12 @@ export function streamEvents(draftId: string, onEvent: (e: SseEvent) => void): (
     try { onEvent(JSON.parse(ev.data) as SseEvent); } catch { /* игнор битого кадра */ }
   };
   return () => es.close();
+}
+
+// track_path из БД — абсолютный путь на диске; в URL берём суффикс от /media/
+export function mediaUrl(trackPath: string): string {
+  const i = trackPath.indexOf("/media/");
+  return i >= 0 ? trackPath.slice(i) : trackPath;
 }
 ```
 
@@ -917,9 +947,9 @@ Expected: FAIL.
 - [ ] **Step 3: Реализовать LyricsScreen**
 
 ```typescript
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useSongWizard } from "@/state/SongWizardContext";
-import { createLyrics, ApiError } from "@/api/studio";
+import * as studioApi from "@/api/studio";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 
@@ -927,23 +957,31 @@ export default function LyricsScreen() {
   const { data, setField } = useSongWizard();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const started = useRef(false);
 
   const generate = useCallback(async () => {
     setLoading(true); setError(null);
     try {
-      const out = await createLyrics({
+      const out = await studioApi.createLyrics({
         event: data.event, heroes: data.heroes, guests: data.guests,
         theme: data.theme, genre: data.genre,
       });
       setField("draftId", out.draft_id);
       setField("lyrics", out.lyrics);
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 503 ? "LLM занят, попробуйте ещё раз" : "Не удалось сгенерировать текст");
+      setError(e instanceof studioApi.ApiError && e.status === 503 ? "LLM занят, попробуйте ещё раз" : "Не удалось сгенерировать текст");
     } finally { setLoading(false); }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.event, data.heroes, data.guests, data.theme, data.genre]);
 
-  useEffect(() => { if (!data.lyrics && !loading && !error) void generate(); }, [data.lyrics, loading, error, generate]);
+  // useRef-guard, а не флаги: data.heroes/guests — новые ссылки каждый рендер,
+  // а StrictMode монтирует дважды → без гварда 2+ параллельных createLyrics.
+  useEffect(() => {
+    if (started.current || data.lyrics) return;
+    started.current = true;
+    void generate();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.lyrics]);
 
   return (
     <div>
@@ -959,7 +997,7 @@ export default function LyricsScreen() {
       {data.lyrics && !loading && (
         <>
           <Textarea className="min-h-[240px] font-sans" value={data.lyrics} onChange={(e) => setField("lyrics", e.target.value)} />
-          <Button variant="ghost" className="mt-3" onClick={() => { setField("lyrics", undefined); }}>↻ Перегенерировать</Button>
+          <Button variant="ghost" className="mt-3" onClick={() => { started.current = false; setField("lyrics", undefined); }}>↻ Перегенерировать</Button>
         </>
       )}
     </div>
@@ -999,7 +1037,8 @@ git commit -m "feat(studio-fe): LyricsScreen (генерация текста + 
 
 ```typescript
 // src/screens/GenerateScreen.test.tsx
-import { render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
+import { render, screen, waitFor, act } from "@testing-library/react";
 import { SongWizardProvider, useSongWizard } from "@/state/SongWizardContext";
 import GenerateScreen from "./GenerateScreen";
 import * as api from "@/api/studio";
@@ -1007,8 +1046,8 @@ import { vi, test, expect } from "vitest";
 
 function Seed({ children }: { children: React.ReactNode }) {
   const { setField } = useSongWizard();
-  // засеять draftId + lyrics, чтобы экран запустил генерацию
-  if (!(window as any)._seeded) { (window as any)._seeded = true; setField("draftId", "d1"); setField("lyrics", "текст"); }
+  // засев через useEffect, а не во время рендера (иначе setState-в-рендере + гонки)
+  useEffect(() => { setField("draftId", "d1"); setField("lyrics", "текст"); }, []);
   return <>{children}</>;
 }
 
@@ -1016,17 +1055,16 @@ test("стадия suno показывается, на done появляется
   vi.spyOn(api, "generateTrack").mockResolvedValue({ job_id: "j1" });
   vi.spyOn(api, "getDraft").mockResolvedValue({
     draft_id: "d1", event: "ДР", genre: "pop", theme: "", heroes: [], guests: [],
-    lyrics: "текст", track_path: "/media/song/a.mp3", status: "draft",
+    lyrics: "текст", track_path: "/data/app/media/factory/song/a.mp3", status: "draft",
   } as api.Draft);
   let cb: (e: api.SseEvent) => void = () => {};
   vi.spyOn(api, "streamEvents").mockImplementation((_id, onEvent) => { cb = onEvent; return () => {}; });
 
   render(<SongWizardProvider><Seed><GenerateScreen /></Seed></SongWizardProvider>);
-  cb({ stage: "suno", status: "running" });
+  act(() => cb({ stage: "suno", status: "running" }));
   await waitFor(() => expect(screen.getByText(/Генерируем трек/)).toBeInTheDocument());
-  cb({ stage: "done", status: "done" });
+  act(() => cb({ stage: "done", status: "done" }));
   await waitFor(() => expect(screen.getByText(/Скачать mp3/)).toBeInTheDocument());
-  (window as any)._seeded = false;
 });
 ```
 
@@ -1040,7 +1078,8 @@ Expected: FAIL.
 ```typescript
 import { useEffect, useState, useRef } from "react";
 import { useSongWizard } from "@/state/SongWizardContext";
-import { generateTrack, streamEvents, getDraft, type SseEvent } from "@/api/studio";
+import * as studioApi from "@/api/studio";
+import type { SseEvent } from "@/api/studio";
 import { Button } from "@/components/ui/button";
 
 const STAGE_LABEL: Record<string, string> = {
@@ -1054,18 +1093,21 @@ export default function GenerateScreen() {
   const [failed, setFailed] = useState(false);
   const [trackPath, setTrackPath] = useState<string | null>(null);
   const started = useRef(false);
+  const closeRef = useRef<null | (() => void)>(null);
 
   useEffect(() => {
     if (started.current || !data.draftId) return;
     started.current = true;
     void (async () => {
-      await generateTrack(data.draftId!, data.lyrics);
-      const close = streamEvents(data.draftId!, async (e: SseEvent) => {
+      await studioApi.generateTrack(data.draftId!, data.lyrics);
+      closeRef.current = studioApi.streamEvents(data.draftId!, async (e: SseEvent) => {
         setStage(e.stage);
-        if (e.status === "done") { const d = await getDraft(data.draftId!); setTrackPath(d.track_path); close(); }
-        else if (e.status === "failed") { setFailed(true); close(); }
+        if (e.status === "done") { const d = await studioApi.getDraft(data.draftId!); setTrackPath(d.track_path); closeRef.current?.(); }
+        else if (e.status === "failed") { setFailed(true); closeRef.current?.(); }
       });
     })();
+    // cleanup: иначе EventSource течёт и setState летит на размонтированном компоненте
+    return () => closeRef.current?.();
   }, [data.draftId, data.lyrics]);
 
   if (failed) return (
@@ -1078,9 +1120,9 @@ export default function GenerateScreen() {
   if (trackPath) return (
     <div className="space-y-4">
       <h2 className="font-display text-xl">Ваша песня готова 🎉</h2>
-      <audio controls src={trackPath} className="w-full" />
+      <audio controls src={studioApi.mediaUrl(trackPath)} className="w-full" />
       <div className="flex flex-col sm:flex-row gap-2">
-        <a href={trackPath} download><Button variant="ghost" className="w-full">⬇ Скачать mp3</Button></a>
+        <a href={studioApi.mediaUrl(trackPath)} download><Button variant="ghost" className="w-full">⬇ Скачать mp3</Button></a>
         <Button disabled className="opacity-60">🎬 Записать клип (скоро)</Button>
       </div>
       <a href={`/song/${data.draftId}`} className="block text-center text-violet-2 underline underline-offset-4">🎵 Ваша песня готова — вернуться по ссылке</a>
@@ -1097,6 +1139,8 @@ export default function GenerateScreen() {
 ```
 
 `src/App.tsx` — добавь `{step === 6 && <GenerateScreen />}`.
+
+> Примечание: `track_path` — путь на диске; в браузер отдаём через `mediaUrl()` (StaticFiles смонтирован на `/media`, файлы лежат в `media/factory/song/`).
 
 - [ ] **Step 4: Запустить — PASS**
 
@@ -1137,10 +1181,13 @@ beforeEach(() => { window.history.pushState({}, "", "/song/d1"); });
 test("возврат по ссылке с готовым track_path показывает плеер", async () => {
   vi.spyOn(api, "getDraft").mockResolvedValue({
     draft_id: "d1", event: "ДР", genre: "pop", theme: "", heroes: [], guests: [],
-    lyrics: "текст", track_path: "/media/song/a.mp3", status: "draft",
+    lyrics: "текст", track_path: "/data/app/media/factory/song/a.mp3", status: "draft",
   } as api.Draft);
   render(<App />);
-  await waitFor(() => expect(screen.getByText(/Ваша песня готова/)).toBeInTheDocument());
+  // фраза «Ваша песня готова» есть и в заголовке, и в ссылке-возврате → матчим по роли heading
+  await waitFor(() => expect(
+    screen.getByRole("heading", { name: /Ваша песня готова/ })
+  ).toBeInTheDocument());
 });
 ```
 
@@ -1162,7 +1209,7 @@ import GuestsScreen from "@/screens/GuestsScreen";
 import ThemeGenreScreen from "@/screens/ThemeGenreScreen";
 import LyricsScreen from "@/screens/LyricsScreen";
 import GenerateScreen from "@/screens/GenerateScreen";
-import { getDraft } from "@/api/studio";
+import * as studioApi from "@/api/studio";
 
 function Wizard() {
   const { step, setStep, canProceed, setField } = useSongWizard();
@@ -1173,7 +1220,7 @@ function Wizard() {
     if (!m) { setReady(true); return; }
     void (async () => {
       try {
-        const d = await getDraft(m[1]);
+        const d = await studioApi.getDraft(m[1]);
         setField("draftId", d.draft_id);
         setField("lyrics", d.lyrics ?? undefined);
         setStep(6); // GenerateScreen сам покажет плеер (track_path) или переподключит SSE
