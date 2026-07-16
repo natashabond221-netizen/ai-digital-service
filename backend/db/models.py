@@ -848,3 +848,51 @@ class ContentScript(Base):
         String(16), nullable=False, server_default="kie")
     video_model: Mapped[str] = mapped_column(
         String(32), nullable=False, server_default="wan-2.6")
+
+
+class SongDraft(Base):
+    """Черновик песни Studio — источник истины для дашборда клипа."""
+
+    __tablename__ = "song_drafts"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        default=uuid.uuid4, server_default=func.gen_random_uuid())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    event: Mapped[str] = mapped_column(String(64), nullable=False)
+    genre: Mapped[str] = mapped_column(String(32), nullable=False)
+    theme: Mapped[str | None] = mapped_column(Text)
+    theme_audio_path: Mapped[str | None] = mapped_column(Text)
+    heroes: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    guests: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    lyrics: Mapped[str | None] = mapped_column(Text)
+    track_path: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="draft")
+
+
+class SongJob(Base):
+    """Один запуск Suno-генерации песни — статус, стадия, heartbeat.
+
+    Зеркалит ProduceJob. stage обновляется работником для SSE-прогресса;
+    sanation на старте FastAPI закрывает зависшие running-job'ы.
+    """
+
+    __tablename__ = "song_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    draft_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("song_drafts.id", ondelete="SET NULL"),
+        nullable=True)
+    stage: Mapped[str | None] = mapped_column(String(32))
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    error_msg: Mapped[str | None] = mapped_column(String(512))
+    track_path: Mapped[str | None] = mapped_column(String(512))

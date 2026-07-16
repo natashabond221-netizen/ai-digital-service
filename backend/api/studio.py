@@ -1,0 +1,223 @@
+"""API дашборда песни Studio (тонкий слой над song_agent/song_job/stt)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from pathlib import Path
+
+from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
+                     UploadFile)
+from fastapi.responses import StreamingResponse
+from loguru import logger
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.agents.content.factory import media_config as cfg
+from backend.agents.content.factory.song_agent import song_lyrics_node
+from backend.agents.content.factory.song_job import create_song_job, run_song_job
+from backend.agents.content.factory.stt_client import transcribe
+from backend.core.llm_router import LLMChainExhaustedError, router as default_router
+from backend.db import session as _session_module
+from backend.db.models import SongDraft, SongJob
+
+router = APIRouter(prefix="/studio", tags=["studio"])
+
+
+def get_db() -> Session:
+    """FastAPI-зависимость: открывает сессию на запрос, закрывает по выходу."""
+    db = _session_module.SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+class Hero(BaseModel):
+    name: str
+    surname: str = ""
+    bio: str = ""
+
+
+class Guest(BaseModel):
+    name: str
+    audio_path: str | None = None
+    transcript: str | None = None
+
+
+class LyricsIn(BaseModel):
+    event: str = Field(min_length=1)
+    heroes: list[Hero] = Field(min_length=1)
+    guests: list[Guest] = []
+    theme: str = ""
+    theme_audio_path: str | None = None
+    genre: str = Field(min_length=1)
+
+    @field_validator("heroes")
+    @classmethod
+    def _heroes_named(cls, v: list[Hero]) -> list[Hero]:
+        if not any(h.name.strip() for h in v):
+            raise ValueError("хотя бы один герой с непустым именем")
+        return v
+
+
+class LyricsOut(BaseModel):
+    draft_id: str
+    lyrics: str
+
+
+@router.post("/song/lyrics", response_model=LyricsOut)
+async def create_lyrics(body: LyricsIn, db: Session = Depends(get_db)) -> LyricsOut:
+    """Создаёт черновик песни и генерит текст с тегами.
+
+    Args:
+        body: событие, герои, гости, тема, жанр.
+        db: сессия БД (FastAPI-зависимость).
+
+    Returns:
+        Идентификатор черновика и сгенерированный текст.
+
+    Raises:
+        HTTPException: 503, если LLM-цепочка исчерпана.
+    """
+    payload = body.model_dump()
+    try:
+        out = await song_lyrics_node(payload, router=default_router)
+    except LLMChainExhaustedError as e:
+        logger.warning("studio lyrics LLM down: {}", e)
+        raise HTTPException(status_code=503, detail="LLM недоступен, попробуйте позже")
+    draft = SongDraft(
+        event=body.event, genre=body.genre, theme=body.theme,
+        theme_audio_path=body.theme_audio_path,
+        heroes=[h.model_dump() for h in body.heroes],
+        guests=[g.model_dump() for g in body.guests],
+        lyrics=out["lyrics"])
+    db.add(draft)
+    db.commit()
+    return LyricsOut(draft_id=str(draft.id), lyrics=out["lyrics"])
+
+
+class GenerateIn(BaseModel):
+    lyrics: str | None = None  # правленый вручную текст (опц.)
+
+
+@router.post("/song/{draft_id}/generate")
+async def generate_track(draft_id: str, body: GenerateIn,
+                         bg: BackgroundTasks,
+                         db: Session = Depends(get_db)) -> dict:
+    """Запускает фоновую Suno-генерацию трека, возвращает job_id.
+
+    Args:
+        draft_id: UUID черновика песни.
+        body: опциональный правленый текст песни.
+        bg: фоновые задачи FastAPI.
+        db: сессия БД (FastAPI-зависимость).
+
+    Returns:
+        {"job_id": str}.
+
+    Raises:
+        HTTPException: 404, если черновик не найден или draft_id невалиден.
+    """
+    try:
+        did = uuid.UUID(draft_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Черновик не найден")
+    draft = db.get(SongDraft, did)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Черновик не найден")
+    if body.lyrics is not None:
+        draft.lyrics = body.lyrics
+        db.commit()
+    job_id = create_song_job(draft_id)
+    bg.add_task(run_song_job, job_id, draft_id)
+    return {"job_id": job_id}
+
+
+@router.get("/song/{draft_id}")
+async def get_draft(draft_id: str, db: Session = Depends(get_db)) -> dict:
+    """Возвращает черновик песни (для дашборда клипа).
+
+    Args:
+        draft_id: UUID черновика песни.
+        db: сессия БД (FastAPI-зависимость).
+
+    Returns:
+        Словарь с полями черновика.
+
+    Raises:
+        HTTPException: 404, если черновик не найден или draft_id невалиден.
+    """
+    try:
+        did = uuid.UUID(draft_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Черновик не найден")
+    d = db.get(SongDraft, did)
+    if d is None:
+        raise HTTPException(status_code=404, detail="Черновик не найден")
+    return {"draft_id": str(d.id), "event": d.event, "genre": d.genre,
+            "theme": d.theme, "theme_audio_path": d.theme_audio_path,
+            "heroes": d.heroes, "guests": d.guests,
+            "lyrics": d.lyrics, "track_path": d.track_path, "status": d.status}
+
+
+@router.get("/song/{draft_id}/events")
+async def song_events(draft_id: str, db: Session = Depends(get_db)):
+    """SSE-прогресс генерации песни по стадиям до терминального статуса.
+
+    Args:
+        draft_id: UUID черновика песни.
+        db: сессия БД (FastAPI-зависимость).
+
+    Returns:
+        StreamingResponse (text/event-stream) с {stage, status} по job'у.
+
+    Raises:
+        HTTPException: 404, если draft_id невалиден.
+    """
+    try:
+        did = uuid.UUID(draft_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Не найдено")
+
+    async def gen():
+        for _ in range(600):   # ~максимум ожидания, шаг 1с
+            db.expire_all()  # сбросить снапшот — увидеть статус, записанный ДРУГОЙ сессией (run_song_job)
+            job = db.execute(
+                select(SongJob).where(SongJob.draft_id == did)
+                .order_by(SongJob.started_at.desc())).scalars().first()
+            if job is None:
+                yield f"data: {json.dumps({'stage': 'queued', 'status': 'running'})}\n\n"
+            else:
+                payload = json.dumps({"stage": job.stage, "status": job.status})
+                yield f"data: {payload}\n\n"
+                if job.status in ("done", "failed"):
+                    return
+            await asyncio.sleep(1)
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+class SttOut(BaseModel):
+    audio_path: str
+    transcript: str | None
+
+
+@router.post("/stt", response_model=SttOut)
+async def stt(file: UploadFile = File(...)) -> SttOut:
+    """Сохраняет mp3 + распознаёт речь. При сбое STT transcript=None.
+
+    Args:
+        file: загруженный mp3-файл (multipart).
+
+    Returns:
+        Путь к сохранённому файлу и распознанный текст (либо None).
+    """
+    media_dir = cfg.MEDIA_DIR / "song_voice"
+    media_dir.mkdir(parents=True, exist_ok=True)
+    fname = f"{uuid.uuid4()}.mp3"
+    path = media_dir / fname
+    path.write_bytes(await file.read())
+    text = transcribe(str(path))
+    return SttOut(audio_path=str(path), transcript=text)

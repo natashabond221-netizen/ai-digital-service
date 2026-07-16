@@ -113,6 +113,19 @@ VOICE_MAX_WAIT = int(os.environ.get("FACTORY_VOICE_MAX_WAIT", "180"))
 VOICE_POLL = 3
 MUSIC_MAX_WAIT = 180
 MUSIC_POLL = 5
+SONG_MAX_WAIT = int(os.environ.get("FACTORY_SONG_MAX_WAIT", "240"))  # песня с вокалом дольше инструментала
+SONG_POLL = 5
+
+# Жанр (из UI) → стилевые теги Suno custom-mode. Значения выверить probe'ом.
+GENRE_STYLES: dict[str, str] = {
+    "club":    "club, EDM, four-on-the-floor, energetic, russian vocals",
+    "rap":     "hip-hop, rap, boom bap, rhythmic, russian vocals",
+    "rnb":     "r&b, smooth, soulful, groovy, russian vocals",
+    "rock":    "rock, electric guitar, driving drums, anthemic, russian vocals",
+    "pop":     "pop, catchy, upbeat, polished, russian vocals",
+    "chanson": "russian chanson, acoustic guitar, heartfelt, russian vocals",
+}
+GENRE_STYLE_FALLBACK = "pop, upbeat, russian vocals"
 
 # Куда складывать сгенерированные ассеты
 MEDIA_DIR = Path(__file__).resolve().parents[4] / "media" / "factory"

@@ -124,6 +124,60 @@ async def generate_music_suno(
         raise MediaClientError(f"suno http error: {e}") from e
 
 
+async def generate_song_suno(
+    *, lyrics: str, style: str, title: str,
+    callback_url: str, model: str, max_wait: int, poll_interval: int,
+) -> str:
+    """Генерит песню с вокалом+текстом через Suno custom-mode (/api/v1/generate).
+
+    В отличие от generate_music_suno (инструментал), передаёт готовый текст песни
+    как prompt при customMode=True + style/title, чтобы Suno спел заданные слова.
+
+    Args:
+        lyrics: текст песни с тегами усиления ([verse]/[chorus]/...).
+        style: стилевые теги под жанр (например "pop, energetic, russian").
+        title: заголовок трека (из события).
+        callback_url: обязательная заглушка callBackUrl (без неё 422).
+        model: версия Suno (например "V4").
+        max_wait: максимум секунд ожидания.
+        poll_interval: пауза между опросами.
+
+    Returns:
+        URL готового аудио (sunoData[0].audioUrl).
+
+    Raises:
+        MediaClientError: задача упала, таймаут, сетевой сбой, кривой ответ.
+    """
+    body = {"prompt": lyrics, "customMode": True, "instrumental": False,
+            "style": style, "title": title, "model": model,
+            "callBackUrl": callback_url}
+    try:
+        async with _client() as c:
+            r = await c.post(SUNO_GENERATE_URL, json=body)
+            r.raise_for_status()
+            task_id = ((r.json() or {}).get("data") or {}).get("taskId")
+            if not task_id:
+                raise MediaClientError(f"song no taskId: {r.text[:200]}")
+            start = time.monotonic()
+            while True:
+                if time.monotonic() - start > max_wait:
+                    raise MediaClientError(f"song {task_id} timeout {max_wait}s")
+                rr = await c.get(SUNO_RECORD_URL, params={"taskId": task_id})
+                rr.raise_for_status()
+                data = (rr.json() or {}).get("data") or {}
+                status = data.get("status")
+                items = ((data.get("response") or {}).get("sunoData") or [])
+                if items and items[0].get("audioUrl"):
+                    return items[0]["audioUrl"]
+                if status in ("FAILED", "CREATE_TASK_FAILED", "SENSITIVE_WORD_ERROR"):
+                    raise MediaClientError(f"song {task_id} status={status}")
+                await asyncio.sleep(poll_interval)
+    except MediaClientError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise MediaClientError(f"song suno failed: {e}") from e
+
+
 async def generate_video_veo(
     prompt: str, *, aspect_ratio: str, max_wait: int, poll_interval: int,
     image_url: str | None = None,

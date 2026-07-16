@@ -4,6 +4,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.agents.content.config import MEDIA_DIR
 from backend.agents.content.factory.produce_job import sanate_stale_produce_jobs
+from backend.agents.content.factory.song_job import sanate_stale_song_jobs
 from backend.agents.hunter.jobs import sanate_stale_jobs
 from backend.api.admin import router as admin_router
 from backend.api.chat import router as chat_router
@@ -14,6 +15,7 @@ from backend.api.leads import router as leads_router
 from backend.api.redirects import router as redirects_router
 from backend.api.screenwriter import router as screenwriter_router
 from backend.api.sow import router as sow_router
+from backend.api.studio import router as studio_router
 from backend.api.webhooks import router as webhooks_router
 from backend.core.settings import settings
 
@@ -26,6 +28,7 @@ async def _sanate_hunter_jobs_on_startup() -> None:
     try:
         sanate_stale_jobs()
         sanate_stale_produce_jobs()
+        sanate_stale_song_jobs()
     except Exception:
         # Не блокируем старт сервиса, если БД временно недоступна.
         from loguru import logger
@@ -57,6 +60,7 @@ app.include_router(redirects_router)
 app.include_router(chat_router)
 app.include_router(content_router)
 app.include_router(screenwriter_router)
+app.include_router(studio_router)
 
 # StaticFiles mount для контент-агента: медиа из media/content_drafts доступны по /media/content_drafts/<file>
 # Монтируем MEDIA_DIR.parent (media/), чтобы URL совпал со структурой.

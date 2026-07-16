@@ -1,0 +1,115 @@
+# tests/test_song_job.py
+import asyncio
+from unittest.mock import AsyncMock, patch
+
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+
+from backend.agents.content.factory import media_clients as mc
+from backend.db.models import SongDraft, SongJob
+from backend.db.session import Base
+
+
+def test_generate_song_suno_custom_mode_body():
+    """generate_song_suno шлёт customMode=True, instrumental=False, lyrics/style/title."""
+    captured = {}
+
+    class _Resp:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"data": {"taskId": "t1"}}
+
+    class _RecResp:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"data": {"status": "SUCCESS",
+                             "response": {"sunoData": [{"audioUrl": "http://x/a.mp3"}]}}}
+
+    class _Client:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, url, json=None):
+            captured["body"] = json
+            return _Resp()
+        async def get(self, url, params=None):
+            return _RecResp()
+
+    with patch.object(mc, "_client", lambda: _Client()):
+        url = asyncio.run(mc.generate_song_suno(
+            lyrics="[verse] привет", style="pop, energetic", title="ДР",
+            callback_url="http://cb", model="V4", max_wait=5, poll_interval=0))
+    assert url == "http://x/a.mp3"
+    assert captured["body"]["customMode"] is True
+    assert captured["body"]["instrumental"] is False
+    assert captured["body"]["prompt"] == "[verse] привет"
+    assert captured["body"]["style"] == "pop, energetic"
+    assert captured["body"]["title"] == "ДР"
+
+
+def _factory():
+    engine = create_engine("sqlite:///:memory:",
+                           connect_args={"check_same_thread": False},
+                           poolclass=StaticPool, future=True)
+    Base.metadata.create_all(engine)
+    from backend.db import session as sm
+    Session_ = sm.sessionmaker(bind=engine, expire_on_commit=False)
+    return Session_
+
+
+def test_song_job_lifecycle_done():
+    from backend.agents.content.factory import song_job as sj
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    s = fac()
+    d = SongDraft(event="ДР", genre="pop", lyrics="[verse] x",
+                  heroes=[], guests=[])
+    s.add(d); s.commit()
+    draft_id = str(d.id)
+
+    jid = sj.create_song_job(draft_id, session_factory=fac)
+    with patch.object(sj, "generate_song_suno",
+                      new=AsyncMock(return_value="http://x/a.mp3")), \
+         patch.object(sj, "_download_track", new=AsyncMock(return_value="/media/song/a.mp3")):
+        asyncio.run(sj.run_song_job(jid, draft_id, session_factory=fac))
+
+    s2 = fac()
+    job = s2.get(SongJob, __import__("uuid").UUID(jid))
+    assert job.status == "done"
+    assert job.track_path == "/media/song/a.mp3"
+    draft = s2.get(SongDraft, __import__("uuid").UUID(draft_id))
+    assert draft.track_path == "/media/song/a.mp3"
+
+
+def test_song_job_lifecycle_failed_keeps_lyrics():
+    """Suno падает → status=failed, lyrics в draft НЕ теряется."""
+    from backend.agents.content.factory import song_job as sj
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    s = fac()
+    d = SongDraft(event="ДР", genre="pop", lyrics="[verse] x",
+                  heroes=[], guests=[])
+    s.add(d); s.commit()
+    draft_id = str(d.id)
+
+    jid = sj.create_song_job(draft_id, session_factory=fac)
+
+    async def _raise(**k):
+        raise sj.MediaClientError("suno boom")
+
+    with patch.object(sj, "generate_song_suno", side_effect=_raise):
+        asyncio.run(sj.run_song_job(jid, draft_id, session_factory=fac))
+
+    s2 = fac()
+    job = s2.get(SongJob, __import__("uuid").UUID(jid))
+    assert job.status == "failed"
+    assert job.stage == "failed"
+    assert job.error_msg
+    draft = s2.get(SongDraft, __import__("uuid").UUID(draft_id))
+    assert draft.lyrics == "[verse] x"
+    assert draft.track_path is None
