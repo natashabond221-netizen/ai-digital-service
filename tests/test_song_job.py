@@ -103,7 +103,9 @@ def test_song_job_lifecycle_failed_keeps_lyrics():
     async def _raise(**k):
         raise sj.MediaClientError("suno boom")
 
-    with patch.object(sj, "generate_song_suno", side_effect=_raise):
+    with patch.object(sj, "song_tagger_node",
+                      new=AsyncMock(return_value={"tagged_lyrics": "[verse] x"})), \
+         patch.object(sj, "generate_song_suno", side_effect=_raise):
         asyncio.run(sj.run_song_job(jid, draft_id, session_factory=fac))
 
     s2 = fac()
