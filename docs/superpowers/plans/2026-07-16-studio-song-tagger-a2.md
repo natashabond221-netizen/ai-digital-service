@@ -96,6 +96,12 @@ build_song_prompt — чистая функция, собирает инстру
     )
 ```
 
+- [ ] **Step 3b: Поправить docstring song_lyrics_node**
+
+Task 1 делает промпт «чистым», но docstring соседнего узла `song_lyrics_node` в `backend/agents/content/factory/song_agent.py` всё ещё говорит «текст с тегами» — после этой задачи это ложь (нарушает точность docstrings по CLAUDE.md). Замени две формулировки в docstring функции `song_lyrics_node`:
+- «Генерит текст песни с тегами усиления из данных события.» → «Генерит ЧИСТЫЙ текст песни (без Suno-тегов) из данных события.»
+- «{"lyrics": str} — текст песни с тегами.» → «{"lyrics": str} — чистый текст песни (теги ставит song_tagger_node).»
+
 - [ ] **Step 4: Запустить — PASS**
 
 Run: `python -m pytest tests/test_song_agent.py -v`
@@ -104,7 +110,7 @@ Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add backend/agents/content/factory/song_prompts.py tests/test_song_agent.py
+git add backend/agents/content/factory/song_prompts.py backend/agents/content/factory/song_agent.py tests/test_song_agent.py
 git commit -m "feat(studio): промпт генерации песни даёт чистый текст (теги — отдельным теггером)"
 ```
 
@@ -283,7 +289,9 @@ def test_song_job_tagger_fallback_uses_clean_lyrics():
 - [ ] **Step 2: Запустить — упадёт**
 
 Run: `python -m pytest tests/test_song_job.py -v`
-Expected: FAIL — теггер ещё не вызывается (`song_tagger_node` не импортирован в song_job; lifecycle-мок на несуществующий атрибут)
+Expected: FAIL — `patch.object(sj, "song_tagger_node", ...)` кидает AttributeError, т.к. атрибут ещё не импортирован в song_job (появится в Step 3). Это ожидаемый «красный»: тест не проходит до правки song_job.py.
+
+> Примечание: тест Task 3 не запустится, пока Task 2 не создал модуль song_tagger (Step 3 добавит `from ...song_tagger import song_tagger_node` в song_job.py). Поэтому Task 2 строго перед Task 3 — порядок соблюдён.
 
 - [ ] **Step 3: Правка song_job.py — импорт + вызов теггера**
 
