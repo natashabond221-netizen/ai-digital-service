@@ -69,7 +69,7 @@ class LyricsOut(BaseModel):
 
 @router.post("/song/lyrics", response_model=LyricsOut)
 async def create_lyrics(body: LyricsIn, db: Session = Depends(get_db)) -> LyricsOut:
-    """Создаёт черновик песни и генерит текст с тегами.
+    """Создаёт черновик песни и генерит чистый текст (теги ставит song_tagger_node).
 
     Args:
         body: событие, герои, гости, тема, жанр.
