@@ -1,0 +1,31 @@
+import { useSongWizard } from "@/state/SongWizardContext";
+
+const EVENTS = [
+  { id: "birthday", label: "🎂 День рождения", hint: "юбилей, годовщина" },
+  { id: "wedding", label: "💍 Свадьба", hint: "помолвка, годовщина" },
+  { id: "corporate", label: "🎉 Корпоратив", hint: "встреча с друзьями" },
+  { id: "friends", label: "🥂 Встреча друзей", hint: "" },
+  { id: "custom", label: "✨ Своё событие", hint: "" },
+];
+
+export default function EventScreen() {
+  const { data, setField } = useSongWizard();
+  return (
+    <div>
+      <h2 className="font-display text-xl mb-1">Какое событие?</h2>
+      <p className="text-muted text-sm mb-4">Выберите повод для песни</p>
+      <div className="grid gap-2">
+        {EVENTS.map((e) => {
+          const sel = data.event === e.label;
+          return (
+            <button key={e.id} data-selected={sel} onClick={() => setField("event", e.label)}
+              className={`text-left rounded-card border p-4 transition ${sel ? "border-violet shadow-[0_0_14px_rgba(124,58,237,.55)] bg-violet/10" : "border-white/10 bg-card"}`}>
+              <div className="font-semibold text-sm">{e.label}</div>
+              {e.hint && <div className="text-xs text-muted mt-0.5">{e.hint}</div>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
