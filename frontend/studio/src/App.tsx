@@ -3,6 +3,7 @@ import { WizardShell } from "@/components/WizardShell";
 import EventScreen from "@/screens/EventScreen";
 import HeroesScreen from "@/screens/HeroesScreen";
 import GuestsScreen from "@/screens/GuestsScreen";
+import ThemeGenreScreen from "@/screens/ThemeGenreScreen";
 
 function Wizard() {
   const { step, setStep, canProceed } = useSongWizard();
@@ -13,6 +14,7 @@ function Wizard() {
       {step === 1 && <EventScreen />}
       {step === 2 && <HeroesScreen />}
       {step === 3 && <GuestsScreen />}
+      {step === 4 && <ThemeGenreScreen />}
     </WizardShell>
   );
 }
