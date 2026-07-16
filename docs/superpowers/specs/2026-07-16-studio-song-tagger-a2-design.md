@@ -16,6 +16,16 @@
 
 Это дифференциатор: атмосферные Suno-теги ставятся невидимо, конкуренты этого не делают.
 
+## Разграничение с GENRE_STYLES (важно — два канала жанра)
+
+Жанр УЖЕ влияет на Suno через `media_config.GENRE_STYLES` (`song_job.py:65`): `style = cfg.GENRE_STYLES.get(genre, ...)` → уходит в `generate_song_suno(style=...)`. Это **тембр/стиль** трека (например «club, EDM, energetic, russian vocals»).
+
+Чтобы не было двойного управления жанром, теггер и GENRE_STYLES отвечают за РАЗНОЕ:
+- **GENRE_STYLES → параметр `style`** — тембр, инструментал, вокал, энергетика (звучание). Остаётся как есть, теггер его НЕ трогает.
+- **`song_tagger_node` → структурные теги в тексте** — `[intro]`/`[verse]`/`[chorus]`/`[bridge]`/`[drop]`/`[outro]` внутри `prompt` (текста песни). Это АРАНЖИРОВКА/структура, не тембр.
+
+Теггер ставит ТОЛЬКО структурные теги в тело текста. `genre` он получает лишь как подсказку, ГДЕ уместнее `[drop]` (club) или `[bridge]` (баллада) — но НЕ дублирует стилевые дескрипторы из GENRE_STYLES.
+
 ## Архитектура
 
 ```
@@ -54,23 +64,38 @@ async def song_tagger_node(lyrics: str, *, genre: str, router) -> dict:
 Отдельный промпт (`song_tagger_prompt`): «вот готовый текст песни, расставь СТРУКТУРНЫЕ теги Suno для мощного атмосферного звучания под жанр {genre}, НЕ меняя слов». Вызов через `router.acomplete(...)` (тот же контракт, что `song_lyrics_node`). `LLMChainExhaustedError` пробрасывается наверх.
 
 ### 3. Правка `song_job.py` — теггер перед Suno
-В `run_song_job`, после чтения `draft.lyrics`, ПЕРЕД `generate_song_suno`:
-```python
-tagged = (await song_tagger_node(lyrics, genre=genre, router=default_router))["tagged_lyrics"]
-# ... generate_song_suno(lyrics=tagged, ...)
-```
-Стадия `stage="tagging"` добавляется между `queued` и `suno` (для SSE-прогресса). `draft.lyrics` остаётся чистым — не перезаписывается.
 
-**Graceful:** если теггер падает (LLM down) — фолбэк: в Suno уходит чистый `lyrics` без тегов (трек будет проще, но сгенерится). Не роняем job из-за теггера.
+**Импорт (важно — сейчас LLM в воркере не вызывается):** `song_job.py` НЕ импортирует роутер (он живёт в API-слое `studio.py:21`). Добавить `from backend.core.llm_router import router as default_router` в `song_job.py`.
+
+**Порядок `_set_stage` (сверено с кодом):** `stage="queued"` ставится в `create_song_job` (`song_job.py:44`), НЕ в воркере. Первый `_set_stage` внутри `run_song_job` сейчас — `"suno"` (строка 67). Теггер вставляется ПЕРЕД ним:
+```python
+# в run_song_job, после чтения draft.lyrics/genre, ПЕРВЫМ _set_stage:
+_set_stage(session_factory, jid, "tagging")
+try:
+    tagged = (await song_tagger_node(lyrics, genre=genre, router=default_router))["tagged_lyrics"]
+except Exception as e:  # noqa: BLE001 — теггер не критичен
+    logger.warning("song_job {} tagger down ({}), фолбэк на чистый текст", job_id, e)
+    tagged = lyrics
+_set_stage(session_factory, jid, "suno")
+url = await generate_song_suno(lyrics=tagged, style=style, ...)  # tagged вместо lyrics
+```
+Итоговый порядок стадий: `queued` (создание) → `tagging` → `suno` → `download` → `done`/`failed`.
+`draft.lyrics` остаётся чистым — НЕ перезаписывается (`update(SongDraft)` пишет только `track_path`, как сейчас).
+
+**Graceful (фолбэк теггера):** если теггер падает (LLM down) — в Suno уходит чистый `lyrics` без структурных тегов (трек проще, но сгенерится). Job НЕ падает из-за теггера. `logger.warning` пишет `job_id` для трассировки (обсервабилити по CLAUDE.md).
 
 ## Обработка ошибок
 - Теггер LLM down → фолбэк на чистый текст (лог warning), job продолжается.
 - Остальное — как в Плане A (Suno fail → failed, lyrics цел).
 
 ## Тестирование (TDD)
-- `song_tagger_node`: возвращает текст с тегами; не меняет слова (проверка что ключевые слова из входа есть в выходе); жанр доходит до промпта.
-- `song_prompts`: промпт генерации больше НЕ требует тегов (нет `[verse]` в инструкции), требует чистый текст.
-- `song_job`: теггер вызывается перед Suno; стадия `tagging` выставляется; при падении теггера — фолбэк на чистый lyrics, job не падает; `draft.lyrics` остаётся чистым.
+
+**Юнит (роутер ЗАМОКАН — детерминированно, не flaky):**
+- `song_tagger_node`: с мок-`router.acomplete` (возвращает фикс. текст с тегами) — возвращает `{"tagged_lyrics"}`; жанр доходит до промпта (проверка что `genre` в собранном промпте); при мок-исключении роутера — пробрасывает наверх (фолбэк ловит `song_job`, не узел).
+- `song_prompts`: промпт генерации больше НЕ требует тегов (нет `[verse]`/«теги» в инструкции), требует чистый текст.
+- `song_job`: с мок-теггером — вызывается перед `generate_song_suno`; стадия `tagging` выставляется первой; при падении теггера (мок бросает) — фолбэк на чистый lyrics, `generate_song_suno` получает чистый текст, job НЕ падает; `draft.lyrics` остаётся чистым.
+
+**Смоук (живой LLM, отдельно, не в CI-юнитах):** прогон теггера на реальном роутере — проверить глазами, что теги расставлены осмысленно и слова не переформулированы. Не автоматизируется как юнит (LLM недетерминирован).
 
 ## Вне области
 - Фронт (План B).
