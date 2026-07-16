@@ -2,6 +2,7 @@ import { SongWizardProvider, useSongWizard } from "@/state/SongWizardContext";
 import { WizardShell } from "@/components/WizardShell";
 import EventScreen from "@/screens/EventScreen";
 import HeroesScreen from "@/screens/HeroesScreen";
+import GuestsScreen from "@/screens/GuestsScreen";
 
 function Wizard() {
   const { step, setStep, canProceed } = useSongWizard();
@@ -11,6 +12,7 @@ function Wizard() {
       onNext={() => setStep(step + 1)} canNext={canProceed(step)}>
       {step === 1 && <EventScreen />}
       {step === 2 && <HeroesScreen />}
+      {step === 3 && <GuestsScreen />}
     </WizardShell>
   );
 }
