@@ -70,9 +70,10 @@ def test_song_job_lifecycle_done():
     draft_id = str(d.id)
 
     jid = sj.create_song_job(draft_id, session_factory=fac)
-    with patch.object(sj, "generate_song_suno",
-                      new=AsyncMock(return_value="http://x/a.mp3")), \
-         patch.object(sj, "_download_track", new=AsyncMock(return_value="/media/song/a.mp3")):
+    with patch.object(sj, "generate_song_suno", new=AsyncMock(return_value="http://x/a.mp3")), \
+         patch.object(sj, "_download_track", new=AsyncMock(return_value="/media/song/a.mp3")), \
+         patch.object(sj, "song_tagger_node",
+                      new=AsyncMock(return_value={"tagged_lyrics": "[verse] x"})):
         asyncio.run(sj.run_song_job(jid, draft_id, session_factory=fac))
 
     s2 = fac()
@@ -102,7 +103,9 @@ def test_song_job_lifecycle_failed_keeps_lyrics():
     async def _raise(**k):
         raise sj.MediaClientError("suno boom")
 
-    with patch.object(sj, "generate_song_suno", side_effect=_raise):
+    with patch.object(sj, "song_tagger_node",
+                      new=AsyncMock(return_value={"tagged_lyrics": "[verse] x"})), \
+         patch.object(sj, "generate_song_suno", side_effect=_raise):
         asyncio.run(sj.run_song_job(jid, draft_id, session_factory=fac))
 
     s2 = fac()
@@ -113,3 +116,32 @@ def test_song_job_lifecycle_failed_keeps_lyrics():
     draft = s2.get(SongDraft, __import__("uuid").UUID(draft_id))
     assert draft.lyrics == "[verse] x"
     assert draft.track_path is None
+
+
+def test_song_job_tagger_fallback_uses_clean_lyrics():
+    from backend.agents.content.factory import song_job as sj
+    Session_ = _factory()
+    def fac(): return Session_()
+    s = fac()
+    d = SongDraft(event="ДР", genre="pop", lyrics="чистый текст", heroes=[], guests=[])
+    s.add(d); s.commit()
+    draft_id = str(d.id)
+    jid = sj.create_song_job(draft_id, session_factory=fac)
+
+    captured = {}
+    async def _suno(**kw):
+        captured["lyrics"] = kw["lyrics"]
+        return "http://x/a.mp3"
+    async def _tagger_boom(*a, **k):
+        raise RuntimeError("tagger LLM down")
+
+    with patch.object(sj, "song_tagger_node", side_effect=_tagger_boom), \
+         patch.object(sj, "generate_song_suno", side_effect=_suno), \
+         patch.object(sj, "_download_track", new=AsyncMock(return_value="/m/a.mp3")):
+        asyncio.run(sj.run_song_job(jid, draft_id, session_factory=fac))
+
+    # фолбэк: в Suno ушёл ЧИСТЫЙ текст, job дошёл до done
+    assert captured["lyrics"] == "чистый текст"
+    s2 = fac()
+    job = s2.get(SongJob, __import__("uuid").UUID(jid))
+    assert job.status == "done"

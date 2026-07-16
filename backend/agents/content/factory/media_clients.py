@@ -134,7 +134,7 @@ async def generate_song_suno(
     как prompt при customMode=True + style/title, чтобы Suno спел заданные слова.
 
     Args:
-        lyrics: текст песни с тегами усиления ([verse]/[chorus]/...).
+        lyrics: текст песни (со структурными тегами или чистый — как передано).
         style: стилевые теги под жанр (например "pop, energetic, russian").
         title: заголовок трека (из события).
         callback_url: обязательная заглушка callBackUrl (без неё 422).

@@ -7,14 +7,14 @@ from backend.agents.content.factory.song_prompts import build_song_prompt
 
 
 async def song_lyrics_node(payload: dict, *, router) -> dict:
-    """Генерит текст песни с тегами усиления из данных события.
+    """Генерит ЧИСТЫЙ текст песни (без Suno-тегов) из данных события.
 
     Args:
         payload: {event, heroes, guests, theme, genre}.
         router: LLM-роутер фабрики (как в generate_text_node).
 
     Returns:
-        {"lyrics": str} — текст песни с тегами.
+        {"lyrics": str} — чистый текст песни (теги ставит song_tagger_node).
 
     Raises:
         LLMChainExhaustedError: LLM недоступен (пробрасывается наверх).

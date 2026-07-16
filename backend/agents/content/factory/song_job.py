@@ -18,6 +18,8 @@ from backend.agents.content.factory.media_clients import (
     MediaClientError, generate_song_suno,
 )
 from backend.agents.content.factory.media_nodes import _download
+from backend.agents.content.factory.song_tagger import song_tagger_node
+from backend.core.llm_router import router as default_router
 from backend.db.models import SongDraft, SongJob
 from backend.db.session import get_session
 
@@ -64,9 +66,17 @@ async def run_song_job(job_id: str, draft_id: str, *,
         event = draft.event
     style = cfg.GENRE_STYLES.get(genre, cfg.GENRE_STYLE_FALLBACK)
     try:
+        _set_stage(session_factory, jid, "tagging")
+        try:
+            tagged = (await song_tagger_node(
+                lyrics, genre=genre, router=default_router))["tagged_lyrics"]
+        except Exception as e:  # noqa: BLE001 — теггер не критичен
+            logger.warning("song_job {} tagger down ({}), фолбэк на чистый текст",
+                           job_id, e)
+            tagged = lyrics
         _set_stage(session_factory, jid, "suno")
         url = await generate_song_suno(
-            lyrics=lyrics, style=style, title=event,
+            lyrics=tagged, style=style, title=event,
             callback_url=cfg.SUNO_CALLBACK_URL, model=cfg.SUNO_MODEL,
             max_wait=cfg.SONG_MAX_WAIT, poll_interval=cfg.SONG_POLL)
         _set_stage(session_factory, jid, "download")
