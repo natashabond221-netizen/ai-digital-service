@@ -1,0 +1,57 @@
+export interface Hero { name: string; surname?: string; bio?: string; }
+export interface Guest { name: string; audio_path?: string | null; transcript?: string | null; }
+export interface LyricsPayload {
+  event: string; heroes: Hero[]; guests: Guest[];
+  theme: string; theme_audio_path?: string | null; genre: string;
+}
+export interface Draft {
+  draft_id: string; event: string; genre: string; theme: string | null;
+  theme_audio_path?: string | null; heroes: Hero[]; guests: Guest[];
+  lyrics: string | null; track_path: string | null; status: string;
+}
+export interface SseEvent { stage: string; status: string; }
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+
+async function post<T>(url: string, body: unknown): Promise<T> {
+  const r = await fetch(url, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({}));
+    throw new ApiError(r.status, (detail as { detail?: string }).detail ?? `HTTP ${r.status}`);
+  }
+  return r.json() as Promise<T>;
+}
+
+export function createLyrics(payload: LyricsPayload) {
+  return post<{ draft_id: string; lyrics: string }>("/studio/song/lyrics", payload);
+}
+
+export function generateTrack(draftId: string, lyrics?: string) {
+  return post<{ job_id: string }>(`/studio/song/${draftId}/generate`, { lyrics });
+}
+
+export async function getDraft(draftId: string): Promise<Draft> {
+  const r = await fetch(`/studio/song/${draftId}`);
+  if (!r.ok) throw new ApiError(r.status, `HTTP ${r.status}`);
+  return r.json() as Promise<Draft>;
+}
+
+export function streamEvents(draftId: string, onEvent: (e: SseEvent) => void): () => void {
+  const es = new EventSource(`/studio/song/${draftId}/events`);
+  es.onmessage = (ev) => {
+    try { onEvent(JSON.parse(ev.data) as SseEvent); } catch { /* игнор битого кадра */ }
+  };
+  return () => es.close();
+}
+
+// track_path из БД — абсолютный путь на диске; в URL берём суффикс от /media/
+export function mediaUrl(trackPath: string): string {
+  const i = trackPath.indexOf("/media/");
+  return i >= 0 ? trackPath.slice(i) : trackPath;
+}
