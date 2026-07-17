@@ -11,6 +11,16 @@ def test_genre_styles_cover_all_genres():
         assert g in mc.GENRE_STYLES and mc.GENRE_STYLES[g]
 
 
+def test_genre_styles_cover_new_genres():
+    # L5: id жанров фронта (GenreTiles.tsx) обязаны совпасть с ключами GENRE_STYLES,
+    # иначе тихий фолбэк в pop. Список должен побуквенно совпадать с фронтом.
+    expected = {"club", "rap", "rnb", "rock", "pop", "chanson",
+                "techno", "trance", "house", "jazz", "lofi", "phonk"}
+    assert expected.issubset(mc.GENRE_STYLES.keys())
+    for g in expected:
+        assert mc.GENRE_STYLES[g]
+
+
 def test_build_song_prompt_includes_hero_fields_and_asks_clean_text():
     payload = {
         "event": "день рождения",
