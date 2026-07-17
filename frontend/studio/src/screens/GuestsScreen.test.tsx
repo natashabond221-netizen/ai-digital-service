@@ -16,7 +16,7 @@ test("добавление гостя, ввод имени и роли", () => {
 });
 
 test("запись голоса заполняет поле пожелания транскриптом", async () => {
-  vi.spyOn(studioApi, "transcribeVoice").mockResolvedValue({
+  const spy = vi.spyOn(studioApi, "transcribeVoice").mockResolvedValue({
     audio_path: "/m/v.mp3", transcript: "счастья тебе" });
   render(<SongWizardProvider><GuestsScreen /></SongWizardProvider>);
   fireEvent.click(screen.getByText(/добавить гостя/));
@@ -25,4 +25,5 @@ test("запись голоса заполняет поле пожелания �
   await waitFor(() =>
     expect((screen.getByPlaceholderText(/пожелание/i) as HTMLTextAreaElement).value)
       .toBe("счастья тебе"));
+  expect(spy).toHaveBeenCalledOnce();
 });
