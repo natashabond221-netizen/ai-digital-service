@@ -2,7 +2,7 @@
 
 **Дата:** 2026-07-17
 **Автор брейншторма:** советник (по идее Михаила)
-**Статус:** черновик на ревью
+**Статус:** одобрено Михаилом, усилено граблями после ревью — готово к плану реализации
 **Ветка реализации:** новая `feat/studio-hero-guest-fields` (worktree от актуальной интеграционной ветки с бэкендом `/studio` — уточнить у Михаила; фронт `frontend/studio/` живёт в `feat/studio-fe-song`)
 
 ## Цель
@@ -104,6 +104,24 @@ build_song_prompt → гость с wish идёт в промпт с инстр�
 **Фронт**
 - HeroCard рендерит 3 поля, правка каждого зовёт onChange с нужным ключом.
 - GuestCard: рендер записи; при transcript=None показывает пустое ручное поле; `role` и `wish` доходят до `createLyrics`.
+
+## Грабли и как их обойти (усиление после ревью)
+
+Каждый пункт проверен по реальному коду — разработчик обязан их учесть, иначе тесты/прод споткнутся.
+
+1. **Существующий тест промпта СЛОМАЕТСЯ.** `tests/test_song_agent.py:14` `test_build_song_prompt_includes_hero_bio_and_asks_clean_text` проверяет текущий формат промпта. Меняя `build_song_prompt`, обнови этот тест (не удаляй — расширь: bio ещё поддерживается + новые поля). TDD-порядок: сперва правим тест под новый формат (красный) → потом код (зелёный).
+
+2. **`/stt` сохраняет с расширением `.mp3` независимо от входа** (`studio.py:219` `fname = f"{uuid.uuid4()}.mp3"`). Сейчас webm-блоб ляжет под именем `.mp3` без конвертации → OpenRouter-STT получит битый mp3. Конвертация обязательна: писать вход во временный `.webm` (по `file.content_type`/суффиксу, не доверяя расширению) → ffmpeg → отдельный `.mp3` → `transcribe(mp3)`. Не перезаписывать вход «на месте».
+
+3. **ffmpeg вызывать через `subprocess`, а не хардкодить путь.** ffmpeg есть в образе (`Dockerfile:30`) и в macOS-деве (проверить `which ffmpeg`). Команда: `ffmpeg -y -i <in.webm> -codec:a libmp3lame -q:a 4 <out.mp3>`. Таймаут (напр. 30с) обязателен — иначе битый blob повесит воркер. `subprocess.run(..., timeout=30, capture_output=True)`; любой сбой/таймаут → лог + transcript=None (graceful).
+
+4. **Существующие тесты `/stt` мокают `transcribe` и шлют произвольные байты** (`test_studio_api.py:151-169`). После добавления ffmpeg-конвертации эти тесты упадут: реальный ffmpeg не переварит фейковые байты `b"..."`. Решение: конвертацию вынести в отдельную функцию (напр. `_to_mp3(src)->Path`) и в тестах мокать ЕЁ (или `subprocess.run`), рядом с моком `transcribe`. Тест «сбой ffmpeg → None» мокает `_to_mp3`, бросающий исключение.
+
+5. **jsdom не знает `MediaRecorder` и `navigator.mediaDevices.getUserMedia`.** Фронт-тесты GuestCard упадут на этих API. Добавить заглушки в `src/test-setup.ts` рядом с существующей заглушкой `EventSource` (`test-setup.ts:4`): мок `MediaRecorder` (start/stop/ondataavailable) и `navigator.mediaDevices.getUserMedia`. Компонент запись НЕ должен падать в тесте.
+
+6. **`transcribeVoice` — multipart, НЕ JSON.** Обёртка `post<T>` в `api/studio.ts` ставит `Content-Type: application/json` — для файла НЕ годится. Новую `transcribeVoice(blob)` писать отдельно на `FormData` БЕЗ ручного `Content-Type` (браузер сам проставит boundary). Имя поля — `file` (совпадает с `UploadFile = File(...)` в `studio.py:208`).
+
+7. **Совместимость старых черновиков в БД.** В `song_drafts.heroes`/`guests` (JSONB) уже лежат записи без новых полей. `build_song_prompt` и `get_draft` обязаны читать новые поля через `.get("traits","")` и т.п. (не по индексу/не жёстким доступом) — иначе KeyError на старом черновике. Pydantic-дефолты `""` покрывают вход через API, но JSONB из БД идёт мимо валидации — защищаться `.get()`.
 
 ## Явно НЕ делаем (YAGNI)
 
