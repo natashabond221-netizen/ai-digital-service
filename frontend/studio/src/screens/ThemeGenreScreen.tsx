@@ -1,5 +1,6 @@
 import { useSongWizard } from "@/state/SongWizardContext";
 import { GenreTiles } from "@/components/GenreTiles";
+import { VocalPicker } from "@/components/VocalPicker";
 import { Textarea } from "@/components/ui/textarea";
 
 export default function ThemeGenreScreen() {
@@ -15,6 +16,7 @@ export default function ThemeGenreScreen() {
         <h3 className="font-display text-lg mb-2">Жанр</h3>
         <GenreTiles value={data.genre} onSelect={(id) => setField("genre", id)} />
       </div>
+      <VocalPicker />
     </div>
   );
 }

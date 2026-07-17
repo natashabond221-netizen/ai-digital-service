@@ -2,6 +2,9 @@ const GENRES = [
   { id: "club", label: "🔊 Клуб" }, { id: "rap", label: "🎤 Рэп" },
   { id: "rnb", label: "🎶 R&B" }, { id: "rock", label: "🎸 Рок" },
   { id: "pop", label: "⭐ Поп" }, { id: "chanson", label: "🎻 Шансон" },
+  { id: "techno", label: "🎧 Техно" }, { id: "trance", label: "🌀 Транс" },
+  { id: "house", label: "🏠 Хаус" }, { id: "jazz", label: "🎷 Джаз" },
+  { id: "lofi", label: "😌 Lo-fi" }, { id: "phonk", label: "🕺 Фонк" },
 ];
 
 export function GenreTiles({ value, onSelect }: { value: string; onSelect: (id: string) => void }) {
