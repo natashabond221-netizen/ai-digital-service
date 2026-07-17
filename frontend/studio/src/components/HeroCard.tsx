@@ -12,7 +12,9 @@ export function HeroCard({ hero, index, onChange, onRemove }: {
         <Input placeholder={`Имя героя ${index + 1}`} value={hero.name} onChange={(e) => onChange({ name: e.target.value })} />
         <Input placeholder="Фамилия (опц.)" value={hero.surname ?? ""} onChange={(e) => onChange({ surname: e.target.value })} />
       </div>
-      <Textarea placeholder="Что любит, любимые фразы (для душевной песни)" value={hero.bio ?? ""} onChange={(e) => onChange({ bio: e.target.value })} />
+      <Input placeholder="Какой он? (характер, качества)" value={hero.traits ?? ""} onChange={(e) => onChange({ traits: e.target.value })} />
+      <Textarea placeholder="Привычки, любимые дела" value={hero.habits ?? ""} onChange={(e) => onChange({ habits: e.target.value })} />
+      <Input placeholder="Коронная фраза (что вечно говорит)" value={hero.phrase ?? ""} onChange={(e) => onChange({ phrase: e.target.value })} />
       {onRemove && <Button variant="ghost" size="sm" onClick={onRemove}>Убрать</Button>}
     </div>
   );
