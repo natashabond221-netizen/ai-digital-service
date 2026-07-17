@@ -3,11 +3,17 @@ export interface Guest { name: string; role?: string; wish?: string; audio_path?
 export interface LyricsPayload {
   event: string; heroes: Hero[]; guests: Guest[];
   theme: string; theme_audio_path?: string | null; genre: string;
+  mood?: string; about?: string; special?: string;
+  vocal_gender?: "m" | "f" | "mixed" | null;
+  vocal_timbre?: "normal" | "deep" | "raspy" | "smooth";
+  own_lyrics?: boolean; lyrics?: string;
 }
 export interface Draft {
   draft_id: string; event: string; genre: string; theme: string | null;
   theme_audio_path?: string | null; heroes: Hero[]; guests: Guest[];
-  lyrics: string | null; track_path: string | null; status: string;
+  title?: string | null;
+  lyrics: string | null; track_path: string | null;
+  track_path_2?: string | null; status: string;
 }
 export interface SseEvent { stage: string; status: string; }
 
@@ -29,7 +35,7 @@ async function post<T>(url: string, body: unknown): Promise<T> {
 }
 
 export function createLyrics(payload: LyricsPayload) {
-  return post<{ draft_id: string; lyrics: string }>("/studio/song/lyrics", payload);
+  return post<{ draft_id: string; lyrics: string; title: string }>("/studio/song/lyrics", payload);
 }
 
 export function generateTrack(draftId: string, lyrics?: string) {
