@@ -5,7 +5,7 @@ const EVENTS = [
   { id: "wedding", label: "💍 Свадьба", hint: "помолвка, годовщина" },
   { id: "corporate", label: "🎉 Корпоратив", hint: "встреча с друзьями" },
   { id: "friends", label: "🥂 Встреча друзей", hint: "" },
-  { id: "custom", label: "✨ Своё событие", hint: "" },
+  { id: "custom", label: "💜 Что у тебя на душе?", hint: "песня о настроении, городе, природе — без героев" },
 ];
 
 export default function EventScreen() {
@@ -16,9 +16,10 @@ export default function EventScreen() {
       <p className="text-muted text-sm mb-4">Выберите повод для песни</p>
       <div className="grid gap-2">
         {EVENTS.map((e) => {
-          const sel = data.event === e.label;
+          const sel = data.eventId === e.id;
           return (
-            <button key={e.id} data-selected={sel} onClick={() => setField("event", e.label)}
+            <button key={e.id} data-selected={sel}
+              onClick={() => { setField("eventId", e.id); setField("event", e.label); }}
               className={`text-left rounded-card border p-4 transition ${sel ? "border-violet shadow-[0_0_14px_rgba(124,58,237,.55)] bg-violet/10" : "border-white/10 bg-card"}`}>
               <div className="font-semibold text-sm">{e.label}</div>
               {e.hint && <div className="text-xs text-muted mt-0.5">{e.hint}</div>}
