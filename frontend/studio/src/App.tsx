@@ -8,11 +8,14 @@ import FeelingScreen from "@/screens/FeelingScreen";
 import ThemeGenreScreen from "@/screens/ThemeGenreScreen";
 import LyricsScreen from "@/screens/LyricsScreen";
 import GenerateScreen from "@/screens/GenerateScreen";
+import HistoryScreen from "@/screens/HistoryScreen";
+import { Button } from "@/components/ui/button";
 import * as studioApi from "@/api/studio";
 
 function Wizard() {
   const { step, setStep, canProceed, setField, route } = useSongWizard();
   const [ready, setReady] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
 
   useEffect(() => {
     const m = window.location.pathname.match(/^\/song\/([^/]+)$/);
@@ -32,12 +35,20 @@ function Wizard() {
 
   if (!ready) return <div className="text-center py-10 text-muted">Загрузка…</div>;
 
+  if (showHistory) return (
+    <div className="max-w-2xl mx-auto p-4 sm:p-6 space-y-4">
+      <Button variant="ghost" onClick={() => setShowHistory(false)}>← Назад</Button>
+      <HistoryScreen />
+    </div>
+  );
+
   const current = route[step - 1];
 
   return (
     <WizardShell step={step} totalSteps={route.length}
       onBack={step > 1 ? () => setStep(step - 1) : undefined}
-      onNext={() => setStep(step + 1)} canNext={canProceed(current)}>
+      onNext={() => setStep(step + 1)} canNext={canProceed(current)}
+      onHistory={() => setShowHistory(true)}>
       {current === "event" && <EventScreen />}
       {current === "heroes" && <HeroesScreen />}
       {current === "guests" && <GuestsScreen />}

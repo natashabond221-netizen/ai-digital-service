@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import { useSongWizard } from "@/state/SongWizardContext";
 import * as studioApi from "@/api/studio";
 import type { SseEvent } from "@/api/studio";
+import { rememberSong } from "@/lib/history";
 import { Button } from "@/components/ui/button";
 
 const STAGE_LABEL: Record<string, string> = {
@@ -47,6 +48,7 @@ export default function GenerateScreen() {
           setTrackPath(d.track_path);
           setTrackPath2(d.track_path_2 ?? null);
           if (d.title) setField("title", d.title);   // актуальное имя из draft (в т.ч. deep-link)
+          rememberSong(draftId);                      // ID в историю браузера
           closeRef.current?.();
         } else if (e.status === "failed") { setFailed(true); closeRef.current?.(); }
       });

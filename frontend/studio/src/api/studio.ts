@@ -48,6 +48,18 @@ export async function getDraft(draftId: string): Promise<Draft> {
   return r.json() as Promise<Draft>;
 }
 
+export interface SongCard {
+  draft_id: string; title: string | null; event: string; genre: string;
+  created_at: string; track_path: string | null; track_path_2: string | null; status: string;
+}
+
+export async function listSongs(ids: string[]): Promise<SongCard[]> {
+  if (!ids.length) return [];
+  const r = await fetch(`/studio/songs?ids=${ids.join(",")}`);
+  if (!r.ok) throw new ApiError(r.status, `HTTP ${r.status}`);
+  return r.json() as Promise<SongCard[]>;
+}
+
 export async function transcribeVoice(blob: Blob): Promise<{ audio_path: string; transcript: string | null }> {
   const fd = new FormData();
   fd.append("file", blob, "voice.webm");
