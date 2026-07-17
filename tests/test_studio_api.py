@@ -350,3 +350,38 @@ def test_generate_sets_title_from_own_lyrics(client):
     assert r2.status_code == 200
     d = client.get(f"/studio/song/{draft_id}").json()
     assert d["title"] == "Первая строка моей песни"
+
+
+# --- Task 7: идемпотентность /generate + get_draft track_path_2 ---
+
+
+def _make_draft_via_api(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "x", "title": "T"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "ДР", "genre": "pop", "heroes": [{"name": "Аня"}]})
+    return r.json()["draft_id"]
+
+
+def test_generate_idempotent(client):
+    draft_id = _make_draft_via_api(client)
+    with patch("backend.api.studio.run_song_job", new=AsyncMock(return_value=None)):
+        r1 = client.post(f"/studio/song/{draft_id}/generate", json={})
+        r2 = client.post(f"/studio/song/{draft_id}/generate", json={})
+    assert r1.json()["job_id"] == r2.json()["job_id"]  # один job
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    jobs = s.query(SongJob).filter_by(draft_id=uuid.UUID(draft_id)).count()
+    assert jobs == 1
+    s.close()
+
+
+def test_get_draft_includes_track_path_2(client):
+    draft_id = _make_draft_via_api(client)
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    d = s.get(SongDraft, uuid.UUID(draft_id))
+    d.track_path_2 = "/media/song/2.mp3"
+    s.commit(); s.close()
+    body = client.get(f"/studio/song/{draft_id}").json()
+    assert body["track_path_2"] == "/media/song/2.mp3"

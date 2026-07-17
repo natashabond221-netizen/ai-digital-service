@@ -161,6 +161,13 @@ async def generate_track(draft_id: str, body: GenerateIn,
         if not draft.title:
             draft.title = fallback_title(body.lyrics) or draft.event
         db.commit()
+    # Идемпотентность: живой/успешный job для draft — не платим за Suno второй раз.
+    existing = db.execute(
+        select(SongJob).where(SongJob.draft_id == did)
+        .where(SongJob.status.in_(("running", "done")))
+        .order_by(SongJob.started_at.desc())).scalars().first()
+    if existing is not None:
+        return {"job_id": str(existing.id)}
     job_id = create_song_job(draft_id)
     bg.add_task(run_song_job, job_id, draft_id)
     return {"job_id": job_id}
@@ -190,7 +197,8 @@ async def get_draft(draft_id: str, db: Session = Depends(get_db)) -> dict:
     return {"draft_id": str(d.id), "event": d.event, "genre": d.genre,
             "theme": d.theme, "theme_audio_path": d.theme_audio_path,
             "heroes": d.heroes, "guests": d.guests, "title": d.title,
-            "lyrics": d.lyrics, "track_path": d.track_path, "status": d.status}
+            "lyrics": d.lyrics, "track_path": d.track_path,
+            "track_path_2": d.track_path_2, "status": d.status}
 
 
 @router.get("/song/{draft_id}/events")
