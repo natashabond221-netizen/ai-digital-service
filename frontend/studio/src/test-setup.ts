@@ -7,3 +7,21 @@ if (!(globalThis as any).EventSource) {
     close() {}
   };
 }
+if (!(globalThis as any).MediaRecorder) {
+  (globalThis as any).MediaRecorder = class {
+    ondataavailable: ((e: any) => void) | null = null;
+    onstop: (() => void) | null = null;
+    state = "inactive";
+    start() { this.state = "recording"; }
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable?.({ data: new Blob(["x"], { type: "audio/webm" }) });
+      this.onstop?.();
+    }
+  };
+}
+if (!(globalThis.navigator as any).mediaDevices) {
+  (globalThis.navigator as any).mediaDevices = {
+    getUserMedia: () => Promise.resolve({ getTracks: () => [] }),
+  };
+}
