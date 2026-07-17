@@ -11,21 +11,25 @@ def test_genre_styles_cover_all_genres():
         assert g in mc.GENRE_STYLES and mc.GENRE_STYLES[g]
 
 
-def test_build_song_prompt_includes_hero_bio_and_asks_clean_text():
+def test_build_song_prompt_includes_hero_fields_and_asks_clean_text():
     payload = {
         "event": "день рождения",
-        "heroes": [{"name": "Анна", "surname": "", "bio": "любит горы и кофе"}],
+        "heroes": [{"name": "Анна", "surname": "", "bio": "любит горы",
+                    "traits": "добрая и упрямая", "habits": "варит плов по выходным",
+                    "phrase": "всё будет хорошо"}],
         "guests": [{"name": "Пётр"}],
         "theme": "пожелать счастья",
         "genre": "pop",
     }
     prompt = build_song_prompt(payload)
     assert "Анна" in prompt
-    assert "любит горы и кофе" in prompt          # био доходит
+    assert "любит горы" in prompt              # legacy bio доходит
+    assert "добрая и упрямая" in prompt        # traits
+    assert "варит плов по выходным" in prompt  # habits
+    assert "всё будет хорошо" in prompt        # phrase
     assert "день рождения" in prompt
-    # промпт НЕ требует структурных тегов (их поставит теггер отдельно)
     assert "[verse]" not in prompt and "[chorus]" not in prompt
-    assert "чист" in prompt.lower() or "без" in prompt.lower()  # требование чистого текста
+    assert "чист" in prompt.lower() or "без" in prompt.lower()
 
 
 def test_song_lyrics_node_returns_lyrics():

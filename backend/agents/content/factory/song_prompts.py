@@ -20,11 +20,21 @@ def build_song_prompt(payload: dict) -> str:
     """
     heroes = payload.get("heroes") or []
     guests = payload.get("guests") or []
-    hero_lines = "\n".join(
-        f"- {h.get('name','')} {h.get('surname','')}".strip()
-        + (f": {h['bio']}" if h.get("bio") else "")
-        for h in heroes
-    ) or "- (герои не указаны)"
+
+    def _hero_line(h: dict) -> str:
+        head = f"- {h.get('name','')} {h.get('surname','')}".strip()
+        details = []
+        if h.get("traits"):
+            details.append(f"характер: {h['traits']}")
+        if h.get("habits"):
+            details.append(f"привычки/дела: {h['habits']}")
+        if h.get("phrase"):
+            details.append(f"коронная фраза: {h['phrase']}")
+        if h.get("bio"):
+            details.append(h["bio"])
+        return head + (f" — {'; '.join(details)}" if details else "")
+
+    hero_lines = "\n".join(_hero_line(h) for h in heroes) or "- (герои не указаны)"
     guest_names = ", ".join(g.get("name", "") for g in guests) or "(гостей нет)"
     return (
         "Ты — автор песен. Напиши текст песни на русском под событие.\n"
