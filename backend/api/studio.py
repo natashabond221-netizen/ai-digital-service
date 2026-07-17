@@ -5,6 +5,7 @@ import asyncio
 import json
 import subprocess
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 from typing import Literal
@@ -199,6 +200,51 @@ async def get_draft(draft_id: str, db: Session = Depends(get_db)) -> dict:
             "heroes": d.heroes, "guests": d.guests, "title": d.title,
             "lyrics": d.lyrics, "track_path": d.track_path,
             "track_path_2": d.track_path_2, "status": d.status}
+
+
+class SongCard(BaseModel):
+    draft_id: str
+    title: str | None
+    event: str
+    genre: str
+    created_at: datetime
+    track_path: str | None
+    track_path_2: str | None
+    status: str
+
+
+@router.get("/songs", response_model=list[SongCard])
+async def list_songs(ids: str = "", db: Session = Depends(get_db)) -> list[SongCard]:
+    """История песен по списку ID (whitelist полей, без ПДн гостей).
+
+    Args:
+        ids: CSV UUID (макс. 50). Битые/несуществующие ID молча отбрасываются.
+        db: сессия БД.
+
+    Returns:
+        Список карточек песен (без heroes/guests/lyrics — security-boundary).
+
+    Raises:
+        HTTPException: 400 если > 50 ID.
+    """
+    raw = [x for x in ids.split(",") if x.strip()]
+    if len(raw) > 50:
+        raise HTTPException(status_code=400, detail="слишком много ID (макс. 50)")
+    valid: list[uuid.UUID] = []
+    for x in raw:
+        try:
+            valid.append(uuid.UUID(x.strip()))
+        except ValueError:
+            continue
+    if not valid:
+        return []
+    rows = db.execute(
+        select(SongDraft).where(SongDraft.id.in_(valid))
+        .order_by(SongDraft.created_at.desc())).scalars().all()
+    return [SongCard(
+        draft_id=str(d.id), title=d.title, event=d.event, genre=d.genre,
+        created_at=d.created_at, track_path=d.track_path,
+        track_path_2=d.track_path_2, status=d.status) for d in rows]
 
 
 @router.get("/song/{draft_id}/events")

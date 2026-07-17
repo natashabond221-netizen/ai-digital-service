@@ -385,3 +385,50 @@ def test_get_draft_includes_track_path_2(client):
     s.commit(); s.close()
     body = client.get(f"/studio/song/{draft_id}").json()
     assert body["track_path_2"] == "/media/song/2.mp3"
+
+
+# --- Task 8: GET /studio/songs — история (whitelist, лимит, uuid) ---
+
+
+def _insert_draft(client, **kw):
+    """Создаёт SongDraft напрямую в БД client-а, возвращает id."""
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    d = SongDraft(event=kw.get("event", "ДР"), genre=kw.get("genre", "pop"),
+                  heroes=kw.get("heroes", []), guests=kw.get("guests", []),
+                  title=kw.get("title"), lyrics=kw.get("lyrics"))
+    s.add(d); s.commit()
+    did = str(d.id)
+    s.close()
+    return did
+
+
+def test_songs_whitelist_no_pii(client):
+    did = _insert_draft(client, title="T",
+                        heroes=[{"name": "Аня"}], guests=[{"name": "Гость"}],
+                        lyrics="секретный текст")
+    body = client.get(f"/studio/songs?ids={did}").json()
+    assert len(body) == 1
+    assert body[0]["title"] == "T"
+    assert "heroes" not in body[0]
+    assert "guests" not in body[0]
+    assert "lyrics" not in body[0]
+
+
+def test_songs_limit_50(client):
+    ids = ",".join(str(uuid.uuid4()) for _ in range(51))
+    r = client.get(f"/studio/songs?ids={ids}")
+    assert r.status_code == 400
+
+
+def test_songs_skips_bad_uuid(client):
+    did = _insert_draft(client)
+    r = client.get(f"/studio/songs?ids=not-a-uuid,{did}")
+    assert r.status_code == 200
+    assert len(r.json()) == 1
+
+
+def test_songs_empty_ids(client):
+    r = client.get("/studio/songs?ids=")
+    assert r.status_code == 200
+    assert r.json() == []
