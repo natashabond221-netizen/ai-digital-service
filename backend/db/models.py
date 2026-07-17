@@ -868,6 +868,13 @@ class SongDraft(Base):
     guests: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     lyrics: Mapped[str | None] = mapped_column(Text)
     track_path: Mapped[str | None] = mapped_column(Text)
+    track_path_2: Mapped[str | None] = mapped_column(Text)      # второй вариант Suno
+    title: Mapped[str | None] = mapped_column(String(80))       # название песни (LLM/фолбэк)
+    vocal_gender: Mapped[str | None] = mapped_column(String(8)) # m/f/mixed
+    vocal_timbre: Mapped[str | None] = mapped_column(String(16))# normal/deep/raspy/smooth
+    mood: Mapped[str | None] = mapped_column(Text)              # ветка «души»: настроение
+    about: Mapped[str | None] = mapped_column(Text)             # ветка «души»: о чём песня
+    special: Mapped[str | None] = mapped_column(Text)           # ветка «души»: что особенного
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default="draft")
 
