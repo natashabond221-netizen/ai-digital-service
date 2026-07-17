@@ -64,8 +64,10 @@ export function streamEvents(draftId: string, onEvent: (e: SseEvent) => void): (
   return () => es.close();
 }
 
-// track_path из БД — абсолютный путь на диске; в URL берём суффикс от /media/
-export function mediaUrl(trackPath: string): string {
+// track_path из БД — абсолютный путь на диске; в URL берём суффикс от /media/.
+// SEC-M1: если /media/ в пути нет — пустая строка (не раскрываем абсолютный путь ФС).
+export function mediaUrl(trackPath: string | null): string {
+  if (!trackPath) return "";
   const i = trackPath.indexOf("/media/");
-  return i >= 0 ? trackPath.slice(i) : trackPath;
+  return i >= 0 ? trackPath.slice(i) : "";
 }
