@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 import uuid
 from pathlib import Path
 
@@ -209,20 +210,51 @@ class SttOut(BaseModel):
     transcript: str | None
 
 
-@router.post("/stt", response_model=SttOut)
-async def stt(file: UploadFile = File(...)) -> SttOut:
-    """Сохраняет mp3 + распознаёт речь. При сбое STT transcript=None.
+def _to_mp3(src: Path) -> Path:
+    """Конвертирует аудио-файл в mp3 через ffmpeg.
 
     Args:
-        file: загруженный mp3-файл (multipart).
+        src: путь к исходному аудио (webm/ogg/любой).
 
     Returns:
-        Путь к сохранённому файлу и распознанный текст (либо None).
+        Путь к сгенерированному mp3 (рядом с src).
+
+    Raises:
+        RuntimeError: ffmpeg вернул ошибку или превысил таймаут.
+    """
+    dst = src.with_suffix(".mp3")
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(src), "-codec:a", "libmp3lame",
+             "-q:a", "4", str(dst)],
+            check=True, capture_output=True, timeout=30,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        raise RuntimeError(f"ffmpeg конвертация не удалась: {e}") from e
+    return dst
+
+
+@router.post("/stt", response_model=SttOut)
+async def stt(file: UploadFile = File(...)) -> SttOut:
+    """Сохраняет голос, конвертирует в mp3, распознаёт речь.
+
+    При сбое конвертации/STT transcript=None, audio_path="" (graceful).
+
+    Args:
+        file: загруженный аудио-файл (multipart, обычно webm от MediaRecorder).
+
+    Returns:
+        Путь к mp3 и распознанный текст (либо None).
     """
     media_dir = cfg.MEDIA_DIR / "song_voice"
     media_dir.mkdir(parents=True, exist_ok=True)
-    fname = f"{uuid.uuid4()}.mp3"
-    path = media_dir / fname
-    path.write_bytes(await file.read())
-    text = transcribe(str(path))
-    return SttOut(audio_path=str(path), transcript=text)
+    suffix = Path(file.filename or "voice.webm").suffix or ".webm"
+    src = media_dir / f"{uuid.uuid4()}{suffix}"
+    src.write_bytes(await file.read())
+    try:
+        mp3 = _to_mp3(src)
+    except RuntimeError as e:
+        logger.warning("stt конвертация упала: {}", e)
+        return SttOut(audio_path="", transcript=None)
+    text = transcribe(str(mp3))
+    return SttOut(audio_path=str(mp3), transcript=text)

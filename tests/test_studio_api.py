@@ -148,24 +148,38 @@ def test_post_generate_draft_not_found_returns_404(client):
     assert r.status_code == 404
 
 
-def test_post_stt_saves_file_and_returns_transcript(client, tmp_path):
-    with patch("backend.api.studio.transcribe", return_value="привет мир"):
+def test_post_stt_converts_and_returns_transcript(client, tmp_path):
+    from pathlib import Path
+    out = tmp_path / "conv.mp3"
+    out.write_bytes(b"mp3")
+    with patch("backend.api.studio._to_mp3", return_value=out), \
+         patch("backend.api.studio.transcribe", return_value="привет мир"):
         r = client.post("/studio/stt",
-                        files={"file": ("voice.mp3", b"fake-mp3-bytes", "audio/mpeg")})
+                        files={"file": ("voice.webm", b"webm-bytes", "audio/webm")})
     assert r.status_code == 200
     body = r.json()
     assert body["transcript"] == "привет мир"
     assert body["audio_path"].endswith(".mp3")
+
+
+def test_post_stt_graceful_none_transcript(client, tmp_path):
     from pathlib import Path
-    assert Path(body["audio_path"]).exists()
-
-
-def test_post_stt_graceful_none_transcript(client):
-    with patch("backend.api.studio.transcribe", return_value=None):
+    out = tmp_path / "conv.mp3"; out.write_bytes(b"mp3")
+    with patch("backend.api.studio._to_mp3", return_value=out), \
+         patch("backend.api.studio.transcribe", return_value=None):
         r = client.post("/studio/stt",
-                        files={"file": ("voice.mp3", b"fake-mp3-bytes", "audio/mpeg")})
+                        files={"file": ("voice.webm", b"webm-bytes", "audio/webm")})
     assert r.status_code == 200
     assert r.json()["transcript"] is None
+
+
+def test_post_stt_ffmpeg_failure_returns_none(client):
+    with patch("backend.api.studio._to_mp3", side_effect=RuntimeError("ffmpeg fail")):
+        r = client.post("/studio/stt",
+                        files={"file": ("voice.webm", b"bad", "audio/webm")})
+    assert r.status_code == 200
+    assert r.json()["transcript"] is None
+    assert r.json()["audio_path"] == ""
 
 
 def test_events_stream_reports_stage(client):
