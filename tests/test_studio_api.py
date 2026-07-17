@@ -288,3 +288,65 @@ def test_lyrics_in_rejects_overlong_about(client):
         "event": "Своя песня", "genre": "pop", "heroes": [],
         "about": "x" * 501})
     assert r.status_code == 422
+
+
+# --- Task 4: create_lyrics persist title/feeling/vocal + own_lyrics + фолбэк title ---
+
+
+def test_create_lyrics_persists_title(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "строка песни", "title": "Мой город"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "Своя песня", "genre": "pop", "heroes": [], "about": "город"})
+    assert r.status_code == 200
+    assert r.json()["title"] == "Мой город"
+    d = client.get(f"/studio/song/{r.json()['draft_id']}").json()
+    assert d["title"] == "Мой город"
+
+
+def test_create_lyrics_persists_feeling_and_vocal(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "x", "title": "T"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "Своя песня", "genre": "pop", "heroes": [],
+            "mood": "радость", "about": "город", "special": "снег",
+            "vocal_gender": "f", "vocal_timbre": "smooth"})
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    d = s.get(SongDraft, uuid.UUID(r.json()["draft_id"]))
+    assert d.mood == "радость" and d.about == "город" and d.special == "снег"
+    assert d.vocal_gender == "f" and d.vocal_timbre == "smooth"
+    s.close()
+
+
+def test_own_lyrics_creates_draft_without_llm(client):
+    called = {"n": 0}
+
+    async def _spy(payload, *, router):
+        called["n"] += 1
+        return {"lyrics": "LLM", "title": "LLM"}
+
+    with patch("backend.api.studio.song_lyrics_node", new=_spy):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "Свадьба", "genre": "pop", "heroes": [{"name": "Аня"}],
+            "own_lyrics": True, "lyrics": "Моя первая строка\nвторая строка"})
+    assert r.status_code == 200
+    assert called["n"] == 0                       # LLM НЕ звался
+    d = client.get(f"/studio/song/{r.json()['draft_id']}").json()
+    assert d["lyrics"] == "Моя первая строка\nвторая строка"
+    assert d["title"] == "Моя первая строка"      # фолбэк по первой строке
+
+
+def test_generate_sets_title_from_own_lyrics(client):
+    # draft без title → своя лирика в /generate → title по первой строке
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "x", "title": ""})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "ДР", "genre": "pop", "heroes": [{"name": "Аня"}]})
+    draft_id = r.json()["draft_id"]
+    with patch("backend.api.studio.run_song_job", new=AsyncMock(return_value=None)):
+        r2 = client.post(f"/studio/song/{draft_id}/generate",
+                         json={"lyrics": "Первая строка моей песни\nвторая"})
+    assert r2.status_code == 200
+    d = client.get(f"/studio/song/{draft_id}").json()
+    assert d["title"] == "Первая строка моей песни"

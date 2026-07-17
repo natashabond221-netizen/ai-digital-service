@@ -18,7 +18,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.agents.content.factory import media_config as cfg
-from backend.agents.content.factory.song_agent import song_lyrics_node
+from backend.agents.content.factory.song_agent import (
+    fallback_title, song_lyrics_node)
 from backend.agents.content.factory.song_job import create_song_job, run_song_job
 from backend.agents.content.factory.stt_client import transcribe
 from backend.core.llm_router import LLMChainExhaustedError, router as default_router
@@ -66,6 +67,8 @@ class LyricsIn(BaseModel):
     special: str = Field(default="", max_length=500)
     vocal_gender: Literal["m", "f", "mixed"] | None = None
     vocal_timbre: Literal["normal", "deep", "raspy", "smooth"] | None = None
+    own_lyrics: bool = False                       # свой текст без обращения к LLM
+    lyrics: str = Field(default="", max_length=5000)  # текст при own_lyrics
 
     @model_validator(mode="after")
     def _heroes_or_feeling(self) -> "LyricsIn":
@@ -79,6 +82,7 @@ class LyricsIn(BaseModel):
 class LyricsOut(BaseModel):
     draft_id: str
     lyrics: str
+    title: str
 
 
 @router.post("/song/lyrics", response_model=LyricsOut)
@@ -95,21 +99,32 @@ async def create_lyrics(body: LyricsIn, db: Session = Depends(get_db)) -> Lyrics
     Raises:
         HTTPException: 503, если LLM-цепочка исчерпана.
     """
-    payload = body.model_dump()
-    try:
-        out = await song_lyrics_node(payload, router=default_router)
-    except LLMChainExhaustedError as e:
-        logger.warning("studio lyrics LLM down: {}", e)
-        raise HTTPException(status_code=503, detail="LLM недоступен, попробуйте позже")
+    if body.own_lyrics:
+        # Человек вставил свой текст — LLM не зовём, название по первой строке.
+        lyrics = body.lyrics
+        title = fallback_title(lyrics) or None
+    else:
+        payload = body.model_dump()
+        try:
+            out = await song_lyrics_node(payload, router=default_router)
+        except LLMChainExhaustedError as e:
+            logger.warning("studio lyrics LLM down: {}", e)
+            raise HTTPException(status_code=503,
+                                detail="LLM недоступен, попробуйте позже")
+        lyrics = out["lyrics"]
+        title = out.get("title") or None
     draft = SongDraft(
         event=body.event, genre=body.genre, theme=body.theme,
         theme_audio_path=body.theme_audio_path,
         heroes=[h.model_dump() for h in body.heroes],
         guests=[g.model_dump() for g in body.guests],
-        lyrics=out["lyrics"])
+        lyrics=lyrics, title=title,
+        mood=body.mood or None, about=body.about or None,
+        special=body.special or None,
+        vocal_gender=body.vocal_gender, vocal_timbre=body.vocal_timbre)
     db.add(draft)
     db.commit()
-    return LyricsOut(draft_id=str(draft.id), lyrics=out["lyrics"])
+    return LyricsOut(draft_id=str(draft.id), lyrics=lyrics, title=title or "")
 
 
 class GenerateIn(BaseModel):
@@ -143,6 +158,8 @@ async def generate_track(draft_id: str, body: GenerateIn,
         raise HTTPException(status_code=404, detail="Черновик не найден")
     if body.lyrics is not None:
         draft.lyrics = body.lyrics
+        if not draft.title:
+            draft.title = fallback_title(body.lyrics) or draft.event
         db.commit()
     job_id = create_song_job(draft_id)
     bg.add_task(run_song_job, job_id, draft_id)
@@ -172,7 +189,7 @@ async def get_draft(draft_id: str, db: Session = Depends(get_db)) -> dict:
         raise HTTPException(status_code=404, detail="Черновик не найден")
     return {"draft_id": str(d.id), "event": d.event, "genre": d.genre,
             "theme": d.theme, "theme_audio_path": d.theme_audio_path,
-            "heroes": d.heroes, "guests": d.guests,
+            "heroes": d.heroes, "guests": d.guests, "title": d.title,
             "lyrics": d.lyrics, "track_path": d.track_path, "status": d.status}
 
 
