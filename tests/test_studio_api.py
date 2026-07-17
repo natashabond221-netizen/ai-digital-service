@@ -221,3 +221,23 @@ def test_expire_all_sees_status_written_by_other_session(client):
     long_lived.expire_all()
     assert read_status() == "done"
     long_lived.close()
+
+
+def test_lyrics_accepts_hero_and_guest_new_fields(client):
+    from unittest.mock import AsyncMock, patch
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "ok"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "ДР",
+            "heroes": [{"name": "Анна", "traits": "добрая",
+                        "habits": "варит плов", "phrase": "всё будет хорошо"}],
+            "guests": [{"name": "Пётр", "role": "друг", "wish": "счастья тебе"}],
+            "theme": "", "genre": "pop"})
+    assert r.status_code == 200
+    body = r.json()
+    d = client.get(f"/studio/song/{body['draft_id']}").json()
+    assert d["heroes"][0]["traits"] == "добрая"
+    assert d["heroes"][0]["habits"] == "варит плов"
+    assert d["heroes"][0]["phrase"] == "всё будет хорошо"
+    assert d["guests"][0]["role"] == "друг"
+    assert d["guests"][0]["wish"] == "счастья тебе"

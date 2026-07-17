@@ -38,10 +38,15 @@ class Hero(BaseModel):
     name: str
     surname: str = ""
     bio: str = ""
+    traits: str = ""     # характер, качества
+    habits: str = ""     # привычки, любимые дела
+    phrase: str = ""     # коронная фраза
 
 
 class Guest(BaseModel):
     name: str
+    role: str = ""       # кем приходится герою
+    wish: str = ""       # пожелание герою (из голоса или руками)
     audio_path: str | None = None
     transcript: str | None = None
 
