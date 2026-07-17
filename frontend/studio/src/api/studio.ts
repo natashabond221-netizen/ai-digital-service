@@ -42,6 +42,14 @@ export async function getDraft(draftId: string): Promise<Draft> {
   return r.json() as Promise<Draft>;
 }
 
+export async function transcribeVoice(blob: Blob): Promise<{ audio_path: string; transcript: string | null }> {
+  const fd = new FormData();
+  fd.append("file", blob, "voice.webm");
+  const r = await fetch("/studio/stt", { method: "POST", body: fd });
+  if (!r.ok) throw new ApiError(r.status, `HTTP ${r.status}`);
+  return r.json() as Promise<{ audio_path: string; transcript: string | null }>;
+}
+
 export function streamEvents(draftId: string, onEvent: (e: SseEvent) => void): () => void {
   const es = new EventSource(`/studio/song/${draftId}/events`);
   es.onmessage = (ev) => {

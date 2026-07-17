@@ -1,7 +1,7 @@
 import { createLyrics, getDraft, ApiError, mediaUrl } from "./studio";
 import { vi, test, expect, beforeEach } from "vitest";
 
-beforeEach(() => { vi.restoreAllMocks(); });
+beforeEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 test("mediaUrl вырезает суффикс от /media/", () => {
   expect(mediaUrl("/data/app/media/factory/song/a.mp3")).toBe("/media/factory/song/a.mp3");
@@ -33,4 +33,17 @@ test("getDraft возвращает черновик", async () => {
   }));
   const d = await getDraft("d1");
   expect(d.draft_id).toBe("d1");
+});
+
+test("transcribeVoice шлёт FormData на /studio/stt", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(JSON.stringify({ audio_path: "/m/v.mp3", transcript: "привет" }),
+                 { status: 200 }));
+  const { transcribeVoice } = await import("./studio");
+  const out = await transcribeVoice(new Blob(["x"], { type: "audio/webm" }));
+  expect(out.transcript).toBe("привет");
+  const [url, opts] = spy.mock.calls[0];
+  expect(url).toBe("/studio/stt");
+  expect((opts as RequestInit).body).toBeInstanceOf(FormData);
+  spy.mockRestore();
 });
