@@ -89,8 +89,11 @@ OPENROUTER_VOICE_ATTEMPTS = 3
 OPENROUTER_VOICE_RETRY_DELAY = 3             # сек между попытками
 
 # Единый голос-рассказчик для формата «закадр-нарратив» (весь монолог одним голосом).
-# Имя из каталога ElevenLabs v3 (probe 2026-07-10), НЕ hex-id (иначе 422).
-NARRATOR_VOICE_ID = os.environ.get("NARRATOR_VOICE_ID", "Charlotte")
+# Laura — женский зрелый, приятный; ВЫВЕРЕН probe'ом к KIE (входит в VOICE_CAST выше).
+# НЕ произвольное имя каталога ElevenLabs: KIE text-to-dialogue-v3 принимает только
+# своё подмножество — «Charlotte» отбивался 422 (проба 2026-07-15). Только имена из
+# VOICE_CAST/ASSISTANT_VOICE_ID безопасны. НЕ hex-id.
+NARRATOR_VOICE_ID = os.environ.get("NARRATOR_VOICE_ID", "Laura")
 
 # Suno: ОТДЕЛЬНЫЙ эндпоинт /api/v1/generate (НЕ jobs/createTask), нужен callBackUrl
 # (см. media_clients.generate_music_suno). model=V4, результат в sunoData[].audioUrl.
