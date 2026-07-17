@@ -64,6 +64,11 @@ app.include_router(studio_router)
 
 # StaticFiles mount для контент-агента: медиа из media/content_drafts доступны по /media/content_drafts/<file>
 # Монтируем MEDIA_DIR.parent (media/), чтобы URL совпал со структурой.
+# SEC-H1: этот mount раздаёт ВСЮ папку media/ (включая content_drafts, factory/song).
+# Единственная защита — basic-auth перед Studio/API. Песни Studio отдаются как
+# /media/factory/song/*.mp3. Сужение scope (узкий mount только под песни) сломало бы
+# track_path уже сгенерированных песен в БД → вынесено в бэклог отдельной задачей
+# (миграция track_path + переключение mediaUrl). См. спеку, раздел «Вне области».
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/media", StaticFiles(directory=str(MEDIA_DIR.parent)), name="media")
 
