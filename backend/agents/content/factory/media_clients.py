@@ -127,7 +127,8 @@ async def generate_music_suno(
 async def generate_song_suno(
     *, lyrics: str, style: str, title: str,
     callback_url: str, model: str, max_wait: int, poll_interval: int,
-) -> str:
+    vocal_gender: str | None = None,
+) -> list[str]:
     """Генерит песню с вокалом+текстом через Suno custom-mode (/api/v1/generate).
 
     В отличие от generate_music_suno (инструментал), передаёт готовый текст песни
@@ -138,12 +139,14 @@ async def generate_song_suno(
         style: стилевые теги под жанр (например "pop, energetic, russian").
         title: заголовок трека (из события).
         callback_url: обязательная заглушка callBackUrl (без неё 422).
-        model: версия Suno (например "V4").
+        model: версия Suno (например "V5").
         max_wait: максимум секунд ожидания.
         poll_interval: пауза между опросами.
+        vocal_gender: пол вокала "m"/"f" → поле vocalGender (mixed идёт тегом
+            в style, поле не шлём).
 
     Returns:
-        URL готового аудио (sunoData[0].audioUrl).
+        Список URL готовых аудио (1-2 варианта, sunoData[0..1].audioUrl).
 
     Raises:
         MediaClientError: задача упала, таймаут, сетевой сбой, кривой ответ.
@@ -151,6 +154,8 @@ async def generate_song_suno(
     body = {"prompt": lyrics, "customMode": True, "instrumental": False,
             "style": style, "title": title, "model": model,
             "callBackUrl": callback_url}
+    if vocal_gender in ("m", "f"):
+        body["vocalGender"] = vocal_gender
     try:
         async with _client() as c:
             r = await c.post(SUNO_GENERATE_URL, json=body)
@@ -168,7 +173,10 @@ async def generate_song_suno(
                 status = data.get("status")
                 items = ((data.get("response") or {}).get("sunoData") or [])
                 if items and items[0].get("audioUrl"):
-                    return items[0]["audioUrl"]
+                    urls = [items[0]["audioUrl"]]
+                    if len(items) > 1 and items[1].get("audioUrl"):
+                        urls.append(items[1]["audioUrl"])
+                    return urls
                 if status in ("FAILED", "CREATE_TASK_FAILED", "SENSITIVE_WORD_ERROR"):
                     raise MediaClientError(f"song {task_id} status={status}")
                 await asyncio.sleep(poll_interval)

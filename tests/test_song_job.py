@@ -35,15 +35,72 @@ def test_generate_song_suno_custom_mode_body():
             return _RecResp()
 
     with patch.object(mc, "_client", lambda: _Client()):
-        url = asyncio.run(mc.generate_song_suno(
+        urls = asyncio.run(mc.generate_song_suno(
             lyrics="[verse] привет", style="pop, energetic", title="ДР",
             callback_url="http://cb", model="V4", max_wait=5, poll_interval=0))
-    assert url == "http://x/a.mp3"
+    assert urls == ["http://x/a.mp3"]
     assert captured["body"]["customMode"] is True
     assert captured["body"]["instrumental"] is False
     assert captured["body"]["prompt"] == "[verse] привет"
     assert captured["body"]["style"] == "pop, energetic"
     assert captured["body"]["title"] == "ДР"
+
+
+def _fake_suno_client(record_response: dict):
+    """Строит фейковый httpx-клиент Suno с заданным record-ответом (GET)."""
+    captured = {}
+
+    class _Resp:
+        def raise_for_status(self): pass
+        def json(self): return {"data": {"taskId": "t1"}}
+
+    class _RecResp:
+        def raise_for_status(self): pass
+        def json(self): return record_response
+
+    class _Client:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, url, json=None):
+            captured["body"] = json
+            return _Resp()
+        async def get(self, url, params=None):
+            return _RecResp()
+
+    return _Client, captured
+
+
+def test_generate_song_suno_returns_two():
+    _Client, _ = _fake_suno_client(
+        {"data": {"status": "SUCCESS", "response": {"sunoData": [
+            {"audioUrl": "http://a/1.mp3"}, {"audioUrl": "http://a/2.mp3"}]}}})
+    with patch.object(mc, "_client", lambda: _Client()):
+        urls = asyncio.run(mc.generate_song_suno(
+            lyrics="x", style="pop", title="T", callback_url="cb",
+            model="V5", max_wait=5, poll_interval=0))
+    assert urls == ["http://a/1.mp3", "http://a/2.mp3"]
+
+
+def test_generate_song_suno_single_ok():
+    _Client, _ = _fake_suno_client(
+        {"data": {"status": "SUCCESS", "response": {"sunoData": [
+            {"audioUrl": "http://a/1.mp3"}]}}})
+    with patch.object(mc, "_client", lambda: _Client()):
+        urls = asyncio.run(mc.generate_song_suno(
+            lyrics="x", style="pop", title="T", callback_url="cb",
+            model="V5", max_wait=5, poll_interval=0))
+    assert urls == ["http://a/1.mp3"]  # без IndexError на items[1]
+
+
+def test_generate_song_suno_sends_vocal_gender():
+    _Client, captured = _fake_suno_client(
+        {"data": {"status": "SUCCESS", "response": {"sunoData": [
+            {"audioUrl": "http://a/1.mp3"}]}}})
+    with patch.object(mc, "_client", lambda: _Client()):
+        asyncio.run(mc.generate_song_suno(
+            lyrics="x", style="pop", title="T", callback_url="cb",
+            model="V5", max_wait=5, poll_interval=0, vocal_gender="f"))
+    assert captured["body"]["vocalGender"] == "f"
 
 
 def _factory():
