@@ -22,10 +22,10 @@ export function SongWizardProvider({ children }: { children: ReactNode }) {
   const [step, setStep] = useState(1);
 
   const setField: Ctx["setField"] = (key, value) => setData((d) => ({ ...d, [key]: value }));
-  const addHero = () => setData((d) => ({ ...d, heroes: [...d.heroes, { name: "", surname: "", bio: "" }] }));
+  const addHero = () => setData((d) => ({ ...d, heroes: [...d.heroes, { name: "", surname: "", traits: "", habits: "", phrase: "" }] }));
   const updateHero: Ctx["updateHero"] = (i, patch) => setData((d) => ({ ...d, heroes: d.heroes.map((h, j) => (j === i ? { ...h, ...patch } : h)) }));
   const removeHero = (i: number) => setData((d) => ({ ...d, heroes: d.heroes.filter((_, j) => j !== i) }));
-  const addGuest = () => setData((d) => ({ ...d, guests: [...d.guests, { name: "" }] }));
+  const addGuest = () => setData((d) => ({ ...d, guests: [...d.guests, { name: "", role: "", wish: "" }] }));
   const updateGuest: Ctx["updateGuest"] = (i, patch) => setData((d) => ({ ...d, guests: d.guests.map((g, j) => (j === i ? { ...g, ...patch } : g)) }));
   const removeGuest = (i: number) => setData((d) => ({ ...d, guests: d.guests.filter((_, j) => j !== i) }));
 

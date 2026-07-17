@@ -1,5 +1,5 @@
-export interface Hero { name: string; surname?: string; bio?: string; }
-export interface Guest { name: string; audio_path?: string | null; transcript?: string | null; }
+export interface Hero { name: string; surname?: string; bio?: string; traits?: string; habits?: string; phrase?: string; }
+export interface Guest { name: string; role?: string; wish?: string; audio_path?: string | null; transcript?: string | null; }
 export interface LyricsPayload {
   event: string; heroes: Hero[]; guests: Guest[];
   theme: string; theme_audio_path?: string | null; genre: string;

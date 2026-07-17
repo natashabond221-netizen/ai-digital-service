@@ -21,3 +21,16 @@ test("canProceed(2) требует героя с непустым именем",
   act(() => result.current.updateHero(0, { name: "Анна" }));
   expect(result.current.canProceed(2)).toBe(true);
 });
+
+test("addHero и addGuest создают объекты с новыми полями", () => {
+  const { result } = renderHook(() => useSongWizard(), { wrapper });
+  act(() => result.current.addHero());
+  act(() => result.current.addGuest());
+  const h = result.current.data.heroes[0];
+  const g = result.current.data.guests[0];
+  expect(h).toHaveProperty("traits", "");
+  expect(h).toHaveProperty("habits", "");
+  expect(h).toHaveProperty("phrase", "");
+  expect(g).toHaveProperty("role", "");
+  expect(g).toHaveProperty("wish", "");
+});
