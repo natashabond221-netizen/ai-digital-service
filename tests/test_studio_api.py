@@ -255,3 +255,36 @@ def test_lyrics_accepts_hero_and_guest_new_fields(client):
     assert d["heroes"][0]["phrase"] == "всё будет хорошо"
     assert d["guests"][0]["role"] == "друг"
     assert d["guests"][0]["wish"] == "счастья тебе"
+
+
+# --- Task 2: валидация вокала (enum) + feeling + model_validator герой|feeling ---
+
+
+def test_lyrics_in_rejects_no_heroes_no_feeling(client):
+    r = client.post("/studio/song/lyrics", json={
+        "event": "Свадьба", "genre": "pop", "heroes": [], "guests": [],
+        "theme": "", "mood": "", "about": "", "special": ""})
+    assert r.status_code == 422
+
+
+def test_lyrics_in_accepts_feeling_without_heroes(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "текст", "title": "Мой город"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "Своя песня", "genre": "pop", "heroes": [], "guests": [],
+            "mood": "радость", "about": "про город", "special": ""})
+    assert r.status_code == 200
+
+
+def test_lyrics_in_rejects_bad_vocal_gender(client):
+    r = client.post("/studio/song/lyrics", json={
+        "event": "Свадьба", "genre": "pop",
+        "heroes": [{"name": "Аня"}], "vocal_gender": "hacker"})
+    assert r.status_code == 422
+
+
+def test_lyrics_in_rejects_overlong_about(client):
+    r = client.post("/studio/song/lyrics", json={
+        "event": "Своя песня", "genre": "pop", "heroes": [],
+        "about": "x" * 501})
+    assert r.status_code == 422

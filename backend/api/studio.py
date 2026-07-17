@@ -7,11 +7,13 @@ import subprocess
 import uuid
 from pathlib import Path
 
+from typing import Literal
+
 from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
                      UploadFile)
 from fastapi.responses import StreamingResponse
 from loguru import logger
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -53,19 +55,25 @@ class Guest(BaseModel):
 
 
 class LyricsIn(BaseModel):
-    event: str = Field(min_length=1)
-    heroes: list[Hero] = Field(min_length=1)
+    event: str = Field(min_length=1, max_length=64)
+    heroes: list[Hero] = []
     guests: list[Guest] = []
-    theme: str = ""
+    theme: str = Field(default="", max_length=500)
     theme_audio_path: str | None = None
-    genre: str = Field(min_length=1)
+    genre: str = Field(min_length=1, max_length=32)
+    mood: str = Field(default="", max_length=500)
+    about: str = Field(default="", max_length=500)
+    special: str = Field(default="", max_length=500)
+    vocal_gender: Literal["m", "f", "mixed"] | None = None
+    vocal_timbre: Literal["normal", "deep", "raspy", "smooth"] | None = None
 
-    @field_validator("heroes")
-    @classmethod
-    def _heroes_named(cls, v: list[Hero]) -> list[Hero]:
-        if not any(h.name.strip() for h in v):
-            raise ValueError("хотя бы один герой с непустым именем")
-        return v
+    @model_validator(mode="after")
+    def _heroes_or_feeling(self) -> "LyricsIn":
+        has_hero = any(h.name.strip() for h in self.heroes)
+        has_feeling = bool(self.mood.strip() or self.about.strip())
+        if not has_hero and not has_feeling:
+            raise ValueError("нужен герой с именем или заполненное поле о чём песня")
+        return self
 
 
 class LyricsOut(BaseModel):
