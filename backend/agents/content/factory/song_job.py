@@ -64,7 +64,17 @@ async def run_song_job(job_id: str, draft_id: str, *,
         lyrics = draft.lyrics or ""
         genre = draft.genre
         event = draft.event
+        title = draft.title or event
+        vocal_gender = draft.vocal_gender
+        vocal_timbre = draft.vocal_timbre
     style = cfg.GENRE_STYLES.get(genre, cfg.GENRE_STYLE_FALLBACK)
+    extra = []
+    if vocal_timbre and vocal_timbre in cfg.VOCAL_TIMBRE_TAGS:
+        extra.append(cfg.VOCAL_TIMBRE_TAGS[vocal_timbre])
+    if vocal_gender == "mixed":
+        extra.append(cfg.VOCAL_MIXED_TAG)
+    if extra:
+        style = f"{style}, {', '.join(extra)}"
     try:
         _set_stage(session_factory, jid, "tagging")
         try:
@@ -75,20 +85,27 @@ async def run_song_job(job_id: str, draft_id: str, *,
                            job_id, e)
             tagged = lyrics
         _set_stage(session_factory, jid, "suno")
-        url = await generate_song_suno(
-            lyrics=tagged, style=style, title=event,
+        urls = await generate_song_suno(
+            lyrics=tagged, style=style, title=title,
             callback_url=cfg.SUNO_CALLBACK_URL, model=cfg.SUNO_MODEL,
-            max_wait=cfg.SONG_MAX_WAIT, poll_interval=cfg.SONG_POLL)
+            max_wait=cfg.SONG_MAX_WAIT, poll_interval=cfg.SONG_POLL,
+            vocal_gender=vocal_gender)
         _set_stage(session_factory, jid, "download")
-        path = await _download_track(url)
+        path = await _download_track(urls[0])            # критичный первый
+        path2 = None
+        if len(urls) > 1:
+            try:
+                path2 = await _download_track(urls[1])   # best-effort второй
+            except Exception as e:  # noqa: BLE001
+                logger.warning("song_job {} второй трек не скачался: {}", job_id, e)
         with session_factory() as s:
             s.execute(update(SongDraft).where(SongDraft.id == did)
-                      .values(track_path=path))
+                      .values(track_path=path, track_path_2=path2))
             s.execute(update(SongJob).where(SongJob.id == jid)
                       .values(status="done", stage="done", track_path=path,
                               finished_at=datetime.now(timezone.utc)))
             s.commit()
-        logger.info("song_job {} done: {}", job_id, path)
+        logger.info("song_job {} done: {} (+2й: {})", job_id, path, bool(path2))
     except Exception as e:  # noqa: BLE001
         logger.warning("song_job {} failed: {}", job_id, e)
         with session_factory() as s:

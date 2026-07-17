@@ -127,7 +127,7 @@ def test_song_job_lifecycle_done():
     draft_id = str(d.id)
 
     jid = sj.create_song_job(draft_id, session_factory=fac)
-    with patch.object(sj, "generate_song_suno", new=AsyncMock(return_value="http://x/a.mp3")), \
+    with patch.object(sj, "generate_song_suno", new=AsyncMock(return_value=["http://x/a.mp3"])), \
          patch.object(sj, "_download_track", new=AsyncMock(return_value="/media/song/a.mp3")), \
          patch.object(sj, "song_tagger_node",
                       new=AsyncMock(return_value={"tagged_lyrics": "[verse] x"})):
@@ -188,7 +188,7 @@ def test_song_job_tagger_fallback_uses_clean_lyrics():
     captured = {}
     async def _suno(**kw):
         captured["lyrics"] = kw["lyrics"]
-        return "http://x/a.mp3"
+        return ["http://x/a.mp3"]
     async def _tagger_boom(*a, **k):
         raise RuntimeError("tagger LLM down")
 
@@ -202,3 +202,66 @@ def test_song_job_tagger_fallback_uses_clean_lyrics():
     s2 = fac()
     job = s2.get(SongJob, __import__("uuid").UUID(jid))
     assert job.status == "done"
+
+
+# --- Task 6: два трека (partial-safe) + вокал/тембр в style ---
+
+
+def test_run_song_job_second_download_fails_gracefully():
+    from backend.agents.content.factory import song_job as sj
+    Session_ = _factory()
+    def fac(): return Session_()
+    s = fac()
+    d = SongDraft(event="ДР", genre="pop", lyrics="[verse] x", heroes=[], guests=[])
+    s.add(d); s.commit()
+    draft_id = str(d.id)
+    jid = sj.create_song_job(draft_id, session_factory=fac)
+
+    calls = {"n": 0}
+    async def _fake_dl(url):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise sj.MediaClientError("второй битый")
+        return "/media/song/1.mp3"
+
+    with patch.object(sj, "generate_song_suno",
+                      new=AsyncMock(return_value=["http://a/1.mp3", "http://a/2.mp3"])), \
+         patch.object(sj, "song_tagger_node",
+                      new=AsyncMock(return_value={"tagged_lyrics": "[verse] x"})), \
+         patch.object(sj, "_download_track", side_effect=_fake_dl):
+        asyncio.run(sj.run_song_job(jid, draft_id, session_factory=fac))
+
+    s2 = fac()
+    draft = s2.get(SongDraft, __import__("uuid").UUID(draft_id))
+    assert draft.track_path == "/media/song/1.mp3"   # первый цел
+    assert draft.track_path_2 is None                # второй graceful
+    job = s2.get(SongJob, __import__("uuid").UUID(jid))
+    assert job.status == "done"                       # job не упал
+
+
+def test_run_song_job_builds_style_with_vocal_timbre_and_mixed():
+    from backend.agents.content.factory import song_job as sj
+    Session_ = _factory()
+    def fac(): return Session_()
+    s = fac()
+    d = SongDraft(event="ДР", genre="pop", lyrics="[verse] x", heroes=[], guests=[],
+                  vocal_gender="mixed", vocal_timbre="deep")
+    s.add(d); s.commit()
+    draft_id = str(d.id)
+    jid = sj.create_song_job(draft_id, session_factory=fac)
+
+    captured = {}
+    async def _suno(**kw):
+        captured["style"] = kw["style"]
+        captured["vocal_gender"] = kw.get("vocal_gender")
+        return ["http://a/1.mp3"]
+
+    with patch.object(sj, "generate_song_suno", side_effect=_suno), \
+         patch.object(sj, "song_tagger_node",
+                      new=AsyncMock(return_value={"tagged_lyrics": "[verse] x"})), \
+         patch.object(sj, "_download_track", new=AsyncMock(return_value="/m/1.mp3")):
+        asyncio.run(sj.run_song_job(jid, draft_id, session_factory=fac))
+
+    assert "deep bass vocals" in captured["style"]              # тембр
+    assert "duet, male and female vocals" in captured["style"]  # смешанный
+    assert captured["vocal_gender"] == "mixed"
