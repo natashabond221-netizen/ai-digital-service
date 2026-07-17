@@ -32,6 +32,22 @@ def test_build_song_prompt_includes_hero_fields_and_asks_clean_text():
     assert "чист" in prompt.lower() or "без" in prompt.lower()
 
 
+def test_build_song_prompt_includes_guest_wishes():
+    payload = {
+        "event": "юбилей", "genre": "pop", "theme": "",
+        "heroes": [{"name": "Анна"}],
+        "guests": [
+            {"name": "Пётр", "role": "друг", "wish": "чтоб мечты сбылись"},
+            {"name": "Оля"},  # без wish — только имя
+        ],
+    }
+    prompt = build_song_prompt(payload)
+    assert "Пётр" in prompt and "друг" in prompt
+    assert "чтоб мечты сбылись" in prompt
+    assert "Оля" in prompt                       # гость без wish упомянут
+    assert "осмысл" in prompt.lower()            # инструкция осмысления пожеланий
+
+
 def test_song_lyrics_node_returns_lyrics():
     fake_router = AsyncMock()
     fake_router.acomplete = AsyncMock(return_value="Анна, с днём рождения\nПусть сбудутся мечты")

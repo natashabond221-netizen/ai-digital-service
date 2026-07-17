@@ -12,8 +12,8 @@ def build_song_prompt(payload: dict) -> str:
     """Строит промпт для генерации текста песни.
 
     Args:
-        payload: {event, heroes:[{name,surname,bio}], guests:[{name}],
-            theme, genre}.
+        payload: {event, heroes:[{name,surname,bio,traits,habits,phrase}],
+            guests:[{name,role,wish}], theme, genre}.
 
     Returns:
         Готовый текстовый промпт для LLM.
@@ -35,14 +35,24 @@ def build_song_prompt(payload: dict) -> str:
         return head + (f" — {'; '.join(details)}" if details else "")
 
     hero_lines = "\n".join(_hero_line(h) for h in heroes) or "- (герои не указаны)"
-    guest_names = ", ".join(g.get("name", "") for g in guests) or "(гостей нет)"
+    guests_with_wish = [g for g in guests if g.get("wish")]
+    guests_plain = [g for g in guests if not g.get("wish")]
+    wish_lines = "\n".join(
+        f"- {g.get('name','')}"
+        + (f" ({g['role']})" if g.get("role") else "")
+        + f" желает: {g['wish']}"
+        for g in guests_with_wish
+    )
+    plain_names = ", ".join(g.get("name", "") for g in guests_plain) or "(нет)"
     return (
         "Ты — автор песен. Напиши текст песни на русском под событие.\n"
         f"Событие: {payload.get('event','')}\n"
         f"Жанр: {payload.get('genre','')}\n"
         f"Тема/пожелание: {payload.get('theme','')}\n"
         f"Герои (вплети их черты в текст — сделай песню личной):\n{hero_lines}\n"
-        f"Гости (можно упомянуть): {guest_names}\n\n"
+        f"Гости с пожеланиями героям (осмысли даже корявые формулировки "
+        f"и тепло вплети в песню):\n{wish_lines or '- (нет)'}\n"
+        f"Гости для упоминания: {plain_names}\n\n"
         "Верни ЧИСТЫЙ читаемый текст песни: куплеты и припев обычными словами, "
         "разделённые пустыми строками. БЕЗ технических меток и структурных тегов. "
         "Только текст песни, без пояснений."
