@@ -2,19 +2,35 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { SongWizardProvider } from "@/state/SongWizardContext";
 import LyricsScreen from "./LyricsScreen";
 import * as api from "@/api/studio";
-import { vi, test, expect } from "vitest";
+import { vi, test, expect, beforeEach } from "vitest";
 
-test("генерит текст при входе и показывает его в редактируемом поле", async () => {
-  vi.spyOn(api, "createLyrics").mockResolvedValue({ draft_id: "d1", lyrics: "Анна, с днём рождения" });
+beforeEach(() => vi.restoreAllMocks());
+
+test("НЕ генерит текст при входе (без клика)", () => {
+  const spy = vi.spyOn(api, "createLyrics");
   render(<SongWizardProvider><LyricsScreen /></SongWizardProvider>);
-  await waitFor(() => expect(screen.getByDisplayValue(/Анна, с днём рождения/)).toBeInTheDocument());
-  const ta = screen.getByDisplayValue(/Анна/);
-  fireEvent.change(ta, { target: { value: "правка" } });
-  expect((ta as HTMLTextAreaElement).value).toBe("правка");
+  expect(spy).not.toHaveBeenCalled();
 });
 
-test("503 показывает ошибку и кнопку Повторить", async () => {
+test("своё поле текста — ввод сохраняется", () => {
+  render(<SongWizardProvider><LyricsScreen /></SongWizardProvider>);
+  const ta = screen.getByPlaceholderText(/свои стихи/i);
+  fireEvent.change(ta, { target: { value: "мои строки" } });
+  expect((ta as HTMLTextAreaElement).value).toBe("мои строки");
+});
+
+test("кнопка «Написать за меня» вызывает createLyrics и показывает текст", async () => {
+  vi.spyOn(api, "createLyrics").mockResolvedValue({
+    draft_id: "d1", lyrics: "Анна, с днём рождения", title: "Анна" });
+  render(<SongWizardProvider><LyricsScreen /></SongWizardProvider>);
+  fireEvent.click(screen.getByText(/Написать за меня/));
+  await waitFor(() => expect(
+    screen.getByDisplayValue(/Анна, с днём рождения/)).toBeInTheDocument());
+});
+
+test("503 показывает ошибку", async () => {
   vi.spyOn(api, "createLyrics").mockRejectedValue(new api.ApiError(503, "LLM down"));
   render(<SongWizardProvider><LyricsScreen /></SongWizardProvider>);
-  await waitFor(() => expect(screen.getByText(/Повторить/)).toBeInTheDocument());
+  fireEvent.click(screen.getByText(/Написать за меня/));
+  await waitFor(() => expect(screen.getByText(/LLM занят/)).toBeInTheDocument());
 });

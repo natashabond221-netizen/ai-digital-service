@@ -255,3 +255,180 @@ def test_lyrics_accepts_hero_and_guest_new_fields(client):
     assert d["heroes"][0]["phrase"] == "всё будет хорошо"
     assert d["guests"][0]["role"] == "друг"
     assert d["guests"][0]["wish"] == "счастья тебе"
+
+
+# --- Task 2: валидация вокала (enum) + feeling + model_validator герой|feeling ---
+
+
+def test_lyrics_in_rejects_no_heroes_no_feeling(client):
+    r = client.post("/studio/song/lyrics", json={
+        "event": "Свадьба", "genre": "pop", "heroes": [], "guests": [],
+        "theme": "", "mood": "", "about": "", "special": ""})
+    assert r.status_code == 422
+
+
+def test_lyrics_in_accepts_feeling_without_heroes(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "текст", "title": "Мой город"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "Своя песня", "genre": "pop", "heroes": [], "guests": [],
+            "mood": "радость", "about": "про город", "special": ""})
+    assert r.status_code == 200
+
+
+def test_lyrics_in_rejects_bad_vocal_gender(client):
+    r = client.post("/studio/song/lyrics", json={
+        "event": "Свадьба", "genre": "pop",
+        "heroes": [{"name": "Аня"}], "vocal_gender": "hacker"})
+    assert r.status_code == 422
+
+
+def test_lyrics_in_rejects_overlong_about(client):
+    r = client.post("/studio/song/lyrics", json={
+        "event": "Своя песня", "genre": "pop", "heroes": [],
+        "about": "x" * 501})
+    assert r.status_code == 422
+
+
+# --- Task 4: create_lyrics persist title/feeling/vocal + own_lyrics + фолбэк title ---
+
+
+def test_create_lyrics_persists_title(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "строка песни", "title": "Мой город"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "Своя песня", "genre": "pop", "heroes": [], "about": "город"})
+    assert r.status_code == 200
+    assert r.json()["title"] == "Мой город"
+    d = client.get(f"/studio/song/{r.json()['draft_id']}").json()
+    assert d["title"] == "Мой город"
+
+
+def test_create_lyrics_persists_feeling_and_vocal(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "x", "title": "T"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "Своя песня", "genre": "pop", "heroes": [],
+            "mood": "радость", "about": "город", "special": "снег",
+            "vocal_gender": "f", "vocal_timbre": "smooth"})
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    d = s.get(SongDraft, uuid.UUID(r.json()["draft_id"]))
+    assert d.mood == "радость" and d.about == "город" and d.special == "снег"
+    assert d.vocal_gender == "f" and d.vocal_timbre == "smooth"
+    s.close()
+
+
+def test_own_lyrics_creates_draft_without_llm(client):
+    called = {"n": 0}
+
+    async def _spy(payload, *, router):
+        called["n"] += 1
+        return {"lyrics": "LLM", "title": "LLM"}
+
+    with patch("backend.api.studio.song_lyrics_node", new=_spy):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "Свадьба", "genre": "pop", "heroes": [{"name": "Аня"}],
+            "own_lyrics": True, "lyrics": "Моя первая строка\nвторая строка"})
+    assert r.status_code == 200
+    assert called["n"] == 0                       # LLM НЕ звался
+    d = client.get(f"/studio/song/{r.json()['draft_id']}").json()
+    assert d["lyrics"] == "Моя первая строка\nвторая строка"
+    assert d["title"] == "Моя первая строка"      # фолбэк по первой строке
+
+
+def test_generate_sets_title_from_own_lyrics(client):
+    # draft без title → своя лирика в /generate → title по первой строке
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "x", "title": ""})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "ДР", "genre": "pop", "heroes": [{"name": "Аня"}]})
+    draft_id = r.json()["draft_id"]
+    with patch("backend.api.studio.run_song_job", new=AsyncMock(return_value=None)):
+        r2 = client.post(f"/studio/song/{draft_id}/generate",
+                         json={"lyrics": "Первая строка моей песни\nвторая"})
+    assert r2.status_code == 200
+    d = client.get(f"/studio/song/{draft_id}").json()
+    assert d["title"] == "Первая строка моей песни"
+
+
+# --- Task 7: идемпотентность /generate + get_draft track_path_2 ---
+
+
+def _make_draft_via_api(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "x", "title": "T"})):
+        r = client.post("/studio/song/lyrics", json={
+            "event": "ДР", "genre": "pop", "heroes": [{"name": "Аня"}]})
+    return r.json()["draft_id"]
+
+
+def test_generate_idempotent(client):
+    draft_id = _make_draft_via_api(client)
+    with patch("backend.api.studio.run_song_job", new=AsyncMock(return_value=None)):
+        r1 = client.post(f"/studio/song/{draft_id}/generate", json={})
+        r2 = client.post(f"/studio/song/{draft_id}/generate", json={})
+    assert r1.json()["job_id"] == r2.json()["job_id"]  # один job
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    jobs = s.query(SongJob).filter_by(draft_id=uuid.UUID(draft_id)).count()
+    assert jobs == 1
+    s.close()
+
+
+def test_get_draft_includes_track_path_2(client):
+    draft_id = _make_draft_via_api(client)
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    d = s.get(SongDraft, uuid.UUID(draft_id))
+    d.track_path_2 = "/media/song/2.mp3"
+    s.commit(); s.close()
+    body = client.get(f"/studio/song/{draft_id}").json()
+    assert body["track_path_2"] == "/media/song/2.mp3"
+
+
+# --- Task 8: GET /studio/songs — история (whitelist, лимит, uuid) ---
+
+
+def _insert_draft(client, **kw):
+    """Создаёт SongDraft напрямую в БД client-а, возвращает id."""
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    d = SongDraft(event=kw.get("event", "ДР"), genre=kw.get("genre", "pop"),
+                  heroes=kw.get("heroes", []), guests=kw.get("guests", []),
+                  title=kw.get("title"), lyrics=kw.get("lyrics"))
+    s.add(d); s.commit()
+    did = str(d.id)
+    s.close()
+    return did
+
+
+def test_songs_whitelist_no_pii(client):
+    did = _insert_draft(client, title="T",
+                        heroes=[{"name": "Аня"}], guests=[{"name": "Гость"}],
+                        lyrics="секретный текст")
+    body = client.get(f"/studio/songs?ids={did}").json()
+    assert len(body) == 1
+    assert body[0]["title"] == "T"
+    assert "heroes" not in body[0]
+    assert "guests" not in body[0]
+    assert "lyrics" not in body[0]
+
+
+def test_songs_limit_50(client):
+    ids = ",".join(str(uuid.uuid4()) for _ in range(51))
+    r = client.get(f"/studio/songs?ids={ids}")
+    assert r.status_code == 400
+
+
+def test_songs_skips_bad_uuid(client):
+    did = _insert_draft(client)
+    r = client.get(f"/studio/songs?ids=not-a-uuid,{did}")
+    assert r.status_code == 200
+    assert len(r.json()) == 1
+
+
+def test_songs_empty_ids(client):
+    r = client.get("/studio/songs?ids=")
+    assert r.status_code == 200
+    assert r.json() == []

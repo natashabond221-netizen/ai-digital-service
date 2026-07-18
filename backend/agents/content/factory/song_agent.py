@@ -1,28 +1,73 @@
 """LangGraph-узел генерации текста песни через LLM-роутер фабрики."""
 from __future__ import annotations
 
+import re
+
 from loguru import logger
 
 from backend.agents.content.factory.song_prompts import build_song_prompt
 
+_STRUCTURAL = re.compile(
+    r"^\s*(\[.*\]|куплет|припев|verse|chorus|intro|outro|bridge)", re.I)
 
-async def song_lyrics_node(payload: dict, *, router) -> dict:
-    """Генерит ЧИСТЫЙ текст песни (без Suno-тегов) из данных события.
+
+def fallback_title(lyrics: str) -> str:
+    """Название из первой содержательной строки текста (≤60 симв.).
+
+    Пропускает пустые строки и структурные метки ([Verse], «Куплет 1» и т.п.).
 
     Args:
-        payload: {event, heroes, guests, theme, genre}.
+        lyrics: текст песни (чистый или с тегами).
+
+    Returns:
+        Первая содержательная строка (обрезана до 60 симв.) или "".
+    """
+    for line in (lyrics or "").splitlines():
+        s = line.strip().rstrip(":")
+        if s and not _STRUCTURAL.match(s):
+            return s[:60]
+    return ""
+
+
+def _split_title(raw: str) -> tuple[str, str]:
+    """Разбирает ответ LLM 'TITLE: ...\\n---\\n<текст>' → (title, lyrics).
+
+    Args:
+        raw: сырой ответ LLM.
+
+    Returns:
+        Кортеж (title, lyrics); title ≤60 симв., фолбэк по первой строке.
+    """
+    text = (raw or "").strip()
+    title = ""
+    if text.upper().startswith("TITLE:"):
+        head, _, rest = text.partition("---")
+        title = head.split(":", 1)[1].strip()[:60]
+        text = rest.strip()
+    if not title:
+        title = fallback_title(text)
+    return title, text
+
+
+async def song_lyrics_node(payload: dict, *, router) -> dict:
+    """Генерит ЧИСТЫЙ текст песни (без Suno-тегов) + название из данных события.
+
+    Args:
+        payload: {event, heroes, guests, theme, genre, mood, about, special}.
         router: LLM-роутер фабрики (как в generate_text_node).
 
     Returns:
-        {"lyrics": str} — чистый текст песни (теги ставит song_tagger_node).
+        {"lyrics": str, "title": str} — чистый текст (теги ставит
+        song_tagger_node) и короткое название (LLM или фолбэк).
 
     Raises:
         LLMChainExhaustedError: LLM недоступен (пробрасывается наверх).
     """
     prompt = build_song_prompt(payload)
     logger.info("song_agent: генерю текст, жанр={}", payload.get("genre"))
-    text = await router.acomplete(
+    raw = await router.acomplete(
         prompt=prompt, system_prompt="Ты — профессиональный автор песен.",
         task_type="content", raise_on_exhausted=True,
     )
-    return {"lyrics": (text or "").strip()}
+    title, lyrics = _split_title(raw or "")
+    return {"lyrics": lyrics, "title": title}

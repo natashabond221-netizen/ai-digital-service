@@ -2,13 +2,23 @@ import asyncio
 from unittest.mock import AsyncMock
 
 from backend.agents.content.factory.song_prompts import build_song_prompt
-from backend.agents.content.factory.song_agent import song_lyrics_node
+from backend.agents.content.factory.song_agent import fallback_title, song_lyrics_node
 from backend.agents.content.factory import media_config as mc
 
 
 def test_genre_styles_cover_all_genres():
     for g in ("club", "rap", "rnb", "rock", "pop", "chanson"):
         assert g in mc.GENRE_STYLES and mc.GENRE_STYLES[g]
+
+
+def test_genre_styles_cover_new_genres():
+    # L5: id жанров фронта (GenreTiles.tsx) обязаны совпасть с ключами GENRE_STYLES,
+    # иначе тихий фолбэк в pop. Список должен побуквенно совпадать с фронтом.
+    expected = {"club", "rap", "rnb", "rock", "pop", "chanson",
+                "techno", "trance", "house", "jazz", "lofi", "phonk"}
+    assert expected.issubset(mc.GENRE_STYLES.keys())
+    for g in expected:
+        assert mc.GENRE_STYLES[g]
 
 
 def test_build_song_prompt_includes_hero_fields_and_asks_clean_text():
@@ -55,3 +65,40 @@ def test_song_lyrics_node_returns_lyrics():
                "guests": [], "theme": "счастья", "genre": "pop"}
     out = asyncio.run(song_lyrics_node(payload, router=fake_router))
     assert "lyrics" in out and out["lyrics"]
+
+
+# --- Task 3: title от LLM + фолбэк + ветка feeling ---
+
+
+def test_fallback_title_skips_structural_lines():
+    txt = "[Intro]\n\nКуплет 1:\nГород мой любимый\nещё строка"
+    assert fallback_title(txt) == "Город мой любимый"
+
+
+def test_fallback_title_truncates():
+    assert len(fallback_title("а" * 200)) <= 60
+
+
+def test_fallback_title_empty():
+    assert fallback_title("") == ""
+
+
+def test_song_lyrics_node_returns_title():
+    fake_router = AsyncMock()
+    fake_router.acomplete = AsyncMock(
+        return_value="TITLE: Мой город\n---\nГород мой любимый\nсветит для меня")
+    out = asyncio.run(song_lyrics_node(
+        {"event": "Своя песня", "genre": "pop", "heroes": [],
+         "mood": "радость", "about": "про город"}, router=fake_router))
+    assert out["title"] == "Мой город"
+    assert "Город мой" in out["lyrics"]
+
+
+def test_build_song_prompt_feeling_branch_without_heroes():
+    payload = {"event": "Своя песня", "genre": "pop", "heroes": [], "guests": [],
+               "mood": "ностальгия", "about": "про мой двор", "special": "первый снег"}
+    prompt = build_song_prompt(payload)
+    assert "ностальгия" in prompt
+    assert "про мой двор" in prompt
+    assert "первый снег" in prompt
+    assert "TITLE:" in prompt

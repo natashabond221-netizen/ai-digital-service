@@ -5,18 +5,22 @@ import asyncio
 import json
 import subprocess
 import uuid
+from datetime import datetime
 from pathlib import Path
+
+from typing import Literal
 
 from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
                      UploadFile)
 from fastapi.responses import StreamingResponse
 from loguru import logger
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.agents.content.factory import media_config as cfg
-from backend.agents.content.factory.song_agent import song_lyrics_node
+from backend.agents.content.factory.song_agent import (
+    fallback_title, song_lyrics_node)
 from backend.agents.content.factory.song_job import create_song_job, run_song_job
 from backend.agents.content.factory.stt_client import transcribe
 from backend.core.llm_router import LLMChainExhaustedError, router as default_router
@@ -53,24 +57,33 @@ class Guest(BaseModel):
 
 
 class LyricsIn(BaseModel):
-    event: str = Field(min_length=1)
-    heroes: list[Hero] = Field(min_length=1)
+    event: str = Field(min_length=1, max_length=64)
+    heroes: list[Hero] = []
     guests: list[Guest] = []
-    theme: str = ""
+    theme: str = Field(default="", max_length=500)
     theme_audio_path: str | None = None
-    genre: str = Field(min_length=1)
+    genre: str = Field(min_length=1, max_length=32)
+    mood: str = Field(default="", max_length=500)
+    about: str = Field(default="", max_length=500)
+    special: str = Field(default="", max_length=500)
+    vocal_gender: Literal["m", "f", "mixed"] | None = None
+    vocal_timbre: Literal["normal", "deep", "raspy", "smooth"] | None = None
+    own_lyrics: bool = False                       # свой текст без обращения к LLM
+    lyrics: str = Field(default="", max_length=5000)  # текст при own_lyrics
 
-    @field_validator("heroes")
-    @classmethod
-    def _heroes_named(cls, v: list[Hero]) -> list[Hero]:
-        if not any(h.name.strip() for h in v):
-            raise ValueError("хотя бы один герой с непустым именем")
-        return v
+    @model_validator(mode="after")
+    def _heroes_or_feeling(self) -> "LyricsIn":
+        has_hero = any(h.name.strip() for h in self.heroes)
+        has_feeling = bool(self.mood.strip() or self.about.strip())
+        if not has_hero and not has_feeling:
+            raise ValueError("нужен герой с именем или заполненное поле о чём песня")
+        return self
 
 
 class LyricsOut(BaseModel):
     draft_id: str
     lyrics: str
+    title: str
 
 
 @router.post("/song/lyrics", response_model=LyricsOut)
@@ -87,21 +100,32 @@ async def create_lyrics(body: LyricsIn, db: Session = Depends(get_db)) -> Lyrics
     Raises:
         HTTPException: 503, если LLM-цепочка исчерпана.
     """
-    payload = body.model_dump()
-    try:
-        out = await song_lyrics_node(payload, router=default_router)
-    except LLMChainExhaustedError as e:
-        logger.warning("studio lyrics LLM down: {}", e)
-        raise HTTPException(status_code=503, detail="LLM недоступен, попробуйте позже")
+    if body.own_lyrics:
+        # Человек вставил свой текст — LLM не зовём, название по первой строке.
+        lyrics = body.lyrics
+        title = fallback_title(lyrics) or None
+    else:
+        payload = body.model_dump()
+        try:
+            out = await song_lyrics_node(payload, router=default_router)
+        except LLMChainExhaustedError as e:
+            logger.warning("studio lyrics LLM down: {}", e)
+            raise HTTPException(status_code=503,
+                                detail="LLM недоступен, попробуйте позже")
+        lyrics = out["lyrics"]
+        title = out.get("title") or None
     draft = SongDraft(
         event=body.event, genre=body.genre, theme=body.theme,
         theme_audio_path=body.theme_audio_path,
         heroes=[h.model_dump() for h in body.heroes],
         guests=[g.model_dump() for g in body.guests],
-        lyrics=out["lyrics"])
+        lyrics=lyrics, title=title,
+        mood=body.mood or None, about=body.about or None,
+        special=body.special or None,
+        vocal_gender=body.vocal_gender, vocal_timbre=body.vocal_timbre)
     db.add(draft)
     db.commit()
-    return LyricsOut(draft_id=str(draft.id), lyrics=out["lyrics"])
+    return LyricsOut(draft_id=str(draft.id), lyrics=lyrics, title=title or "")
 
 
 class GenerateIn(BaseModel):
@@ -135,7 +159,16 @@ async def generate_track(draft_id: str, body: GenerateIn,
         raise HTTPException(status_code=404, detail="Черновик не найден")
     if body.lyrics is not None:
         draft.lyrics = body.lyrics
+        if not draft.title:
+            draft.title = fallback_title(body.lyrics) or draft.event
         db.commit()
+    # Идемпотентность: живой/успешный job для draft — не платим за Suno второй раз.
+    existing = db.execute(
+        select(SongJob).where(SongJob.draft_id == did)
+        .where(SongJob.status.in_(("running", "done")))
+        .order_by(SongJob.started_at.desc())).scalars().first()
+    if existing is not None:
+        return {"job_id": str(existing.id)}
     job_id = create_song_job(draft_id)
     bg.add_task(run_song_job, job_id, draft_id)
     return {"job_id": job_id}
@@ -164,8 +197,54 @@ async def get_draft(draft_id: str, db: Session = Depends(get_db)) -> dict:
         raise HTTPException(status_code=404, detail="Черновик не найден")
     return {"draft_id": str(d.id), "event": d.event, "genre": d.genre,
             "theme": d.theme, "theme_audio_path": d.theme_audio_path,
-            "heroes": d.heroes, "guests": d.guests,
-            "lyrics": d.lyrics, "track_path": d.track_path, "status": d.status}
+            "heroes": d.heroes, "guests": d.guests, "title": d.title,
+            "lyrics": d.lyrics, "track_path": d.track_path,
+            "track_path_2": d.track_path_2, "status": d.status}
+
+
+class SongCard(BaseModel):
+    draft_id: str
+    title: str | None
+    event: str
+    genre: str
+    created_at: datetime
+    track_path: str | None
+    track_path_2: str | None
+    status: str
+
+
+@router.get("/songs", response_model=list[SongCard])
+async def list_songs(ids: str = "", db: Session = Depends(get_db)) -> list[SongCard]:
+    """История песен по списку ID (whitelist полей, без ПДн гостей).
+
+    Args:
+        ids: CSV UUID (макс. 50). Битые/несуществующие ID молча отбрасываются.
+        db: сессия БД.
+
+    Returns:
+        Список карточек песен (без heroes/guests/lyrics — security-boundary).
+
+    Raises:
+        HTTPException: 400 если > 50 ID.
+    """
+    raw = [x for x in ids.split(",") if x.strip()]
+    if len(raw) > 50:
+        raise HTTPException(status_code=400, detail="слишком много ID (макс. 50)")
+    valid: list[uuid.UUID] = []
+    for x in raw:
+        try:
+            valid.append(uuid.UUID(x.strip()))
+        except ValueError:
+            continue
+    if not valid:
+        return []
+    rows = db.execute(
+        select(SongDraft).where(SongDraft.id.in_(valid))
+        .order_by(SongDraft.created_at.desc())).scalars().all()
+    return [SongCard(
+        draft_id=str(d.id), title=d.title, event=d.event, genre=d.genre,
+        created_at=d.created_at, track_path=d.track_path,
+        track_path_2=d.track_path_2, status=d.status) for d in rows]
 
 
 @router.get("/song/{draft_id}/events")

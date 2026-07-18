@@ -96,8 +96,8 @@ OPENROUTER_VOICE_RETRY_DELAY = 3             # сек между попытка�
 NARRATOR_VOICE_ID = os.environ.get("NARRATOR_VOICE_ID", "Laura")
 
 # Suno: ОТДЕЛЬНЫЙ эндпоинт /api/v1/generate (НЕ jobs/createTask), нужен callBackUrl
-# (см. media_clients.generate_music_suno). model=V4, результат в sunoData[].audioUrl.
-SUNO_MODEL = "V4"
+# (см. media_clients.generate_music_suno). Результат в sunoData[].audioUrl.
+SUNO_MODEL = "V5"   # было V4 (устарел: лимит style 200). V5 — лимит style 1000, лучший вокал.
 SUNO_CALLBACK_URL = "https://api.aidigitalservice.ru/webhooks/suno-noop"  # заглушка (реальный вебхук не нужен, тянем polling'ом)
 
 # Скачивание с CDN KIE (aiquickdraw/redpandaai) требует User-Agent, иначе 403
@@ -129,6 +129,22 @@ GENRE_STYLES: dict[str, str] = {
     "chanson": "russian chanson, acoustic guitar, heartfelt, russian vocals",
 }
 GENRE_STYLE_FALLBACK = "pop, upbeat, russian vocals"
+
+# Расширение жанров (свободные style-теги, англ.). Ключи = id GenreTiles на фронте.
+GENRE_STYLES.update({
+    "techno": "techno, four-on-the-floor, driving, hypnotic, russian vocals",
+    "trance": "trance, uplifting, euphoric, arpeggio, russian vocals",
+    "house":  "house, groovy, deep, danceable, russian vocals",
+    "jazz":   "jazz, smooth, swing, saxophone, russian vocals",
+    "lofi":   "lo-fi, chill, mellow, vinyl crackle, russian vocals",
+    "phonk":  "phonk, dark, memphis, distorted 808, russian vocals",
+})
+
+# Тембр (из UI) → доп-тег в style. normal → без тега.
+VOCAL_TIMBRE_TAGS = {"deep": "deep bass vocals", "raspy": "raspy vocals",
+                     "smooth": "smooth vocals"}
+# Смешанный вокал → дуэт-тег (vocalGender-поле не шлём).
+VOCAL_MIXED_TAG = "duet, male and female vocals"
 
 # Куда складывать сгенерированные ассеты
 MEDIA_DIR = Path(__file__).resolve().parents[4] / "media" / "factory"

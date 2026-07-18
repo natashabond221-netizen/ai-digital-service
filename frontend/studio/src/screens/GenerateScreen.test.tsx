@@ -5,27 +5,83 @@ import GenerateScreen from "./GenerateScreen";
 import * as api from "@/api/studio";
 import { vi, test, expect } from "vitest";
 
-function Seed({ children }: { children: ReactNode }) {
+function Seed({ children, draftId = "d1", lyrics = "текст" }: {
+  children: ReactNode; draftId?: string; lyrics?: string;
+}) {
   const { setField } = useSongWizard();
-  // засев через useEffect, а не во время рендера (иначе setState-в-рендере + гонки)
-  useEffect(() => { setField("draftId", "d1"); setField("lyrics", "текст"); }, []);
+  useEffect(() => { if (draftId) setField("draftId", draftId); setField("lyrics", lyrics); }, []);
   return <>{children}</>;
 }
 
-test("стадия suno показывается, на done появляется плеер", async () => {
-  vi.spyOn(api, "generateTrack").mockResolvedValue({ job_id: "j1" });
-  vi.spyOn(api, "getDraft").mockResolvedValue({
+function draftFixture(over: Partial<api.Draft> = {}): api.Draft {
+  return {
     draft_id: "d1", event: "ДР", genre: "pop", theme: "", heroes: [], guests: [],
-    lyrics: "текст", track_path: "/data/app/media/factory/song/a.mp3", status: "draft",
-  } as api.Draft);
-  let cb: ((e: api.SseEvent) => void) | null = null;
-  const streamSpy = vi.spyOn(api, "streamEvents").mockImplementation((_id, onEvent) => { cb = onEvent; return () => {}; });
+    lyrics: "текст", title: "Моя песня",
+    track_path: "/data/app/media/factory/song/a.mp3", track_path_2: null,
+    status: "draft", ...over,
+  } as api.Draft;
+}
 
+test("на done появляется плеер (один трек)", async () => {
+  vi.spyOn(api, "generateTrack").mockResolvedValue({ job_id: "j1" });
+  vi.spyOn(api, "getDraft").mockResolvedValue(draftFixture());
+  let cb: ((e: api.SseEvent) => void) | null = null;
+  const streamSpy = vi.spyOn(api, "streamEvents").mockImplementation((_id, on) => { cb = on; return () => {}; });
   render(<SongWizardProvider><Seed><GenerateScreen /></Seed></SongWizardProvider>);
-  // дождаться, пока effect дойдёт до streamEvents (после await generateTrack) и назначит cb
   await waitFor(() => expect(streamSpy).toHaveBeenCalled());
-  await act(async () => { cb!({ stage: "suno", status: "running" }); });
-  await waitFor(() => expect(screen.getByText(/Генерируем трек/)).toBeInTheDocument());
   await act(async () => { cb!({ stage: "done", status: "done" }); });
-  await waitFor(() => expect(screen.getByText(/Скачать mp3/)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("heading", { name: /Моя песня/ })).toBeInTheDocument());
+  expect(screen.getAllByText(/Скачать/).length).toBe(1);
+});
+
+test("два трека → два плеера", async () => {
+  vi.spyOn(api, "generateTrack").mockResolvedValue({ job_id: "j1" });
+  vi.spyOn(api, "getDraft").mockResolvedValue(
+    draftFixture({ track_path_2: "/data/app/media/factory/song/b.mp3" }));
+  let cb: ((e: api.SseEvent) => void) | null = null;
+  vi.spyOn(api, "streamEvents").mockImplementation((_id, on) => { cb = on; return () => {}; });
+  const { container } = render(<SongWizardProvider><Seed><GenerateScreen /></Seed></SongWizardProvider>);
+  await waitFor(() => expect(api.streamEvents).toHaveBeenCalled());
+  await act(async () => { cb!({ stage: "done", status: "done" }); });
+  await waitFor(() => expect(screen.getByText(/Вариант 1/)).toBeInTheDocument());
+  expect(screen.getByText(/Вариант 2/)).toBeInTheDocument();
+  expect(container.querySelectorAll("audio").length).toBe(2);
+});
+
+test("mediaUrl без /media → пустая строка (SEC-M1)", () => {
+  expect(api.mediaUrl("/data/secret/x.mp3")).toBe("");
+  expect(api.mediaUrl(null)).toBe("");
+  expect(api.mediaUrl("/data/app/media/factory/song/a.mp3")).toBe("/media/factory/song/a.mp3");
+});
+
+test("«Новая песня» сбрасывает контекст", async () => {
+  vi.spyOn(api, "generateTrack").mockResolvedValue({ job_id: "j1" });
+  vi.spyOn(api, "getDraft").mockResolvedValue(draftFixture());
+  let cb: ((e: api.SseEvent) => void) | null = null;
+  vi.spyOn(api, "streamEvents").mockImplementation((_id, on) => { cb = on; return () => {}; });
+
+  let eventId = "sentinel";
+  function ReadEvent() { const { data } = useSongWizard(); eventId = data.eventId; return null; }
+
+  render(<SongWizardProvider><Seed><GenerateScreen /></Seed><ReadEvent /></SongWizardProvider>);
+  await waitFor(() => expect(api.streamEvents).toHaveBeenCalled());
+  await act(async () => { cb!({ stage: "done", status: "done" }); });
+  await waitFor(() => expect(screen.getByText(/Новая песня/)).toBeInTheDocument());
+  await act(async () => { screen.getByText(/Новая песня/).click(); });
+  expect(eventId).toBe("");   // INITIAL.eventId
+});
+
+test("свой текст без draftId → createLyrics(own_lyrics) перед генерацией", async () => {
+  const createSpy = vi.spyOn(api, "createLyrics").mockResolvedValue({
+    draft_id: "d-own", lyrics: "мой текст", title: "Мой текст" });
+  vi.spyOn(api, "generateTrack").mockResolvedValue({ job_id: "j1" });
+  vi.spyOn(api, "getDraft").mockResolvedValue(draftFixture());
+  vi.spyOn(api, "streamEvents").mockImplementation(() => () => {});
+  render(
+    <SongWizardProvider>
+      <Seed draftId="" lyrics="мой текст"><GenerateScreen /></Seed>
+    </SongWizardProvider>);
+  await waitFor(() => expect(createSpy).toHaveBeenCalled());
+  expect(createSpy.mock.calls[0][0].own_lyrics).toBe(true);
+  expect(createSpy.mock.calls[0][0].lyrics).toBe("мой текст");
 });

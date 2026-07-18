@@ -1,0 +1,25 @@
+import { render, screen, fireEvent } from "@testing-library/react";
+import { SongWizardProvider, useSongWizard } from "@/state/SongWizardContext";
+import FeelingScreen from "./FeelingScreen";
+import { test, expect } from "vitest";
+
+function Probe() {
+  const { data } = useSongWizard();
+  return <div data-testid="about">{data.about}</div>;
+}
+
+test("три поля feeling; ввод в «О чём песня» пишет data.about", () => {
+  render(
+    <SongWizardProvider>
+      <FeelingScreen />
+      <Probe />
+    </SongWizardProvider>,
+  );
+  expect(screen.getByText("Настроение")).toBeTruthy();
+  expect(screen.getByText("О чём песня")).toBeTruthy();      // label (h2 — «О чём песня?»)
+  expect(screen.getByText(/Что было особенного/)).toBeTruthy();
+
+  const about = screen.getByPlaceholderText(/про любимый город/);
+  fireEvent.change(about, { target: { value: "про осень" } });
+  expect(screen.getByTestId("about").textContent).toBe("про осень");
+});

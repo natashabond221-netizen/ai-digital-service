@@ -4,14 +4,18 @@ import { WizardShell } from "@/components/WizardShell";
 import EventScreen from "@/screens/EventScreen";
 import HeroesScreen from "@/screens/HeroesScreen";
 import GuestsScreen from "@/screens/GuestsScreen";
+import FeelingScreen from "@/screens/FeelingScreen";
 import ThemeGenreScreen from "@/screens/ThemeGenreScreen";
 import LyricsScreen from "@/screens/LyricsScreen";
 import GenerateScreen from "@/screens/GenerateScreen";
+import HistoryScreen from "@/screens/HistoryScreen";
+import { Button } from "@/components/ui/button";
 import * as studioApi from "@/api/studio";
 
 function Wizard() {
-  const { step, setStep, canProceed, setField } = useSongWizard();
+  const { step, setStep, canProceed, setField, route } = useSongWizard();
   const [ready, setReady] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
 
   useEffect(() => {
     const m = window.location.pathname.match(/^\/song\/([^/]+)$/);
@@ -21,7 +25,8 @@ function Wizard() {
         const d = await studioApi.getDraft(m[1]);
         setField("draftId", d.draft_id);
         setField("lyrics", d.lyrics ?? undefined);
-        setStep(6); // GenerateScreen сам покажет плеер (track_path) или переподключит SSE
+        // deep-link ведёт на экран generate (последний шаг маршрута), не на жёсткий номер
+        setStep(route.indexOf("generate") + 1);
       } catch { /* невалидная ссылка → обычный wizard */ }
       finally { setReady(true); }
     })();
@@ -30,16 +35,27 @@ function Wizard() {
 
   if (!ready) return <div className="text-center py-10 text-muted">Загрузка…</div>;
 
+  if (showHistory) return (
+    <div className="max-w-2xl mx-auto p-4 sm:p-6 space-y-4">
+      <Button variant="ghost" onClick={() => setShowHistory(false)}>← Назад</Button>
+      <HistoryScreen />
+    </div>
+  );
+
+  const current = route[step - 1];
+
   return (
-    <WizardShell step={step} totalSteps={6}
+    <WizardShell step={step} totalSteps={route.length}
       onBack={step > 1 ? () => setStep(step - 1) : undefined}
-      onNext={() => setStep(step + 1)} canNext={canProceed(step)}>
-      {step === 1 && <EventScreen />}
-      {step === 2 && <HeroesScreen />}
-      {step === 3 && <GuestsScreen />}
-      {step === 4 && <ThemeGenreScreen />}
-      {step === 5 && <LyricsScreen />}
-      {step === 6 && <GenerateScreen />}
+      onNext={() => setStep(step + 1)} canNext={canProceed(current)}
+      onHistory={() => setShowHistory(true)}>
+      {current === "event" && <EventScreen />}
+      {current === "heroes" && <HeroesScreen />}
+      {current === "guests" && <GuestsScreen />}
+      {current === "feeling" && <FeelingScreen />}
+      {current === "theme" && <ThemeGenreScreen />}
+      {current === "lyrics" && <LyricsScreen />}
+      {current === "generate" && <GenerateScreen />}
     </WizardShell>
   );
 }

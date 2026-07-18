@@ -2,34 +2,59 @@ import { useEffect, useState, useRef } from "react";
 import { useSongWizard } from "@/state/SongWizardContext";
 import * as studioApi from "@/api/studio";
 import type { SseEvent } from "@/api/studio";
+import { rememberSong } from "@/lib/history";
 import { Button } from "@/components/ui/button";
 
 const STAGE_LABEL: Record<string, string> = {
   queued: "В очереди…", tagging: "Расставляем акценты…",
   suno: "Генерируем трек…", download: "Скачиваем аудио…",
 };
+const STAGE_ORDER = ["queued", "tagging", "suno", "download"];
 
 export default function GenerateScreen() {
-  const { data } = useSongWizard();
+  const { data, setField, reset } = useSongWizard();
   const [stage, setStage] = useState("queued");
   const [failed, setFailed] = useState(false);
   const [trackPath, setTrackPath] = useState<string | null>(null);
+  const [trackPath2, setTrackPath2] = useState<string | null>(null);
   const started = useRef(false);
   const closeRef = useRef<null | (() => void)>(null);
 
   useEffect(() => {
-    if (started.current || !data.draftId) return;
+    if (started.current) return;
+    // draftId есть → LLM-текст готов; нет, но lyrics есть → свой текст без draft.
+    if (!data.draftId && !data.lyrics) return;
     started.current = true;
     void (async () => {
-      await studioApi.generateTrack(data.draftId!, data.lyrics);
-      closeRef.current = studioApi.streamEvents(data.draftId!, async (e: SseEvent) => {
+      let draftId = data.draftId;
+      if (!draftId) {
+        // свой текст без клика «Написать за меня» — создаём draft без LLM.
+        const out = await studioApi.createLyrics({
+          event: data.event, heroes: data.heroes, guests: data.guests,
+          theme: data.theme, genre: data.genre,
+          mood: data.mood, about: data.about, special: data.special,
+          vocal_gender: data.vocalGender || null, vocal_timbre: data.vocalTimbre,
+          own_lyrics: true, lyrics: data.lyrics,
+        });
+        draftId = out.draft_id;
+        setField("draftId", draftId);
+        setField("title", out.title);
+      }
+      await studioApi.generateTrack(draftId, data.lyrics);
+      closeRef.current = studioApi.streamEvents(draftId, async (e: SseEvent) => {
         setStage(e.stage);
-        if (e.status === "done") { const d = await studioApi.getDraft(data.draftId!); setTrackPath(d.track_path); closeRef.current?.(); }
-        else if (e.status === "failed") { setFailed(true); closeRef.current?.(); }
+        if (e.status === "done") {
+          const d = await studioApi.getDraft(draftId);
+          setTrackPath(d.track_path);
+          setTrackPath2(d.track_path_2 ?? null);
+          if (d.title) setField("title", d.title);   // актуальное имя из draft (в т.ч. deep-link)
+          rememberSong(draftId);                      // ID в историю браузера
+          closeRef.current?.();
+        } else if (e.status === "failed") { setFailed(true); closeRef.current?.(); }
       });
     })();
-    // cleanup: иначе EventSource течёт и setState летит на размонтированном компоненте
     return () => closeRef.current?.();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.draftId, data.lyrics]);
 
   if (failed) return (
@@ -41,19 +66,30 @@ export default function GenerateScreen() {
 
   if (trackPath) return (
     <div className="space-y-4">
-      <h2 className="font-display text-xl">Ваша песня готова 🎉</h2>
-      <audio controls src={studioApi.mediaUrl(trackPath)} className="w-full" />
-      <div className="flex flex-col sm:flex-row gap-2">
-        <a href={studioApi.mediaUrl(trackPath)} download><Button variant="ghost" className="w-full">⬇ Скачать mp3</Button></a>
-        <Button disabled className="opacity-60">🎬 Записать клип (скоро)</Button>
+      <h2 className="font-display text-xl">{data.title || "Ваша песня готова"} 🎉</h2>
+      <div className="space-y-2">
+        <p className="text-sm text-muted">Вариант 1</p>
+        <audio controls src={studioApi.mediaUrl(trackPath)} className="w-full" />
+        <a href={studioApi.mediaUrl(trackPath)} download><Button variant="ghost" className="w-full">⬇ Скачать вариант 1</Button></a>
       </div>
-      <a href={`/song/${data.draftId}`} className="block text-center text-violet-2 underline underline-offset-4">🎵 Ваша песня готова — вернуться по ссылке</a>
+      {trackPath2 && (
+        <div className="space-y-2">
+          <p className="text-sm text-muted">Вариант 2</p>
+          <audio controls src={studioApi.mediaUrl(trackPath2)} className="w-full" />
+          <a href={studioApi.mediaUrl(trackPath2)} download><Button variant="ghost" className="w-full">⬇ Скачать вариант 2</Button></a>
+        </div>
+      )}
+      <Button onClick={() => { reset(); history.replaceState(null, "", "/"); }} className="w-full">➕ Новая песня</Button>
     </div>
   );
 
+  const pct = Math.round(((STAGE_ORDER.indexOf(stage) + 1) / STAGE_ORDER.length) * 100);
   return (
-    <div className="text-center py-8">
-      <p className="font-display text-lg mb-2">{STAGE_LABEL[stage] ?? "Создаём песню…"}</p>
+    <div className="text-center py-8 space-y-4">
+      <p className="font-display text-lg">{STAGE_LABEL[stage] ?? "Создаём песню…"}</p>
+      <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+        <div className="h-full bg-violet transition-all duration-700 animate-pulse" style={{ width: `${pct}%` }} />
+      </div>
       <p className="text-muted text-sm">Обычно 1–3 минуты. Можно закрыть — вернётесь по ссылке.</p>
     </div>
   );

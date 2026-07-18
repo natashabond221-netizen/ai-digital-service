@@ -9,3 +9,8 @@ test("клик по событию выбирает его", () => {
   fireEvent.click(tile);
   expect(tile.closest("[data-selected]")?.getAttribute("data-selected")).toBe("true");
 });
+
+test("ветка души переименована в «Что у тебя на душе?»", () => {
+  render(<SongWizardProvider><EventScreen /></SongWizardProvider>);
+  expect(screen.getByText(/Что у тебя на душе/)).toBeTruthy();
+});
