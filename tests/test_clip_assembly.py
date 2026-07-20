@@ -1,0 +1,90 @@
+"""Сборка клипа и доставка ссылки. ffmpeg и сеть не вызываются."""
+import asyncio
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from backend.agents.content.factory import clip_pipeline as cp
+from backend.agents.content.factory.clip_pipeline import song_to_script
+
+SCRIPT = song_to_script("[verse]\nСтрока раз\nСтрока два\n",
+                        title="Тест", event="юбилей")
+
+
+def test_build_frames_passes_hero_photo():
+    """Фото героя уходит в каждый кадр — иначе лицо потеряется."""
+    seen = []
+
+    async def fake_frame(client, prompt, niche, index, *, ref_path=None, **kw):
+        seen.append(ref_path)
+        return f"/media/clip/frame_{index}.png"
+
+    with patch.object(cp, "_silent_start_frame", new=fake_frame), \
+         patch.object(cp, "upload_file",
+                      new=AsyncMock(side_effect=lambda p: f"http://x/{p[-5:]}")), \
+         patch.object(cp, "KieClient", lambda: object()):
+        frames = asyncio.run(cp.build_frames(SCRIPT, photo_path="/m/hero.jpg"))
+
+    assert len(frames) == 2
+    assert seen == ["/m/hero.jpg", "/m/hero.jpg"]
+    assert frames[0]["frame_url"].startswith("http://")
+
+
+def test_assemble_clip_runs_ffmpeg_and_returns_path():
+    """Счастливый путь: ffmpeg вызван, вернулся путь к mp4."""
+    ran = []
+    videos = [{"index": 0, "path": "http://v/0.mp4", "status": "done"},
+              {"index": 1, "path": "http://v/1.mp4", "status": "done"}]
+
+    with patch.object(cp, "_run_ffmpeg", new=lambda cmd: ran.append(cmd)), \
+         patch.object(cp, "_download",
+                      new=AsyncMock(side_effect=lambda u, d: d)):
+        path = asyncio.run(cp.assemble_clip(videos, music_path="/m/song.mp3",
+                                            script=SCRIPT, job_id="job-1"))
+
+    assert path.endswith(".mp4")
+    assert ran, "ffmpeg должен быть вызван"
+
+
+def test_assemble_refuses_when_nothing_survived():
+    """Пустой вход — честная ошибка, а не пустой файл."""
+    with pytest.raises(ValueError, match="ни одной сцены"):
+        asyncio.run(cp.assemble_clip([], music_path="/m/song.mp3",
+                                     script=SCRIPT, job_id="job-1"))
+
+
+def test_still_scene_converted_to_video():
+    """Заглушка-PNG превращается в видеофрагмент, а не идёт в склейку как есть.
+
+    Без этого ffmpeg получит картинку там, где ждёт видео, и клип
+    развалится именно в тот момент, когда одна сцена не сгенерилась.
+    """
+    ran = []
+    videos = [{"index": 0, "path": "http://v/0.mp4", "status": "done"},
+              {"index": 1, "path": "/m/frame_1.png", "status": "still"}]
+
+    with patch.object(cp, "_run_ffmpeg", new=lambda cmd: ran.append(cmd)), \
+         patch.object(cp, "_download",
+                      new=AsyncMock(side_effect=lambda u, d: d)):
+        asyncio.run(cp.assemble_clip(videos, music_path="/m/song.mp3",
+                                     script=SCRIPT, job_id="job-1"))
+
+    flat = [" ".join(c) for c in ran]
+    assert any("zoompan" in c and "frame_1.png" in c for c in flat), \
+        "статичная сцена должна пройти через zoompan"
+
+
+def test_deliver_sends_signed_link():
+    """Доставляется подписанная ссылка, не голый идентификатор."""
+    sent = {}
+
+    async def fake_tg(text, **kw):
+        sent["text"] = text
+        return True
+
+    with patch.object(cp, "send_telegram", new=fake_tg), \
+         patch.object(cp.clip_signing, "sign_clip_url",
+                      new=lambda cid, **kw: f"/clip/{cid}/file?exp=1&sig=Z"):
+        asyncio.run(cp.deliver_clip("job-1", contact="@m", kind="telegram"))
+
+    assert "sig=Z" in sent["text"]

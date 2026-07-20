@@ -144,6 +144,42 @@ def test_clip_job_failure_keeps_song():
     assert draft.track_path == "/media/song/a.mp3"
 
 
+def test_render_scenes_called_with_video_fn(tmp_path):
+    """render_scenes получает генератор видео.
+
+    Остальные тесты подменяют render_scenes целиком, поэтому пропущенный
+    обязательный video_fn всплыл бы только на проде — TypeError посреди
+    оплаченного прогона.
+    """
+    from backend.agents.content.factory import clip_job as cj
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    seen = {}
+
+    async def fake_render(scenes, *, video_fn, **kw):
+        seen["video_fn"] = video_fn
+        return [{"index": 0, "path": "http://v/0.mp4", "status": "done"}]
+
+    draft_id = _draft(fac)
+    jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
+                             photo_path=str(tmp_path / "nope.jpg"),
+                             session_factory=fac)
+
+    with patch.object(cj, "build_frames",
+                      new=AsyncMock(return_value=[
+                          {"index": 0, "prompt": "p", "frame_url": "http://x/0.png"}])), \
+         patch.object(cj, "render_scenes", new=fake_render), \
+         patch.object(cj, "assemble_clip",
+                      new=AsyncMock(return_value="/media/clip/final.mp4")), \
+         patch.object(cj, "deliver_clip", new=AsyncMock(return_value=None)):
+        asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
+
+    assert seen["video_fn"] is cj.generate_video_grok
+
+
 def test_clip_sanation_closes_stale():
     """Не переживший рестарт job закрывается, свежий не трогается."""
     from backend.agents.content.factory import clip_job as cj

@@ -13,6 +13,10 @@ from backend.db.session import get_session
 
 from .clip_pipeline import (assemble_clip, build_frames, deliver_clip,
                             render_scenes, song_to_script)
+from .media_clients import generate_video_grok
+from .media_config import MEDIA_DIR
+
+CLIP_DIR = MEDIA_DIR / "clip"
 
 
 def _drop_photo(path: str | None) -> None:
@@ -102,10 +106,13 @@ async def run_clip_job(job_id: str, draft_id: str, *,
         def _progress(done: int, total: int) -> None:
             _set_stage(session_factory, jid, "video", done=done, total=total)
 
-        videos = await render_scenes(frames, on_progress=_progress)
+        videos = await render_scenes(frames, video_fn=generate_video_grok,
+                                     on_progress=_progress,
+                                     cache_dir=str(CLIP_DIR / job_id / "cache"))
 
         _set_stage(session_factory, jid, "assembly")
-        path = await assemble_clip(videos, music_path=track, script=script)
+        path = await assemble_clip(videos, music_path=track, script=script,
+                                   job_id=job_id)
 
         _drop_photo(photo_path)
         with session_factory() as s:

@@ -9,14 +9,32 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
+import httpx
 from loguru import logger
 
+from backend.channels.email_unisender import get_email_channel
+from backend.channels.base import ChannelRecipient
+from backend.core import clip_signing
+from backend.core.settings import settings
+from backend.services.notify import send_telegram_alert as send_telegram
+
+from . import assembler as asm
+from . import media_config as cfg
+from backend.services.kie_client import KieClient
+
+from .media_clients import upload_file
+from .media_nodes import _silent_start_frame
 from .script_schemas import Beat, Script
 
 _MARKER = re.compile(r"^\s*\[[^\]]*\]\s*$")
+
+# Ниша для папки ассетов кадров: у клипа ниши нет, но _silent_start_frame
+# требует её как часть пути.
+CLIP_NICHE = "clip"
 
 
 def _lyric_lines(lyrics: str) -> list[str]:
@@ -177,19 +195,167 @@ async def render_scenes(
     return sorted(results, key=lambda r: r["index"])
 
 
-# ЗАГЛУШКИ задачи 9 (кадры, сборка, доставка). Существуют, чтобы clip_job мог
-# импортировать конвейер целиком уже сейчас; настоящая реализация — Task 9.
 async def build_frames(script: Script, *, photo_path: str | None) -> list[dict]:
-    """Старт-кадры сцен с лицом героя. Реализация — Task 9."""
-    raise NotImplementedError("build_frames будет реализована в Task 9")
+    """Готовит старт-кадры сцен с лицом героя.
+
+    Каждый кадр идёт image→image от фото героя: без референса Nano рисует
+    случайное лицо, и клип перестаёт быть поздравлением конкретному человеку.
+    Grok принимает только публичные URL, поэтому локальный кадр
+    выкладывается через upload_file.
+
+    Args:
+        script: раскадровка песни.
+        photo_path: локальный путь к фото героя.
+
+    Returns:
+        Список `{"index", "prompt", "frame_url"}` по порядку сцен.
+    """
+    client = KieClient()
+
+    async def one(beat: Beat) -> dict:
+        prompt = f"{script.tone}. {beat.action}"
+        local = await _silent_start_frame(client, prompt, CLIP_NICHE,
+                                          beat.index, ref_path=photo_path)
+        url = local if local.startswith("http") else await upload_file(local)
+        return {"index": beat.index, "prompt": prompt, "frame_url": url}
+
+    frames = await asyncio.gather(*(one(b) for b in script.beats))
+    return sorted(frames, key=lambda f: f["index"])
+
+
+def build_still_scene_cmd(png: str, dur: float, dest: str) -> list[str]:
+    """Делает видеофрагмент из одного кадра с медленным наездом.
+
+    Нужен там, где генерация сцены не удалась: клип должен остаться
+    целым, а не получить дыру или битый фрагмент.
+
+    Args:
+        png: путь к старт-кадру.
+        dur: длительность фрагмента, секунды.
+        dest: путь результата.
+
+    Returns:
+        Команда ffmpeg списком аргументов.
+    """
+    zoom = f"zoompan=z='min(zoom+0.0006,1.10)':d={int(dur * 25)}:s=720x1280:fps=25"
+    return ["ffmpeg", "-y", "-loop", "1", "-i", png, "-t", f"{dur}",
+            "-vf", zoom, "-c:v", "libx264", "-pix_fmt", "yuv420p", dest]
+
+
+def _run_ffmpeg(cmd: list[str]) -> None:
+    """Запускает ffmpeg-команду (подменяется в тестах)."""
+    subprocess.run(cmd, check=True, capture_output=True, timeout=600)
+
+
+async def _download(url: str, dest: str) -> str:
+    """Скачивает файл сцены на диск, возвращает локальный путь."""
+    async with httpx.AsyncClient(timeout=300) as http:
+        resp = await http.get(url)
+        resp.raise_for_status()
+        Path(dest).write_bytes(resp.content)
+    return dest
+
+
+def _subtitle_scenes(script: Script) -> list[dict]:
+    """Тайминги субтитров: строчка песни на сцену, равномерно."""
+    sec = float(cfg.CLIP_SCENE_SEC)
+    return [{"start": i * sec, "end": (i + 1) * sec, "text": b.line or ""}
+            for i, b in enumerate(script.beats)]
 
 
 async def assemble_clip(videos: list[dict], *, music_path: str | None,
-                        script: Script) -> str:
-    """Склейка клипа с музыкой и субтитрами. Реализация — Task 9."""
-    raise NotImplementedError("assemble_clip будет реализована в Task 9")
+                        script: Script, job_id: str) -> str:
+    """Склеивает сцены в клип, кладёт трек и прожигает субтитры.
+
+    Статичные сцены (`status="still"`) — это PNG, а не видео: они сперва
+    превращаются в фрагмент с наездом, иначе склейка получит картинку там,
+    где ждёт видео, и развалится именно на неудачной сцене.
+
+    Args:
+        videos: результаты render_scenes.
+        music_path: путь к треку Suno; None — клип без музыки.
+        script: раскадровка (нужна для субтитров).
+        job_id: идентификатор задачи — имя файла, чтобы прогоны не затирались.
+
+    Returns:
+        Путь к готовому mp4.
+
+    Raises:
+        ValueError: не уцелело ни одной сцены.
+    """
+    if not videos:
+        raise ValueError("ни одной сцены не собралось — клип не из чего собрать")
+
+    workdir = cfg.MEDIA_DIR / "clip" / job_id
+    workdir.mkdir(parents=True, exist_ok=True)
+    scene_sec = float(cfg.CLIP_SCENE_SEC)
+
+    norm_paths: list[str] = []
+    durations: list[float] = []
+    for v in videos:
+        idx = v["index"]
+        # Имя исходника несёт расширение (ffmpeg разбирает PNG-заглушку и mp4
+        # разными фильтрами) и префикс индекса — KIE отдаёт разным сценам
+        # одинаковые имена вроде 0.mp4, и без префикса они затрут друг друга.
+        name = Path(v["path"]).name or "scene.mp4"
+        src = await _download(v["path"], str(workdir / f"{idx}_{name}"))
+        if v.get("status") == "still":
+            still = str(workdir / f"still_{idx}.mp4")
+            _run_ffmpeg(build_still_scene_cmd(src, scene_sec, still))
+            src = still
+        dest = str(workdir / f"norm_{idx}.mp4")
+        _run_ffmpeg(asm.build_norm_cmd(src, dest, muted=True))
+        norm_paths.append(dest)
+        durations.append(scene_sec)
+
+    # Аутро — последней немой сценой в concat (как в assembly_nodes), не
+    # пост-проходом: иначе хронометраж музыки его не учтёт.
+    if cfg.OUTRO_ENABLED and cfg.OUTRO_EMBLEM_PATH.exists():
+        raw = str(workdir / "outro_raw.mp4")
+        _run_ffmpeg(asm.build_outro_cmd(str(cfg.OUTRO_EMBLEM_PATH),
+                                        cfg.OUTRO_DURATION_SEC, "9:16", raw))
+        outro = str(workdir / "outro_norm.mp4")
+        _run_ffmpeg(asm.build_norm_cmd(raw, outro, muted=True))
+        norm_paths.append(outro)
+        durations.append(cfg.OUTRO_DURATION_SEC)
+
+    concat = str(workdir / "concat.mp4")
+    _run_ffmpeg(asm.build_concat_cmd(norm_paths, durations, concat))
+    total = round(sum(durations) - (len(durations) - 1) * asm.XF, 3)
+    current = concat
+
+    if music_path:
+        with_music = str(workdir / "music.mp4")
+        _run_ffmpeg(asm.build_music_overlay_cmd(current, music_path, total,
+                                                with_music))
+        current = with_music
+
+    ass_path = workdir / "subs.ass"
+    ass_path.write_text(asm.build_ass(_subtitle_scenes(script)),
+                        encoding="utf-8")
+    final = str(cfg.MEDIA_DIR / "clip" / f"{job_id}.mp4")
+    _run_ffmpeg(asm.build_subtitles_cmd(current, str(ass_path), final))
+    return final
 
 
 async def deliver_clip(job_id: str, *, contact: str, kind: str) -> None:
-    """Доставка подписанной ссылки. Реализация — Task 9."""
-    raise NotImplementedError("deliver_clip будет реализована в Task 9")
+    """Отправляет подписанную ссылку на клип в Telegram или почтой.
+
+    Args:
+        job_id: идентификатор ClipJob (он же идентификатор клипа).
+        contact: адрес доставки.
+        kind: "telegram" или "email".
+    """
+    link = f"{settings.api_base_url}{clip_signing.sign_clip_url(job_id)}"
+    text = f"Клип готов! Скачать (ссылка живёт 3 дня): {link}"
+    try:
+        if kind == "email":
+            await get_email_channel().send(
+                ChannelRecipient(email=contact), "Ваш клип готов", text)
+        else:
+            await send_telegram(text)
+    except Exception as exc:
+        # Клип уже собран и лежит на диске — провал доставки не должен
+        # ронять задачу: ссылку пользователь заберёт из Studio.
+        logger.warning("не удалось доставить ссылку на клип {}: {}",
+                       job_id, exc)
