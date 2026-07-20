@@ -23,6 +23,16 @@ KIE_SILENT_VIDEO_MODEL = "kling/v2-5-turbo-image-to-video-pro"
 KLING_NEGATIVE_PROMPT = "blurry, distorted, low quality, deformed, extra limbs"
 KLING_CFG_SCALE = 0.5
 
+# Grok Imagine image→video — выбран для клипа к песне: 18 кредитов за 6 сек
+# в 720p против 40 у Kling (проба 2026-07-20). duration — СТРОКА, иначе 500.
+# 30 сек доступны только в 480p (720p+30s = таймаут upstream), поэтому режем
+# клип на куски по 6 секунд.
+GROK_VIDEO_MODEL = "grok-imagine/image-to-video"
+GROK_RESOLUTION = "720p"
+GROK_ASPECT = "9:16"
+GROK_MODE = "normal"
+CLIP_SCENE_SEC = 6
+
 # Метка провайдера для prompt_library (на развилку генерации НЕ влияет)
 DEFAULT_VIDEO_PROVIDER = "kling"
 
