@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import (APIRouter, BackgroundTasks, Depends, File, Form,
                      HTTPException, UploadFile)
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.agents.content.factory import media_config as cfg
@@ -22,6 +24,50 @@ from backend.db.models import ClipJob, SongDraft
 router = APIRouter(prefix="/clip", tags=["clip"])
 
 UPLOAD_DIR = cfg.MEDIA_DIR / "clip" / "upload"
+DAILY_LIMIT = int(os.environ.get("CLIP_DAILY_LIMIT", "5"))
+
+
+def _check_invite(invite: str) -> None:
+    """Пускает только по коду доступа, если код задан.
+
+    Переменная читается на каждый запрос, а не на импорте: иначе смена
+    кода потребует перезапуска сервиса.
+
+    Args:
+        invite: код, присланный формой.
+
+    Raises:
+        HTTPException: код задан и не совпал (403).
+    """
+    expected = os.environ.get("CLIP_INVITE_CODE", "")
+    if expected and invite != expected:
+        raise HTTPException(status_code=403, detail="нужен код доступа")
+
+
+def _check_rate(db: Session) -> None:
+    """Ограничивает число запусков клипа за сутки по всему сервису.
+
+    Считает по БД, а не по словарю в памяти и не по IP: словарь умирает
+    при рестарте, IP подделывается заголовком и склеивается за NAT. Один
+    клип стоит ~450 кредитов реальных денег, поэтому счётчик обязан
+    переживать перезапуск.
+
+    Глобальный счётчик, а не по пользователю: пока фича закрыта
+    инвайт-кодом, задача лимита — не справедливость, а потолок трат.
+
+    Args:
+        db: сессия БД.
+
+    Raises:
+        HTTPException: суточный лимит исчерпан (429).
+    """
+    since = datetime.now(timezone.utc) - timedelta(days=1)
+    started = db.execute(
+        select(func.count()).select_from(ClipJob)
+        .where(ClipJob.started_at >= since)).scalar_one()
+    if started >= DAILY_LIMIT:
+        raise HTTPException(status_code=429,
+                            detail="лимит генераций на сегодня исчерпан")
 
 
 def get_db() -> Session:
@@ -47,6 +93,7 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
                      contact: str = Form(...),
                      contact_kind: str = Form(...),
                      consent: str = Form(...),
+                     invite: str = Form(""),
                      db: Session = Depends(get_db)) -> dict:
     """Принимает фото героя и запускает фоновую сборку клипа.
 
@@ -57,15 +104,21 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
         contact: куда доставить ссылку.
         contact_kind: telegram или email.
         consent: "true" — пользователь подтвердил права на фото.
+        invite: код доступа (если задан CLIP_INVITE_CODE).
         db: сессия БД.
 
     Returns:
         {"job_id": str}.
 
     Raises:
-        HTTPException: 404 — черновик не найден; 400 — нет согласия или
-            фото не прошло проверку.
+        HTTPException: 403 — неверный код; 429 — суточный лимит; 404 —
+            черновик не найден; 400 — нет согласия или фото не прошло
+            проверку.
     """
+    # Порядок намеренный: сперва то, что защищает баланс, — отказ не должен
+    # зависеть от валидности остальной формы.
+    _check_invite(invite)
+    _check_rate(db)
     did = _uuid_or_404(draft_id, "Черновик не найден")
     if db.get(SongDraft, did) is None:
         raise HTTPException(status_code=404, detail="Черновик не найден")
