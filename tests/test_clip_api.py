@@ -14,11 +14,16 @@ from backend.main import app
 
 
 @pytest.fixture()
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
     from backend.core.settings import settings
     # Секрет обязателен: без него подпись ссылок падает RuntimeError —
     # это поломка конфигурации, и API её намеренно не глушит.
     monkeypatch.setattr(settings, "audit_hmac_secret", "test-secret")
+    # Загрузки — во временную папку. Без подмены каждый прогон тестов сыпал
+    # фото в рабочее дерево (накопилось полсотни файлов, никто не убирал).
+    # Именно подмена, а не уборка после: мусор не появится и если тест упал.
+    from backend.api import clip as clip_api
+    monkeypatch.setattr(clip_api, "UPLOAD_DIR", tmp_path / "upload")
     from backend.db import session as sm
     engine = create_engine("sqlite:///:memory:",
                            connect_args={"check_same_thread": False},

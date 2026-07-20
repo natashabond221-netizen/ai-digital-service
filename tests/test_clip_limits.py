@@ -13,11 +13,14 @@ from backend.main import app
 
 
 @pytest.fixture()
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
     from backend.core.settings import settings
     from backend.db import session as sm
     monkeypatch.setattr(settings, "audit_hmac_secret", "test-secret")
     monkeypatch.setenv("CLIP_INVITE_CODE", "letmein")
+    # Загрузки — во временную папку (см. пояснение в test_clip_api.py).
+    from backend.api import clip as clip_api
+    monkeypatch.setattr(clip_api, "UPLOAD_DIR", tmp_path / "upload")
     engine = create_engine("sqlite:///:memory:",
                            connect_args={"check_same_thread": False},
                            poolclass=StaticPool, future=True)
