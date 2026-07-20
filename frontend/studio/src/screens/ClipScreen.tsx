@@ -1,0 +1,140 @@
+import { useState, useRef, useEffect } from "react";
+import * as studioApi from "@/api/studio";
+import type { ClipSseEvent } from "@/api/studio";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+
+const STAGE_LABEL: Record<string, string> = {
+  queued: "В очереди…", storyboard: "Раскладываем песню на кадры…",
+  frames: "Рисуем героя в сценах…", video: "Оживляем сцены…",
+  assembly: "Собираем клип…", delivery: "Отправляем ссылку…",
+};
+const STAGE_ORDER = ["queued", "storyboard", "frames", "video", "assembly", "delivery"];
+
+/**
+ * Экран клипа: форма запуска, прогресс по SSE, ссылка на готовый файл.
+ *
+ * Живёт под готовой песней — клип строится из её текста и трека.
+ */
+export default function ClipScreen({ draftId }: { draftId: string }) {
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [contact, setContact] = useState("");
+  const [invite, setInvite] = useState("");
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [stage, setStage] = useState("queued");
+  const [done, setDone] = useState<number | null>(null);
+  const [total, setTotal] = useState<number | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const closeRef = useRef<null | (() => void)>(null);
+
+  useEffect(() => () => closeRef.current?.(), []);
+
+  async function start() {
+    setError(null);
+    try {
+      const { job_id } = await studioApi.startClip(draftId, {
+        photo: photo!, contact, contactKind: contact.includes("@") && !contact.startsWith("@")
+          ? "email" : "telegram", invite: invite || undefined,
+      });
+      setJobId(job_id);
+      closeRef.current = studioApi.streamClipEvents(job_id, async (e: ClipSseEvent) => {
+        setStage(e.stage);
+        setDone(e.scenes_done);
+        setTotal(e.scenes_total);
+        if (e.status === "done") {
+          const st = await studioApi.getClip(job_id);
+          setUrl(st.url ?? null);
+          closeRef.current?.();
+        } else if (e.status === "failed") { setFailed(true); closeRef.current?.(); }
+      });
+    } catch (err) {
+      setError(err instanceof studioApi.ApiError ? err.message : "Не удалось запустить сборку");
+    }
+  }
+
+  function retry() {
+    closeRef.current?.();
+    setJobId(null); setFailed(false); setStage("queued");
+    setDone(null); setTotal(null); setUrl(null);
+  }
+
+  if (url) return (
+    <div className="space-y-4 text-center">
+      <h2 className="font-display text-xl">Клип готов 🎬</h2>
+      <video controls src={url} className="w-full rounded-xl" />
+      <a href={url} download><Button className="w-full">⬇ Скачать клип</Button></a>
+      <p className="text-muted text-sm">Ссылка живёт 3 дня.</p>
+    </div>
+  );
+
+  if (failed) return (
+    <div className="text-center space-y-3">
+      <p className="text-red-300">Не получилось собрать клип</p>
+      <Button onClick={retry}>Повторить</Button>
+    </div>
+  );
+
+  if (jobId) {
+    const pct = Math.round(((STAGE_ORDER.indexOf(stage) + 1) / STAGE_ORDER.length) * 100);
+    return (
+      <div className="text-center py-8 space-y-4">
+        <p className="font-display text-lg">{STAGE_LABEL[stage] ?? "Собираем клип…"}</p>
+        <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+          <div className="h-full bg-violet transition-all duration-700 animate-pulse"
+               style={{ width: `${pct}%` }} />
+        </div>
+        {total ? <p className="text-muted text-sm">Сцена {done ?? 0} из {total}</p> : null}
+        <p className="text-muted text-sm">
+          Клип дольше песни — 10–20 минут. Можно закрыть, ссылка придёт на контакт.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <h2 className="font-display text-xl">Сделать клип по песне</h2>
+      <p className="text-muted text-sm">
+        Загрузите фото героя — он станет лицом клипа. Фото удаляется сразу после сборки.
+      </p>
+
+      <div className="space-y-1">
+        <span className="text-sm">Фото героя</span>
+        <Input type="file" accept="image/*" aria-label="Фото героя"
+               onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+      </div>
+
+      <div className="space-y-1">
+        <span className="text-sm">Куда прислать ссылку</span>
+        <Input value={contact} aria-label="Куда прислать ссылку"
+               placeholder="@telegram или почта"
+               onChange={(e) => setContact(e.target.value)} />
+      </div>
+
+      <label className="flex gap-2 items-start text-sm">
+        <input type="checkbox" checked={consent} className="mt-1"
+               aria-label="Подтверждаю право на фото"
+               onChange={(e) => setConsent(e.target.checked)} />
+        <span className="text-muted">
+          Подтверждаю, что имею право использовать это фото
+        </span>
+      </label>
+
+      <div className="space-y-1">
+        <span className="text-sm">Код доступа</span>
+        <Input value={invite} aria-label="Код доступа"
+               onChange={(e) => setInvite(e.target.value)} />
+      </div>
+
+      {error && <p className="text-red-300 text-sm">{error}</p>}
+
+      <Button className="w-full" onClick={start}
+              disabled={!photo || !consent || !contact.trim()}>
+        🎬 Сделать клип
+      </Button>
+    </div>
+  );
+}

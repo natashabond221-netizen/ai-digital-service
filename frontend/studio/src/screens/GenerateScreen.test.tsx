@@ -48,6 +48,19 @@ test("два трека → два плеера", async () => {
   expect(container.querySelectorAll("audio").length).toBe(2);
 });
 
+test("с готовой песни кнопка ведёт на экран клипа", async () => {
+  vi.spyOn(api, "generateTrack").mockResolvedValue({ job_id: "j1" });
+  vi.spyOn(api, "getDraft").mockResolvedValue(draftFixture());
+  let cb: ((e: api.SseEvent) => void) | null = null;
+  vi.spyOn(api, "streamEvents").mockImplementation((_id, on) => { cb = on; return () => {}; });
+  render(<SongWizardProvider><Seed><GenerateScreen /></Seed></SongWizardProvider>);
+  await waitFor(() => expect(api.streamEvents).toHaveBeenCalled());
+  await act(async () => { cb!({ stage: "done", status: "done" }); });
+  await waitFor(() => expect(screen.getByText(/Сделать клип/)).toBeInTheDocument());
+  await act(async () => { screen.getByText(/Сделать клип/).click(); });
+  expect(screen.getByText(/Загрузите фото героя/)).toBeInTheDocument();
+});
+
 test("mediaUrl без /media → пустая строка (SEC-M1)", () => {
   expect(api.mediaUrl("/data/secret/x.mp3")).toBe("");
   expect(api.mediaUrl(null)).toBe("");

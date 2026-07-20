@@ -1,0 +1,105 @@
+import { render, screen, waitFor, act, fireEvent } from "@testing-library/react";
+import ClipScreen from "./ClipScreen";
+import * as api from "@/api/studio";
+import { vi, test, expect, beforeEach } from "vitest";
+
+function photo() {
+  return new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "ded.jpg",
+                  { type: "image/jpeg" });
+}
+
+function fill() {
+  fireEvent.change(screen.getByLabelText("Фото героя"), {
+    target: { files: [photo()] } });
+  fireEvent.click(screen.getByLabelText("Подтверждаю право на фото"));
+  fireEvent.change(screen.getByLabelText("Куда прислать ссылку"),
+                   { target: { value: "@mihail" } });
+}
+
+beforeEach(() => { vi.restoreAllMocks(); });
+
+test("без согласия и фото кнопка запуска недоступна", () => {
+  render(<ClipScreen draftId="d1" />);
+  expect(screen.getByRole("button", { name: /сделать клип/i })).toBeDisabled();
+});
+
+test("заполненная форма отправляет фото, контакт и согласие", async () => {
+  const startSpy = vi.spyOn(api, "startClip").mockResolvedValue({ job_id: "j1" });
+  vi.spyOn(api, "streamClipEvents").mockImplementation(() => () => {});
+  render(<ClipScreen draftId="d1" />);
+  fill();
+  await act(async () => {
+    screen.getByRole("button", { name: /сделать клип/i }).click();
+  });
+  await waitFor(() => expect(startSpy).toHaveBeenCalled());
+  const [id, opts] = startSpy.mock.calls[0];
+  expect(id).toBe("d1");
+  expect(opts.photo.name).toBe("ded.jpg");
+  expect(opts.contact).toBe("@mihail");
+});
+
+test("SSE-прогресс показывает стадию и счётчик сцен", async () => {
+  vi.spyOn(api, "startClip").mockResolvedValue({ job_id: "j1" });
+  let cb: ((e: api.ClipSseEvent) => void) | null = null;
+  vi.spyOn(api, "streamClipEvents").mockImplementation((_id, on) => { cb = on; return () => {}; });
+  render(<ClipScreen draftId="d1" />);
+  fill();
+  await act(async () => {
+    screen.getByRole("button", { name: /сделать клип/i }).click();
+  });
+  await waitFor(() => expect(api.streamClipEvents).toHaveBeenCalled());
+  await act(async () => {
+    cb!({ stage: "video", status: "running", scenes_done: 3, scenes_total: 12 });
+  });
+  expect(screen.getByText(/3 из 12/)).toBeInTheDocument();
+});
+
+test("на done появляется ссылка на клип", async () => {
+  vi.spyOn(api, "startClip").mockResolvedValue({ job_id: "j1" });
+  vi.spyOn(api, "getClip").mockResolvedValue({
+    status: "done", stage: "done", scenes_done: 12, scenes_total: 12,
+    error: null, url: "/clip/j1/file?exp=1&sig=abc" });
+  let cb: ((e: api.ClipSseEvent) => void) | null = null;
+  vi.spyOn(api, "streamClipEvents").mockImplementation((_id, on) => { cb = on; return () => {}; });
+  render(<ClipScreen draftId="d1" />);
+  fill();
+  await act(async () => {
+    screen.getByRole("button", { name: /сделать клип/i }).click();
+  });
+  await waitFor(() => expect(api.streamClipEvents).toHaveBeenCalled());
+  await act(async () => {
+    cb!({ stage: "done", status: "done", scenes_done: 12, scenes_total: 12 });
+  });
+  await waitFor(() => expect(screen.getByText(/Скачать клип/)).toBeInTheDocument());
+  expect(screen.getByRole("link", { name: /Скачать клип/ }))
+    .toHaveAttribute("href", "/clip/j1/file?exp=1&sig=abc");
+});
+
+test("ошибка запуска показывается человеку, а не молчит", async () => {
+  vi.spyOn(api, "startClip").mockRejectedValue(
+    new api.ApiError(429, "лимит генераций на сегодня исчерпан"));
+  render(<ClipScreen draftId="d1" />);
+  fill();
+  await act(async () => {
+    screen.getByRole("button", { name: /сделать клип/i }).click();
+  });
+  await waitFor(() =>
+    expect(screen.getByText(/лимит генераций/)).toBeInTheDocument());
+});
+
+test("на failed предлагается повтор, а не вечный прогресс", async () => {
+  vi.spyOn(api, "startClip").mockResolvedValue({ job_id: "j1" });
+  let cb: ((e: api.ClipSseEvent) => void) | null = null;
+  vi.spyOn(api, "streamClipEvents").mockImplementation((_id, on) => { cb = on; return () => {}; });
+  render(<ClipScreen draftId="d1" />);
+  fill();
+  await act(async () => {
+    screen.getByRole("button", { name: /сделать клип/i }).click();
+  });
+  await waitFor(() => expect(api.streamClipEvents).toHaveBeenCalled());
+  await act(async () => {
+    cb!({ stage: "failed", status: "failed", scenes_done: 0, scenes_total: 12 });
+  });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: /Повторить/ })).toBeInTheDocument());
+});
