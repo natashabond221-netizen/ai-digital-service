@@ -46,6 +46,44 @@ def test_build_frames_passes_hero_photo():
     assert frames[0]["frame_url"].startswith("http://")
 
 
+def test_build_frames_pins_kie_provider():
+    """Кадры клипа идут через KIE, а не OpenRouter.
+
+    У OpenRouter-пути контракт image→image не выверен, и референс там
+    молча игнорируется — лицо героя пропадёт, а клип соберётся «успешно».
+    Смена умолчания image_provider не должна тихо увести фичу туда.
+    """
+    seen = {}
+
+    async def fake_frame(client, prompt, niche, index, *, ref_path=None, **kw):
+        seen["provider"] = kw.get("image_provider")
+        return f"/media/clip/frame_{index}.png"
+
+    with patch.object(cp, "_silent_start_frame", new=fake_frame), \
+         patch.object(cp, "upload_file",
+                      new=AsyncMock(side_effect=lambda p: f"http://x/{p[-5:]}")), \
+         patch.dict(os.environ, {"KIE_API_KEY": "test-key"}), \
+         patch.object(cp, "KieClient", _FakeKie):
+        asyncio.run(cp.build_frames(SCRIPT, photo_path="/m/hero.jpg"))
+
+    assert seen["provider"] == "kie", "клип обязан ходить через KIE явно"
+
+
+def test_frame_prompt_frees_clothes_and_locks_face():
+    """Промпт кадра разрешает менять одежду и запрещает менять лицо.
+
+    Seedream копирует референс слишком буквально: с прежним промптом он
+    перетащил рабочий бейдж с рубашки в сцену застолья. Свобода обстановки
+    должна быть заявлена явно, иначе каждый кадр — это одно и то же фото.
+    """
+    prompt = cp.build_frame_prompt("тёплый, кинематографичный",
+                                   "дед поднимает бокал за столом")
+    low = prompt.lower()
+    assert "лиц" in low, "лицо должно быть названо как неизменное"
+    assert "одежд" in low, "смена одежды должна быть разрешена явно"
+    assert "дед поднимает бокал за столом" in prompt, "действие сцены на месте"
+
+
 def test_assemble_clip_runs_ffmpeg_and_returns_path():
     """Счастливый путь: ffmpeg вызван, вернулся путь к mp4."""
     ran = []

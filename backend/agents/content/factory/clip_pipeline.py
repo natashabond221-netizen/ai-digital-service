@@ -196,6 +196,30 @@ async def render_scenes(
     return sorted(results, key=lambda r: r["index"])
 
 
+def build_frame_prompt(tone: str, action: str) -> str:
+    """Собирает промпт кадра: лицо героя неизменно, всё остальное — свободно.
+
+    Seedream копирует референс слишком буквально: по промпту «сохрани
+    внешность без изменений» он перенёс в кадр застолья рабочий бейдж с
+    рубашки героя. Поэтому свобода одежды и обстановки заявляется явно,
+    а запрет ставится узко — только на черты лица.
+
+    Args:
+        tone: тон клипа из раскадровки.
+        action: действие сцены (строка песни).
+
+    Returns:
+        Готовый промпт для image→image модели.
+    """
+    return (
+        f"На референс-фото — герой клипа. Сохрани ЕГО ЛИЦО без изменений: "
+        f"черты, возраст, причёску, форму головы — человек должен остаться "
+        f"узнаваемым. Всё остальное перерисуй под сцену: одежду, позу, ракурс, "
+        f"освещение и фон подбирай по смыслу происходящего, не копируй их с "
+        f"фото. Сцена: {action}. Стиль: {tone}."
+    )
+
+
 async def build_frames(script: Script, *, photo_path: str | None) -> list[dict]:
     """Готовит старт-кадры сцен с лицом героя.
 
@@ -215,9 +239,13 @@ async def build_frames(script: Script, *, photo_path: str | None) -> list[dict]:
                        api_key=os.environ["KIE_API_KEY"])
 
     async def one(beat: Beat) -> dict:
-        prompt = f"{script.tone}. {beat.action}"
+        prompt = build_frame_prompt(script.tone, beat.action)
+        # image_provider задан ЯВНО: у OpenRouter-пути контракт image→image
+        # не выверен и референс там игнорируется — смена умолчания молча
+        # увела бы клип туда, и лицо героя пропало бы при «успешной» сборке.
         local = await _silent_start_frame(client, prompt, CLIP_NICHE,
-                                          beat.index, ref_path=photo_path)
+                                          beat.index, ref_path=photo_path,
+                                          image_provider="kie")
         url = local if local.startswith("http") else await upload_file(local)
         return {"index": beat.index, "prompt": prompt, "frame_url": url}
 

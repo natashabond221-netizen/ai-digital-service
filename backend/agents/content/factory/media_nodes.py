@@ -359,13 +359,14 @@ async def _silent_start_frame(client, prompt: str, niche: str, index: int,
         # Референс есть → image→image, лицо героя сохраняется. Без него —
         # прежнее поведение text→image (не ломаем существующие ролики).
         if ref_path:
+            # Seedream: image_urls — МАССИВ (строковое image_url не читается),
+            # quality обязателен. Контракт выверен пробами 2026-07-20.
             model = cfg.KIE_SCENE_FRAME_MODEL
             payload = {
-                "prompt": (f"Тот же самый человек с референс-фото, сохрани лицо "
-                           f"и внешность без изменений. {prompt}"),
-                "image_url": await upload_file(ref_path),
+                "prompt": prompt,
+                "image_urls": [await upload_file(ref_path)],
                 "aspect_ratio": "9:16",
-                "output_format": "png",
+                "quality": cfg.KIE_SCENE_FRAME_QUALITY,
             }
         else:
             model = cfg.KIE_REF_MODEL

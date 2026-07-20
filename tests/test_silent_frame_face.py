@@ -16,7 +16,14 @@ class _Client:
 
 
 def test_silent_frame_uses_reference_when_given():
-    """С ref_path кадр идёт через image→image модель и несёт image_url."""
+    """С ref_path кадр идёт через image→image модель по контракту Seedream.
+
+    Контракт выверен пробами на живом API 2026-07-20:
+    - `image_urls` — МАССИВ (строка в `image_url` не читается);
+    - `quality` обязателен, без него API отвечает "This field is required".
+    Прежняя модель nano-banana-pro принимала image_url, но идентичность не
+    сохраняла — в кадре оказывался посторонний человек.
+    """
     c = _Client()
     with patch.object(mn, "upload_file",
                       new=AsyncMock(return_value="http://x/ref.png")), \
@@ -24,8 +31,12 @@ def test_silent_frame_uses_reference_when_given():
         asyncio.run(mn._silent_start_frame(
             c, "герой у окна", "music_clip", 3, ref_path="/m/ref_hero.png"))
 
+    payload = c.calls[0]["input"]
     assert c.calls[0]["model"] == cfg.KIE_SCENE_FRAME_MODEL
-    assert c.calls[0]["input"]["image_url"] == "http://x/ref.png"
+    assert cfg.KIE_SCENE_FRAME_MODEL == "seedream/4.5-edit"
+    assert payload["image_urls"] == ["http://x/ref.png"], "именно массив"
+    assert "image_url" not in payload, "строковое поле модель не читает"
+    assert payload["quality"], "без quality API отвечает 'field is required'"
 
 
 def test_silent_frame_without_reference_is_text_to_image():

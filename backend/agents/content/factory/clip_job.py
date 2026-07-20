@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import os
+import shutil
 import uuid as _uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from loguru import logger
 from sqlalchemy import update
@@ -19,11 +21,43 @@ from .media_config import MEDIA_DIR
 CLIP_DIR = MEDIA_DIR / "clip"
 
 
+def _adopt_photo(path: str, job_id: str) -> str:
+    """Копирует фото героя в папку прогона, отдавая путь к КОПИИ.
+
+    Конвейер удаляет фото после сборки, а удалять он вправе только то, что
+    создал сам. Реальный инцидент 2026-07-20: отладочный прогон получил путь
+    к фото на Рабочем столе и стёр личный файл пользователя. Копия внутри
+    папки прогона делает удаление безопасным при любом источнике пути.
+
+    Args:
+        path: исходный путь к фото (может быть где угодно на диске).
+        job_id: идентификатор задачи — имя папки прогона.
+
+    Returns:
+        Путь к копии внутри папки прогона.
+    """
+    workdir = CLIP_DIR / job_id
+    workdir.mkdir(parents=True, exist_ok=True)
+    copy = workdir / f"photo{Path(path).suffix}"
+    shutil.copyfile(path, copy)
+    return str(copy)
+
+
 def _drop_photo(path: str | None) -> None:
-    """Удаляет фото героя: дольше сборки оно не хранится."""
+    """Удаляет КОПИЮ фото из папки прогона: дольше сборки она не хранится.
+
+    Путь вне папки клипа игнорируется: чужие файлы конвейер не трогает —
+    см. `_adopt_photo`.
+
+    Args:
+        path: путь к копии фото или None.
+    """
     if not path:
         return
     try:
+        if CLIP_DIR.resolve() not in Path(path).resolve().parents:
+            logger.warning("фото {} вне папки клипа — не трогаем", path)
+            return
         os.remove(path)
     except OSError:
         logger.warning("не удалось удалить фото {}", path)
@@ -37,17 +71,19 @@ def create_clip_job(draft_id: str, *, contact: str, contact_kind: str,
         draft_id: идентификатор SongDraft.
         contact: куда доставить ссылку.
         contact_kind: telegram или email.
-        photo_path: локальный путь к фото героя.
+        photo_path: локальный путь к фото героя (оригинал не изменяется —
+            в задачу ложится копия внутри папки прогона).
         session_factory: фабрика сессий (подменяется в тестах).
 
     Returns:
         Идентификатор созданного ClipJob строкой.
     """
     jid = _uuid.uuid4()
+    work_photo = _adopt_photo(photo_path, str(jid))
     with session_factory() as s:
         s.add(ClipJob(id=jid, status="running", stage="queued",
                       draft_id=_uuid.UUID(draft_id), contact=contact,
-                      contact_kind=contact_kind, photo_path=photo_path,
+                      contact_kind=contact_kind, photo_path=work_photo,
                       consent_at=datetime.now(timezone.utc)))
         s.commit()
     return str(jid)

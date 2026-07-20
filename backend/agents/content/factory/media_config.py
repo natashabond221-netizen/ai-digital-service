@@ -13,7 +13,16 @@ KIE_BASE_URL = "https://api.kie.ai"
 
 # KIE jobs-модели (createTask), контракты доказаны в R&D 2026-07-02
 KIE_REF_MODEL = "google/nano-banana"            # «паспортное фото» каста (text→image)
-KIE_SCENE_FRAME_MODEL = "nano-banana-pro"       # герой в обстановке (image→image)
+# Герой в обстановке (image→image). Модель выбрана пробами на живом API
+# 2026-07-20 по единственному критерию — узнаётся ли лицо с референс-фото:
+#   seedream/4.5-edit       6.5 кр  лицо + одежда держит даже крупным планом
+#   google/nano-banana-edit 4 кр    узнаётся на дальнем плане (запасная)
+#   nano-banana-pro         18 кр   референс принимает, но лицо рисует чужое
+# Контракт seedream: prompt, image_urls (МАССИВ), aspect_ratio, quality.
+KIE_SCENE_FRAME_MODEL = "seedream/4.5-edit"
+KIE_SCENE_FRAME_FALLBACK_MODEL = "google/nano-banana-edit"
+# "basic" = 2K, "high" = 4K. Без поля API отвечает "This field is required".
+KIE_SCENE_FRAME_QUALITY = "basic"
 KIE_AVATAR_MODEL = "kling/ai-avatar-standard"   # говорящая сцена (image_url+audio_url)
 
 # Немые (b-roll) сцены: Kling v2.5 Turbo image→video (контракт выверен smoke

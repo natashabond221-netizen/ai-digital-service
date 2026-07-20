@@ -3,6 +3,7 @@ import asyncio
 import uuid
 import uuid as _uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from sqlalchemy import create_engine
@@ -57,11 +58,12 @@ def _draft(fac):
 
 
 def test_clip_job_lifecycle_done(tmp_path):
-    """Счастливый путь: клип собран, путь записан, файл фото стёрт с диска.
+    """Счастливый путь: клип собран, путь записан, копия фото стёрта с диска.
 
-    Фото кладётся настоящим файлом и проверяется его отсутствие: подмена
-    _drop_photo моком проверяла бы только запись в БД, а требование спеки
-    «фото не хранится» осталось бы недоказанным.
+    Фото кладётся настоящим файлом и проверяется отсутствие РАБОЧЕЙ КОПИИ:
+    подмена _drop_photo моком проверяла бы только запись в БД, а требование
+    спеки «фото не хранится» осталось бы недоказанным. Оригинал при этом
+    обязан уцелеть — см. test_original_photo_is_never_deleted.
     """
     from backend.agents.content.factory import clip_job as cj
     Session_ = _factory()
@@ -75,6 +77,7 @@ def test_clip_job_lifecycle_done(tmp_path):
     draft_id = _draft(fac)
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
                              photo_path=str(photo), session_factory=fac)
+    work_copy = fac().get(ClipJob, _uuid.UUID(jid)).photo_path
 
     with patch.object(cj, "build_frames",
                       new=AsyncMock(return_value=[
@@ -91,11 +94,11 @@ def test_clip_job_lifecycle_done(tmp_path):
     assert job.status == "done"
     assert job.clip_path == "/media/clip/final.mp4"
     assert job.photo_path is None, "ссылка на фото должна быть очищена"
-    assert not photo.exists(), "сам файл фото должен быть удалён с диска"
+    assert not Path(work_copy).exists(), "копия фото должна быть удалена с диска"
 
 
 def test_photo_deleted_even_when_job_fails(tmp_path):
-    """Фото стирается и при провале — иначе чужое лицо остаётся на диске."""
+    """Копия фото стирается и при провале — иначе чужое лицо остаётся на диске."""
     from backend.agents.content.factory import clip_job as cj
     Session_ = _factory()
 
@@ -108,6 +111,7 @@ def test_photo_deleted_even_when_job_fails(tmp_path):
     draft_id = _draft(fac)
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
                              photo_path=str(photo), session_factory=fac)
+    work_copy = fac().get(ClipJob, _uuid.UUID(jid)).photo_path
 
     async def _boom(*a, **k):
         raise RuntimeError("kie down")
@@ -115,10 +119,52 @@ def test_photo_deleted_even_when_job_fails(tmp_path):
     with patch.object(cj, "build_frames", side_effect=_boom):
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
-    assert not photo.exists(), "фото должно быть удалено и при падении"
+    assert not Path(work_copy).exists(), "копия должна быть удалена и при падении"
+    assert photo.exists(), "оригинал цел даже при падении"
 
 
-def test_clip_job_failure_keeps_song():
+def test_original_photo_is_never_deleted(tmp_path):
+    """Оригинал фото остаётся на диске — стирается только копия прогона.
+
+    Реальный инцидент 2026-07-20: отладочный прогон получил путь к фото на
+    Рабочем столе и `os.remove` стёр личный файл пользователя. Конвейер не
+    имеет права удалять то, что не создавал сам.
+    """
+    from backend.agents.content.factory import clip_job as cj
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    original = tmp_path / "Рабочий стол" / "дед.jpg"
+    original.parent.mkdir(parents=True)
+    original.write_bytes(b"\xff\xd8\xff\xe0 personal photo")
+
+    draft_id = _draft(fac)
+    jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
+                             photo_path=str(original), session_factory=fac)
+
+    job = fac().get(ClipJob, _uuid.UUID(jid))
+    work_copy = job.photo_path
+    assert work_copy != str(original), "в задачу должна лечь копия, не оригинал"
+    assert Path(work_copy).exists(), "копия сделана до старта прогона"
+
+    with patch.object(cj, "build_frames",
+                      new=AsyncMock(return_value=[
+                          {"index": 0, "prompt": "p", "frame_url": "http://x/0.png"}])), \
+         patch.object(cj, "render_scenes",
+                      new=AsyncMock(return_value=[
+                          {"index": 0, "path": "http://v/0.mp4", "status": "done"}])), \
+         patch.object(cj, "assemble_clip",
+                      new=AsyncMock(return_value="/media/clip/final.mp4")), \
+         patch.object(cj, "deliver_clip", new=AsyncMock(return_value=None)):
+        asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
+
+    assert original.exists(), "ОРИГИНАЛ пользователя трогать нельзя"
+    assert not Path(work_copy).exists(), "копия прогона должна быть стёрта"
+
+
+def test_clip_job_failure_keeps_song(tmp_path):
     """Сборка упала → failed, но песня пользователя цела."""
     from backend.agents.content.factory import clip_job as cj
     Session_ = _factory()
@@ -126,10 +172,12 @@ def test_clip_job_failure_keeps_song():
     def fac():
         return Session_()
 
+    photo = tmp_path / "hero3.jpg"
+    photo.write_bytes(b"\xff\xd8\xff\xe0 fake jpeg")
+
     draft_id = _draft(fac)
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
-                             photo_path="/media/clip/photo.jpg",
-                             session_factory=fac)
+                             photo_path=str(photo), session_factory=fac)
 
     async def _boom(*a, **k):
         raise RuntimeError("kie down")
@@ -163,10 +211,12 @@ def test_render_scenes_called_with_video_fn(tmp_path):
         seen["video_fn"] = video_fn
         return [{"index": 0, "path": "http://v/0.mp4", "status": "done"}]
 
+    photo = tmp_path / "hero4.jpg"
+    photo.write_bytes(b"\xff\xd8\xff\xe0 fake jpeg")
+
     draft_id = _draft(fac)
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
-                             photo_path=str(tmp_path / "nope.jpg"),
-                             session_factory=fac)
+                             photo_path=str(photo), session_factory=fac)
 
     with patch.object(cj, "build_frames",
                       new=AsyncMock(return_value=[
