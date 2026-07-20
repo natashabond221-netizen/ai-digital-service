@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -210,7 +211,8 @@ async def build_frames(script: Script, *, photo_path: str | None) -> list[dict]:
     Returns:
         Список `{"index", "prompt", "frame_url"}` по порядку сцен.
     """
-    client = KieClient()
+    client = KieClient(base_url=cfg.KIE_BASE_URL,
+                       api_key=os.environ["KIE_API_KEY"])
 
     async def one(beat: Beat) -> dict:
         prompt = f"{script.tone}. {beat.action}"
@@ -248,11 +250,30 @@ def _run_ffmpeg(cmd: list[str]) -> None:
 
 
 async def _download(url: str, dest: str) -> str:
-    """Скачивает файл сцены на диск, возвращает локальный путь."""
+    """Скачивает сцену и оставляет в ней ровно одну видеодорожку.
+
+    Grok отдаёт mp4 с вложенной обложкой-mjpeg рядом с видео и звуком.
+    Монтаж берёт дорожки как `0:v`, что захватывает и обложку — фильтр
+    падает с Invalid argument. Kling такого не отдавал, поэтому в
+    контент-фабрике проблема не возникала; чиним у себя, не трогая общий
+    assembler.
+
+    Args:
+        url: ссылка на готовый фрагмент.
+        dest: куда положить файл.
+
+    Returns:
+        Локальный путь к очищенному файлу.
+    """
+    raw = f"{dest}.raw.mp4"
     async with httpx.AsyncClient(timeout=300) as http:
         resp = await http.get(url)
         resp.raise_for_status()
-        Path(dest).write_bytes(resp.content)
+        Path(raw).write_bytes(resp.content)
+    # -map 0:v:0 — первая видеодорожка; -map 0:a? — звук, если он есть.
+    _run_ffmpeg(["ffmpeg", "-y", "-i", raw, "-map", "0:v:0", "-map", "0:a?",
+                 "-c", "copy", dest])
+    Path(raw).unlink(missing_ok=True)
     return dest
 
 

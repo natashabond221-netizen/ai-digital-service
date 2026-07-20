@@ -1,5 +1,6 @@
 """Сборка клипа и доставка ссылки. ffmpeg и сеть не вызываются."""
 import asyncio
+import os
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -9,6 +10,20 @@ from backend.agents.content.factory.clip_pipeline import song_to_script
 
 SCRIPT = song_to_script("[verse]\nСтрока раз\nСтрока два\n",
                         title="Тест", event="юбилей")
+
+
+class _FakeKie:
+    """Двойник KieClient с ЕГО настоящей сигнатурой.
+
+    Заглушка вида `lambda: object()` принимала любой вызов и скрыла
+    реальный дефект: KieClient() создавался без обязательных base_url и
+    api_key, что падало TypeError уже на проде, посреди оплаченного
+    прогона. Двойник обязан повторять сигнатуру оригинала.
+    """
+
+    def __init__(self, *, base_url: str, api_key: str) -> None:
+        self.base_url = base_url
+        self.api_key = api_key
 
 
 def test_build_frames_passes_hero_photo():
@@ -22,7 +37,8 @@ def test_build_frames_passes_hero_photo():
     with patch.object(cp, "_silent_start_frame", new=fake_frame), \
          patch.object(cp, "upload_file",
                       new=AsyncMock(side_effect=lambda p: f"http://x/{p[-5:]}")), \
-         patch.object(cp, "KieClient", lambda: object()):
+         patch.dict(os.environ, {"KIE_API_KEY": "test-key"}), \
+         patch.object(cp, "KieClient", _FakeKie):
         frames = asyncio.run(cp.build_frames(SCRIPT, photo_path="/m/hero.jpg"))
 
     assert len(frames) == 2
