@@ -36,7 +36,7 @@
 | `alembic/versions/*_clip_job.py` (создать) | Миграция |
 | `backend/main.py:25-35` (изменить) | Sanation при старте |
 
-Порядок задач: инфраструктура (1-4) → конвейер (5-8) → API (9-11) → приёмка (12).
+Порядок задач: инфраструктура (1-4) → конвейер (5-9) → API (10-11) → приёмка (12).
 
 ---
 
@@ -201,6 +201,16 @@ def downgrade() -> None:
 
 Сверить `down_revision` с фактической головой: `.venv/bin/alembic heads`. Если голова не `20260717_1700` — подставить актуальную.
 
+Проверить миграцию в обе стороны на локальной БД, прежде чем считать задачу готовой:
+
+```bash
+.venv/bin/alembic upgrade head && .venv/bin/alembic downgrade -1 && .venv/bin/alembic upgrade head
+```
+
+Expected: три команды без ошибок. Неоткатываемая миграция на проде означает, что при неудачном выкате назад дороги нет.
+
+**Порядок при деплое (стоп-точка Михаила):** сборка образа → `alembic upgrade head` → рестарт. Именно в этом порядке — обратный ловился на прошлом выкате Studio.
+
 - [ ] **Step 6: Коммит**
 
 ```bash
@@ -356,7 +366,7 @@ git commit -m "feat(clip): проверка фото по содержимому
 
 **Interfaces:**
 - Consumes: образец — `backend/core/audit_signing.py`
-- Produces: `sign_clip_url(clip_id: str, ttl_hours: int = 168) -> str`, `verify_clip_sig(clip_id: str, exp: int, sig: str) -> bool`
+- Produces: `sign_clip_url(clip_id: str, ttl_hours: int = 72) -> str`, `verify_clip_sig(clip_id: str, exp: int, sig: str) -> bool` — последняя бросает `RuntimeError`, если секрет не задан
 
 - [ ] **Step 1: Написать падающий тест**
 
@@ -401,16 +411,29 @@ def test_tampered_sig_rejected():
     assert cs.verify_clip_sig("abc-123", exp, "AAAA") is False
 
 
-def test_missing_secret_raises():
+def test_missing_secret_raises_on_sign(monkeypatch):
     """Без секрета подписать нельзя — падаем, а не отдаём без защиты."""
-    from backend.core import clip_signing as m
-    orig = m.settings.audit_hmac_secret
-    m.settings.audit_hmac_secret = ""
-    try:
-        with pytest.raises(RuntimeError):
-            m.sign_clip_url("abc-123")
-    finally:
-        m.settings.audit_hmac_secret = orig
+    monkeypatch.setattr(cs.settings, "audit_hmac_secret", "")
+    with pytest.raises(RuntimeError):
+        cs.sign_clip_url("abc-123")
+
+
+def test_missing_secret_raises_on_verify(monkeypatch):
+    """Отсутствие секрета — ошибка конфигурации, а не «неверная подпись».
+
+    Молчаливый False на проде выглядел бы как «все ссылки битые» без
+    единой подсказки о причине.
+    """
+    monkeypatch.setattr(cs.settings, "audit_hmac_secret", "")
+    with pytest.raises(RuntimeError):
+        cs.verify_clip_sig("abc-123", int(time.time()) + 60, "whatever")
+
+
+def test_default_ttl_is_short():
+    """Ссылку нельзя отозвать, поэтому срок жизни держим коротким."""
+    url = cs.sign_clip_url("abc-123")
+    exp = int(url.split("exp=")[1].split("&")[0])
+    assert exp - int(time.time()) <= 72 * 3600
 ```
 
 - [ ] **Step 2: Убедиться, что падает**
@@ -454,12 +477,17 @@ def _mac(clip_id: str, exp: int) -> str:
     return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
 
-def sign_clip_url(clip_id: str, ttl_hours: int = 168) -> str:
+def sign_clip_url(clip_id: str, ttl_hours: int = 72) -> str:
     """Возвращает путь со сроком годности и подписью.
+
+    Срок трое суток, а не неделя: отозвать выданную ссылку нельзя иначе
+    как сменой общего секрета (что убьёт все остальные), поэтому окно
+    утечки держим узким. Пользователь скачивает клип сразу, а за новой
+    ссылкой возвращается в Studio.
 
     Args:
         clip_id: идентификатор ClipJob.
-        ttl_hours: срок жизни ссылки, по умолчанию неделя.
+        ttl_hours: срок жизни ссылки в часах.
 
     Returns:
         Строка вида `/clip/<id>/file?exp=<ts>&sig=<base64url>`.
@@ -474,6 +502,10 @@ def sign_clip_url(clip_id: str, ttl_hours: int = 168) -> str:
 def verify_clip_sig(clip_id: str, exp: int, sig: str) -> bool:
     """Проверяет подпись и срок.
 
+    Отсутствие секрета НЕ маскируется под неверную подпись: иначе на
+    проде без секрета все ссылки молча перестанут работать, а причина
+    останется невидимой. Такой случай — падение с RuntimeError.
+
     Args:
         clip_id: идентификатор из пути.
         exp: метка истечения из query.
@@ -481,19 +513,19 @@ def verify_clip_sig(clip_id: str, exp: int, sig: str) -> bool:
 
     Returns:
         True, если подпись верна и срок не истёк.
+
+    Raises:
+        RuntimeError: секрет не задан (ошибка конфигурации, не доступа).
     """
     if exp < int(time.time()):
         return False
-    try:
-        return hmac.compare_digest(_mac(clip_id, exp), sig)
-    except RuntimeError:
-        return False
+    return hmac.compare_digest(_mac(clip_id, exp), sig)
 ```
 
 - [ ] **Step 4: Тесты проходят**
 
 Run: `.venv/bin/pytest tests/test_clip_signing.py -v`
-Expected: 5 passed
+Expected: 7 passed
 
 - [ ] **Step 5: Коммит**
 
@@ -593,15 +625,41 @@ def test_grok_fail_state_raises():
                 "x", image_url="http://x/f.png", poll_interval=0))
 
 
-def test_grok_timeout_raises():
-    """Вечный waiting → таймаут, а не бесконечный цикл."""
+def test_grok_timeout_raises(monkeypatch):
+    """Вечный waiting → таймаут после нескольких опросов, не зависание.
+
+    Время подменяется, а не выставляется max_wait=0: иначе проверка
+    срабатывала бы на первой итерации и цикл опроса не тестировался бы
+    вообще.
+    """
     captured = {}
     create = {"code": 200, "data": {"taskId": "t1"}}
     record = {"code": 200, "data": {"state": "waiting"}}
-    with patch.object(mc, "_client", lambda: _fake_client(create, [record], captured)):
+
+    ticks = iter([0, 10, 20, 30, 700])
+    monkeypatch.setattr(mc.time, "monotonic", lambda: next(ticks))
+
+    polls = {"n": 0}
+    orig = _fake_client
+
+    def counting_client(*a, **kw):
+        c = orig(create, [record], captured)
+        real_get = c.get
+
+        async def get(*args, **kwargs):
+            polls["n"] += 1
+            return await real_get(*args, **kwargs)
+
+        c.get = get
+        return c
+
+    with patch.object(mc, "_client", counting_client):
         with pytest.raises(mc.MediaClientError, match="timeout"):
             asyncio.run(mc.generate_video_grok(
-                "x", image_url="http://x/f.png", max_wait=0, poll_interval=0))
+                "x", image_url="http://x/f.png", max_wait=600,
+                poll_interval=0))
+
+    assert polls["n"] >= 3, "цикл опроса должен был отработать несколько раз"
 ```
 
 - [ ] **Step 2: Убедиться, что падает**
@@ -967,7 +1025,9 @@ git commit -m "feat(clip): раскадровка песни в Script по ст
 
 ---
 
-### Task 7: Параллельная генерация сцен с повторами и заглушкой
+### Task 7: Параллельная генерация сцен — повторы, заглушка, кэш прогона
+
+Три требования спеки в одной задаче: ограниченный параллелизм, устойчивость к падению отдельной сцены и переиспользование готовых фрагментов. Кэш пишется здесь же, а не отдельной задачей: он меняет тело `render_scenes`, и разделение заставило бы переписывать функцию дважды.
 
 **Files:**
 - Modify: `backend/agents/content/factory/clip_pipeline.py`
@@ -975,14 +1035,16 @@ git commit -m "feat(clip): раскадровка песни в Script по ст
 
 **Interfaces:**
 - Consumes: `generate_video_grok` (Task 4)
-- Produces: `render_scenes(scenes: list[dict], *, video_fn, concurrency: int = 4, retries: int = 2, on_progress=None) -> list[dict]` — каждый элемент `{"index": int, "path": str | None, "status": "done"|"still"|"failed"}`
+- Produces: `render_scenes(scenes: list[dict], *, video_fn, concurrency: int = 4, retries: int = 2, backoff_sec: float = 5.0, cache_dir: str | None = None, on_progress=None) -> list[dict]` — каждый элемент `{"index": int, "path": str, "status": "done"|"still"}`. При `"still"` в `path` лежит PNG старт-кадра, не видео: сборка обязана превратить его в статичный фрагмент.
 
 - [ ] **Step 1: Написать падающий тест**
 
 ```python
 # tests/test_clip_scenes.py
-"""Генерация сцен: параллельность, повторы, заглушка вместо провала."""
+"""Генерация сцен: параллельность, повторы, заглушка, кэш прогона."""
 import asyncio
+import json
+from unittest.mock import patch
 
 from backend.agents.content.factory.clip_pipeline import render_scenes
 
@@ -1009,7 +1071,8 @@ def test_retries_then_succeeds():
             raise RuntimeError("upstream timed out")
         return "http://v/ok.mp4"
 
-    res = asyncio.run(render_scenes(SCENES[:1], video_fn=flaky))
+    res = asyncio.run(render_scenes(SCENES[:1], video_fn=flaky,
+                                    backoff_sec=0))
     assert res[0]["status"] == "done"
     assert calls["n"] == 2
 
@@ -1019,9 +1082,47 @@ def test_falls_back_to_still_after_retries():
     async def always_fail(prompt, *, image_url, **kw):
         raise RuntimeError("boom")
 
-    res = asyncio.run(render_scenes(SCENES[:1], video_fn=always_fail, retries=2))
+    res = asyncio.run(render_scenes(SCENES[:1], video_fn=always_fail,
+                                    retries=2, backoff_sec=0))
     assert res[0]["status"] == "still"
     assert res[0]["path"] == "http://x/0.png"
+
+
+def test_slot_released_between_retries():
+    """Зависшая сцена не держит слот на повторе — иначе конвейер встаёт.
+
+    Две сцены, лимит 1. Первая падает и уходит на повтор; вторая обязана
+    успеть проскочить, а не ждать окончания всех попыток первой.
+    """
+    order = []
+
+    async def fail_first(prompt, *, image_url, **kw):
+        if image_url.endswith("0.png"):
+            order.append("first-try")
+            raise RuntimeError("boom")
+        order.append("second-scene")
+        return "http://v/ok.mp4"
+
+    asyncio.run(render_scenes(SCENES[:2], video_fn=fail_first,
+                              concurrency=1, retries=2, backoff_sec=0))
+    assert order.index("second-scene") < len(order) - 1, \
+        "вторая сцена должна пройти до последней попытки первой"
+
+
+def test_backoff_waits_between_attempts():
+    """Между попытками есть пауза — мгновенный повтор отобьётся так же."""
+    slept = []
+
+    async def always_fail(prompt, *, image_url, **kw):
+        raise RuntimeError("429")
+
+    async def fake_sleep(sec):
+        slept.append(sec)
+
+    with patch.object(asyncio, "sleep", new=fake_sleep):
+        asyncio.run(render_scenes(SCENES[:1], video_fn=always_fail,
+                                  retries=3, backoff_sec=5))
+    assert slept == [5, 10], "пауза растёт линейно, после последней не спим"
 
 
 def test_concurrency_is_bounded():
@@ -1059,6 +1160,65 @@ def test_order_preserved():
 
     res = asyncio.run(render_scenes(SCENES, video_fn=jittery))
     assert [r["index"] for r in res] == [0, 1, 2, 3, 4]
+
+
+def test_cached_scene_is_not_regenerated(tmp_path):
+    """Готовая сцена берётся из кэша — повтор прогона за неё не платит."""
+    cache = tmp_path / "job-1"
+    cache.mkdir()
+    (cache / "scene_0.json").write_text(
+        json.dumps({"path": "http://v/cached0.mp4", "status": "done"}),
+        encoding="utf-8")
+    calls = []
+
+    async def video(prompt, *, image_url, **kw):
+        calls.append(image_url)
+        return "http://v/fresh.mp4"
+
+    res = asyncio.run(render_scenes(SCENES, video_fn=video,
+                                    cache_dir=str(cache)))
+    assert res[0]["path"] == "http://v/cached0.mp4"
+    assert len(calls) == 4, "нулевая сцена из кэша, остальные четыре платные"
+
+
+def test_successful_scene_is_cached(tmp_path):
+    """Успешная сцена ложится в кэш — переживёт падение соседней."""
+    cache = tmp_path / "job-2"
+
+    async def video(prompt, *, image_url, **kw):
+        return "http://v/x.mp4"
+
+    asyncio.run(render_scenes(SCENES[:1], video_fn=video,
+                              cache_dir=str(cache)))
+    saved = json.loads((cache / "scene_0.json").read_text(encoding="utf-8"))
+    assert saved["path"] == "http://v/x.mp4"
+
+
+def test_still_fallback_is_not_cached(tmp_path):
+    """Заглушку не кэшируем: при повторе стоит попробовать снова."""
+    cache = tmp_path / "job-3"
+    cache.mkdir()
+
+    async def always_fail(prompt, *, image_url, **kw):
+        raise RuntimeError("boom")
+
+    asyncio.run(render_scenes(SCENES[:1], video_fn=always_fail,
+                              retries=1, backoff_sec=0, cache_dir=str(cache)))
+    assert not (cache / "scene_0.json").exists()
+
+
+def test_corrupt_cache_falls_back_to_generation(tmp_path):
+    """Битый файл кэша не роняет прогон, сцена генерится заново."""
+    cache = tmp_path / "job-4"
+    cache.mkdir()
+    (cache / "scene_0.json").write_text("{не json", encoding="utf-8")
+
+    async def video(prompt, *, image_url, **kw):
+        return "http://v/fresh.mp4"
+
+    res = asyncio.run(render_scenes(SCENES[:1], video_fn=video,
+                                    cache_dir=str(cache)))
+    assert res[0]["path"] == "http://v/fresh.mp4"
 ```
 
 - [ ] **Step 2: Убедиться, что падает**
@@ -1071,30 +1231,77 @@ Expected: FAIL — `ImportError: render_scenes`
 ```python
 # backend/agents/content/factory/clip_pipeline.py, дополнить
 import asyncio
+import json
+from pathlib import Path
 from typing import Any, Callable
 
 from loguru import logger
 
 
+def _cache_get(cache_dir: str | None, index: int) -> dict | None:
+    """Читает готовую сцену из кэша прогона.
+
+    Args:
+        cache_dir: папка кэша задачи или None.
+        index: номер сцены.
+
+    Returns:
+        Словарь `{"path", "status"}` или None, если сцены в кэше нет.
+    """
+    if not cache_dir:
+        return None
+    f = Path(cache_dir) / f"scene_{index}.json"
+    if not f.exists():
+        return None
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.warning("битый кэш сцены {}, генерю заново", index)
+        return None
+
+
+def _cache_put(cache_dir: str | None, index: int, result: dict) -> None:
+    """Сохраняет готовую сцену, чтобы повтор прогона за неё не платил."""
+    if not cache_dir or result.get("status") != "done":
+        return
+    try:
+        d = Path(cache_dir)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"scene_{index}.json").write_text(
+            json.dumps({"path": result["path"], "status": "done"}),
+            encoding="utf-8")
+    except OSError as exc:
+        logger.warning("не удалось закэшировать сцену {}: {}", index, exc)
+
+
 async def render_scenes(
     scenes: list[dict], *, video_fn: Callable, concurrency: int = 4,
-    retries: int = 2, on_progress: Callable[[int, int], None] | None = None,
+    retries: int = 2, backoff_sec: float = 5.0,
+    cache_dir: str | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
 ) -> list[dict]:
     """Оживляет старт-кадры сцен, ограничивая число одновременных задач.
 
-    Упавшая сцена повторяется `retries` раз; исчерпав попытки, отдаётся как
-    статичный кадр (`status="still"`) — клип собирается целым, оплаченные
-    соседние сцены не пропадают.
+    Упавшая сцена повторяется `retries` раз с нарастающей паузой; исчерпав
+    попытки, отдаётся как статичный кадр (`status="still"`) — клип
+    собирается целым, оплаченные соседние сцены не пропадают.
+
+    Готовые сцены кэшируются в `cache_dir`: повторный запуск после падения
+    не платит за то, что уже сгенерировано. Заглушки не кэшируются — при
+    повторе имеет смысл попробовать сгенерировать их заново.
 
     Args:
         scenes: элементы `{"index", "prompt", "frame_url"}`.
         video_fn: корутина генерации, сигнатура `(prompt, *, image_url)`.
         concurrency: предел одновременных задач.
-        retries: число повторов на сцену.
+        retries: число попыток на сцену.
+        backoff_sec: базовая пауза между попытками, растёт линейно.
+        cache_dir: папка кэша прогона; None отключает кэш.
         on_progress: вызывается как `(готово, всего)` по мере завершения.
 
     Returns:
         Список `{"index", "path", "status"}`, отсортированный по index.
+        `status` — `"done"` (видео) или `"still"` (кадр-заглушка).
     """
     sem = asyncio.Semaphore(concurrency)
     total = len(scenes)
@@ -1103,18 +1310,31 @@ async def render_scenes(
 
     async def one(sc: dict[str, Any]) -> dict:
         nonlocal done_count
-        async with sem:
+        cached = _cache_get(cache_dir, sc["index"])
+        if cached is not None:
+            out = {"index": sc["index"], **cached}
+        else:
+            out = {"index": sc["index"], "path": sc["frame_url"],
+                   "status": "still"}
             for attempt in range(1, retries + 1):
-                try:
-                    url = await video_fn(sc["prompt"], image_url=sc["frame_url"])
-                    out = {"index": sc["index"], "path": url, "status": "done"}
-                    break
-                except Exception as exc:
-                    logger.warning("сцена {} попытка {}/{}: {}",
-                                   sc["index"], attempt, retries, exc)
-            else:
-                out = {"index": sc["index"], "path": sc["frame_url"],
-                       "status": "still"}
+                # Слот семафора берётся на КАЖДУЮ попытку отдельно: иначе
+                # сцена, висящая в таймауте, держит слот и на повторе —
+                # четыре таких останавливают весь конвейер.
+                async with sem:
+                    try:
+                        url = await video_fn(sc["prompt"],
+                                             image_url=sc["frame_url"])
+                        out = {"index": sc["index"], "path": url,
+                               "status": "done"}
+                        _cache_put(cache_dir, sc["index"], out)
+                        break
+                    except Exception as exc:
+                        logger.warning("сцена {} попытка {}/{}: {}",
+                                       sc["index"], attempt, retries, exc)
+                if attempt < retries:
+                    # Пауза вне семафора: KIE отбивает по перегрузке, и
+                    # мгновенный повтор отобьётся так же.
+                    await asyncio.sleep(backoff_sec * attempt)
         async with lock:
             done_count += 1
             if on_progress:
@@ -1128,13 +1348,13 @@ async def render_scenes(
 - [ ] **Step 4: Тесты проходят**
 
 Run: `.venv/bin/pytest tests/test_clip_scenes.py -v`
-Expected: 6 passed
+Expected: 11 passed
 
 - [ ] **Step 5: Коммит**
 
 ```bash
 git add backend/agents/content/factory/clip_pipeline.py tests/test_clip_scenes.py
-git commit -m "feat(clip): параллельная генерация сцен с повторами и заглушкой"
+git commit -m "feat(clip): генерация сцен — параллелизм, повторы, кэш прогона"
 ```
 
 ---
@@ -1171,18 +1391,25 @@ def _draft(fac):
     return str(d.id)
 
 
-def test_clip_job_lifecycle_done():
-    """Счастливый путь: клип собран, путь записан, фото удалено."""
+def test_clip_job_lifecycle_done(tmp_path):
+    """Счастливый путь: клип собран, путь записан, файл фото стёрт с диска.
+
+    Фото кладётся настоящим файлом и проверяется его отсутствие: подмена
+    _drop_photo моком проверяла бы только запись в БД, а требование спеки
+    «фото не хранится» осталось бы недоказанным.
+    """
     from backend.agents.content.factory import clip_job as cj
     Session_ = _factory()
 
     def fac():
         return Session_()
 
+    photo = tmp_path / "hero.jpg"
+    photo.write_bytes(b"\xff\xd8\xff\xe0 fake jpeg")
+
     draft_id = _draft(fac)
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
-                             photo_path="/media/clip/photo.jpg",
-                             session_factory=fac)
+                             photo_path=str(photo), session_factory=fac)
 
     with patch.object(cj, "build_frames",
                       new=AsyncMock(return_value=[
@@ -1192,14 +1419,38 @@ def test_clip_job_lifecycle_done():
                           {"index": 0, "path": "http://v/0.mp4", "status": "done"}])), \
          patch.object(cj, "assemble_clip",
                       new=AsyncMock(return_value="/media/clip/final.mp4")), \
-         patch.object(cj, "deliver_clip", new=AsyncMock(return_value=None)), \
-         patch.object(cj, "_drop_photo", new=lambda p: None):
+         patch.object(cj, "deliver_clip", new=AsyncMock(return_value=None)):
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
     job = fac().get(ClipJob, _uuid.UUID(jid))
     assert job.status == "done"
     assert job.clip_path == "/media/clip/final.mp4"
-    assert job.photo_path is None, "фото должно быть забыто после сборки"
+    assert job.photo_path is None, "ссылка на фото должна быть очищена"
+    assert not photo.exists(), "сам файл фото должен быть удалён с диска"
+
+
+def test_photo_deleted_even_when_job_fails(tmp_path):
+    """Фото стирается и при провале — иначе чужое лицо остаётся на диске."""
+    from backend.agents.content.factory import clip_job as cj
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    photo = tmp_path / "hero2.jpg"
+    photo.write_bytes(b"\xff\xd8\xff\xe0 fake jpeg")
+
+    draft_id = _draft(fac)
+    jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
+                             photo_path=str(photo), session_factory=fac)
+
+    async def _boom(*a, **k):
+        raise RuntimeError("kie down")
+
+    with patch.object(cj, "build_frames", side_effect=_boom):
+        asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
+
+    assert not photo.exists(), "фото должно быть удалено и при падении"
 
 
 def test_clip_job_failure_keeps_song():
@@ -1218,8 +1469,7 @@ def test_clip_job_failure_keeps_song():
     async def _boom(*a, **k):
         raise RuntimeError("kie down")
 
-    with patch.object(cj, "build_frames", side_effect=_boom), \
-         patch.object(cj, "_drop_photo", new=lambda p: None):
+    with patch.object(cj, "build_frames", side_effect=_boom):
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
     job = fac().get(ClipJob, _uuid.UUID(jid))
@@ -1432,7 +1682,7 @@ def sanate_stale_clip_jobs(stale_after_minutes: int = 90, *,
 - [ ] **Step 5: Тесты проходят**
 
 Run: `.venv/bin/pytest tests/test_clip_job.py -v`
-Expected: 4 passed
+Expected: 5 passed
 
 - [ ] **Step 6: Коммит**
 
@@ -1508,6 +1758,27 @@ def test_assemble_refuses_when_nothing_survived():
                                      script=SCRIPT))
 
 
+def test_still_scene_converted_to_video():
+    """Заглушка-PNG превращается в видеофрагмент, а не идёт в склейку как есть.
+
+    Без этого ffmpeg получит картинку там, где ждёт видео, и клип
+    развалится именно в тот момент, когда одна сцена не сгенерилась.
+    """
+    ran = []
+    videos = [{"index": 0, "path": "http://v/0.mp4", "status": "done"},
+              {"index": 1, "path": "/m/frame_1.png", "status": "still"}]
+
+    with patch.object(cp, "_run_ffmpeg", new=lambda cmd: ran.append(cmd)), \
+         patch.object(cp, "_download",
+                      new=AsyncMock(side_effect=lambda u, d: d)):
+        asyncio.run(cp.assemble_clip(videos, music_path="/m/song.mp3",
+                                     script=SCRIPT))
+
+    flat = [" ".join(c) for c in ran]
+    assert any("zoompan" in c and "frame_1.png" in c for c in flat), \
+        "статичная сцена должна пройти через zoompan"
+
+
 def test_deliver_sends_signed_link():
     """Доставляется подписанная ссылка, не голый идентификатор."""
     sent = {}
@@ -1534,6 +1805,28 @@ Expected: FAIL — `build_frames` не найдена
 
 Ключевые требования к коду:
 - `build_frames` вызывает `_silent_start_frame(..., ref_path=photo_path)` для каждого бита и загружает результат через `upload_file` — Grok принимает только публичные URL;
+- **сцены со `status == "still"` содержат PNG, а не видео.** Перед склейкой каждая такая сцена превращается в видеофрагмент из статичного кадра с медленным наездом:
+
+```python
+def build_still_scene_cmd(png: str, dur: float, dest: str) -> list[str]:
+    """Делает видеофрагмент из одного кадра с медленным наездом.
+
+    Нужен там, где генерация сцены не удалась: клип должен остаться
+    целым, а не получить дыру или битый фрагмент.
+
+    Args:
+        png: путь к старт-кадру.
+        dur: длительность фрагмента, секунды.
+        dest: путь результата.
+
+    Returns:
+        Команда ffmpeg списком аргументов.
+    """
+    zoom = f"zoompan=z='min(zoom+0.0006,1.10)':d={int(dur * 25)}:s=720x1280:fps=25"
+    return ["ffmpeg", "-y", "-loop", "1", "-i", png, "-t", f"{dur}",
+            "-vf", zoom, "-c:v", "libx264", "-pix_fmt", "yuv420p", dest]
+```
+
 - `assemble_clip` бросает `ValueError("ни одной сцены не собралось")` на пустом входе;
 - субтитры строятся из `script.beats` (`line`) с равномерными таймингами по `CLIP_SCENE_SEC`;
 - аутро добавляется последней немой сценой (как в `assembly_nodes.py:93-101`), не пост-проходом;
@@ -1544,7 +1837,7 @@ Expected: FAIL — `build_frames` не найдена
 - [ ] **Step 4: Тесты проходят**
 
 Run: `.venv/bin/pytest tests/test_clip_assembly.py -v`
-Expected: 4 passed
+Expected: 5 passed
 
 - [ ] **Step 5: Коммит**
 
@@ -1692,7 +1985,7 @@ Expected: FAIL — маршрут не найден (404 на всех)
 - фото сохраняется под именем `uuid4().hex` в `MEDIA_DIR/"clip"/"upload"`, оригинальное имя пользователя в путь не попадает;
 - `GET /clip/{job_id}` — `status`, `stage`, `scenes_done`, `scenes_total`, а также подписанная ссылка при `status == "done"`;
 - `GET /clip/{job_id}/events` — SSE по образцу `song_events`, обязательно `db.expire_all()` в начале каждой итерации, потолок итераций 3600 (клип дольше песни);
-- `GET /clip/{job_id}/file` — проверка `verify_clip_sig(job_id, exp, sig)`, при провале 403; отдача `FileResponse`.
+- `GET /clip/{job_id}/file` — проверка `verify_clip_sig(job_id, exp, sig)`, при неверной или просроченной подписи 403; `RuntimeError` (секрет не задан) не глушить — пусть станет 500, это поломка конфигурации, а не отказ в доступе. Файл отдаётся `FileResponse` только при `status == "done"`; путь берётся из `clip_path` в БД, а не собирается из `job_id`, пришедшего в URL.
 
 Подключить роутер в `backend/main.py` рядом с `studio.router`.
 
@@ -1748,8 +2041,6 @@ def client(monkeypatch):
     Base.metadata.create_all(engine)
     Session_ = sm.sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(sm, "SessionLocal", Session_)
-    from backend.api import clip as clip_api
-    clip_api._RECENT.clear()
     return TestClient(app)
 
 
@@ -1781,14 +2072,27 @@ def test_wrong_invite_rejected(client):
     assert _post(client, _draft(), code="nope").status_code == 403
 
 
-def test_daily_limit_enforced(client):
-    """Больше лимита запусков в сутки с одного адреса — 429."""
+def test_daily_limit_enforced(client, monkeypatch):
+    """Исчерпав суточный лимит генераций, сервис отвечает 429."""
     from backend.api import clip as clip_api
-    clip_api.DAILY_LIMIT = 2
+    monkeypatch.setattr(clip_api, "DAILY_LIMIT", 2)
     with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
         assert _post(client, _draft()).status_code == 200
         assert _post(client, _draft()).status_code == 200
         assert _post(client, _draft()).status_code == 429
+
+
+def test_limit_survives_restart(client, monkeypatch):
+    """Счётчик живёт в БД: перезапуск процесса не обнуляет потолок трат."""
+    from backend.api import clip as clip_api
+    monkeypatch.setattr(clip_api, "DAILY_LIMIT", 1)
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        assert _post(client, _draft()).status_code == 200
+
+    # Новый TestClient = новый процесс приложения; БД та же.
+    fresh = TestClient(app)
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        assert _post(fresh, _draft()).status_code == 429
 ```
 
 - [ ] **Step 2: Убедиться, что падает**
@@ -1802,25 +2106,31 @@ Expected: FAIL — код не проверяется, приходит 200
 
 ```python
 DAILY_LIMIT = int(os.environ.get("CLIP_DAILY_LIMIT", "5"))
-_RECENT: dict[str, list[float]] = {}
 
 
-def _check_rate(ip: str) -> None:
-    """Ограничивает число запусков с адреса за сутки.
+def _check_rate(db: Session) -> None:
+    """Ограничивает число запусков клипа за сутки по всему сервису.
 
-    Один клип стоит ~450 кредитов реальных денег, поэтому лимит —
-    защита баланса, а не удобство.
+    Считает по БД, а не по словарю в памяти и не по IP: словарь умирает
+    при рестарте, IP подделывается заголовком и склеивается за NAT. Один
+    клип стоит ~450 кредитов реальных денег, поэтому счётчик обязан
+    переживать перезапуск.
+
+    Args:
+        db: сессия БД.
 
     Raises:
-        HTTPException: лимит исчерпан (429).
+        HTTPException: суточный лимит исчерпан (429).
     """
-    now = time.time()
-    hits = [t for t in _RECENT.get(ip, []) if now - t < 86400]
-    if len(hits) >= DAILY_LIMIT:
-        raise HTTPException(429, "лимит запусков на сегодня исчерпан")
-    hits.append(now)
-    _RECENT[ip] = hits
+    since = datetime.now(timezone.utc) - timedelta(days=1)
+    started = db.execute(
+        select(func.count()).select_from(ClipJob)
+        .where(ClipJob.started_at >= since)).scalar_one()
+    if started >= DAILY_LIMIT:
+        raise HTTPException(429, "лимит генераций на сегодня исчерпан")
 ```
+
+Глобальный счётчик, а не по пользователю: пока фича закрыта инвайт-кодом, задача лимита — не справедливость, а потолок трат.
 
 Проверка кода — сразу после разбора формы:
 
@@ -1837,7 +2147,7 @@ def _check_rate(ip: str) -> None:
 - [ ] **Step 4: Тесты проходят**
 
 Run: `.venv/bin/pytest tests/test_clip_limits.py -v`
-Expected: 2 passed
+Expected: 3 passed
 
 - [ ] **Step 5: Коммит**
 
@@ -1848,104 +2158,7 @@ git commit -m "feat(clip): инвайт-код и суточный лимит з
 
 ---
 
-### Task 12: Возобновление упавшего прогона
-
-Спека требует переиспользовать готовые фрагменты: падение на последней сцене иначе сжигает два десятка оплаченных генераций.
-
-**Files:**
-- Modify: `backend/agents/content/factory/clip_pipeline.py`
-- Test: `tests/test_clip_resume.py`
-
-**Interfaces:**
-- Produces: `render_scenes(..., cache_dir: str | None = None)` — готовые фрагменты кладутся в `cache_dir/scene_{index}.mp4` и переиспользуются при повторе.
-
-- [ ] **Step 1: Написать падающий тест**
-
-```python
-# tests/test_clip_resume.py
-"""Повторный запуск не переплачивает за уже готовые сцены."""
-import asyncio
-import json
-from pathlib import Path
-
-from backend.agents.content.factory.clip_pipeline import render_scenes
-
-SCENES = [{"index": i, "prompt": f"кадр {i}", "frame_url": f"http://x/{i}.png"}
-          for i in range(3)]
-
-
-def test_cached_scenes_are_not_regenerated(tmp_path):
-    """Сцена с готовым фрагментом в кэше не идёт в платный вызов."""
-    cache = tmp_path / "clip-job-1"
-    cache.mkdir()
-    (cache / "scene_0.json").write_text(
-        json.dumps({"path": "http://v/cached0.mp4", "status": "done"}),
-        encoding="utf-8")
-
-    calls = []
-
-    async def video(prompt, *, image_url, **kw):
-        calls.append(image_url)
-        return "http://v/fresh.mp4"
-
-    res = asyncio.run(render_scenes(SCENES, video_fn=video,
-                                    cache_dir=str(cache)))
-
-    assert res[0]["path"] == "http://v/cached0.mp4"
-    assert len(calls) == 2, "две оставшиеся сцены, нулевая взята из кэша"
-
-
-def test_successful_scene_is_cached(tmp_path):
-    """Готовая сцена записывается в кэш — переживёт падение соседней."""
-    cache = tmp_path / "clip-job-2"
-    cache.mkdir()
-
-    async def video(prompt, *, image_url, **kw):
-        return "http://v/x.mp4"
-
-    asyncio.run(render_scenes(SCENES[:1], video_fn=video,
-                              cache_dir=str(cache)))
-    saved = json.loads((cache / "scene_0.json").read_text(encoding="utf-8"))
-    assert saved["path"] == "http://v/x.mp4"
-
-
-def test_still_fallback_is_not_cached(tmp_path):
-    """Заглушку не кэшируем: при повторе стоит попробовать сгенерить заново."""
-    cache = tmp_path / "clip-job-3"
-    cache.mkdir()
-
-    async def always_fail(prompt, *, image_url, **kw):
-        raise RuntimeError("boom")
-
-    asyncio.run(render_scenes(SCENES[:1], video_fn=always_fail,
-                              cache_dir=str(cache), retries=1))
-    assert not (cache / "scene_0.json").exists()
-```
-
-- [ ] **Step 2: Убедиться, что падает**
-
-Run: `.venv/bin/pytest tests/test_clip_resume.py -v`
-Expected: FAIL — `render_scenes() got an unexpected keyword argument 'cache_dir'`
-
-- [ ] **Step 3: Реализация**
-
-Дополнить `render_scenes`: параметр `cache_dir: str | None = None`; в начале `one()` — чтение `cache_dir/scene_{index}.json`, при попадании вернуть без вызова `video_fn`; после успеха (`status == "done"`, но не `"still"`) — запись файла. Кэш адресуется по идентификатору задачи, поэтому `clip_job.run_clip_job` передаёт `cache_dir=str(MEDIA_DIR / "clip" / job_id)`.
-
-- [ ] **Step 4: Тесты проходят**
-
-Run: `.venv/bin/pytest tests/test_clip_resume.py -v`
-Expected: 3 passed
-
-- [ ] **Step 5: Коммит**
-
-```bash
-git add backend/agents/content/factory/clip_pipeline.py backend/agents/content/factory/clip_job.py tests/test_clip_resume.py
-git commit -m "feat(clip): переиспользование готовых сцен при повторном запуске"
-```
-
----
-
-### Task 13: Приёмка — отладочный прогон на реальном API
+### Task 12: Приёмка — отладочный прогон на реальном API
 
 Первая и единственная задача, которая тратит кредиты. Выполняется вручную, после зелёных тестов.
 
@@ -2030,10 +2243,18 @@ git commit -m "chore(clip): скрипт отладочного прогона �
 
 ## Итог
 
-13 задач. Порядок: инфраструктура (1-4) → конвейер (5-9) → API (10-11) → возобновление (12) → приёмка (13).
+12 задач. Порядок: инфраструктура (1-4) → конвейер (5-9) → API (10-11) → приёмка (12).
 
-Задачи 1-4 независимы и могут выполняться параллельно. Задачи 5-9 зависят от 4 (клиент Grok) и 1 (модель). Задачи 10-11 зависят от 8. Задача 12 дополняет 7. Задача 13 — последняя, после всех.
+Задачи 1-4 независимы и могут выполняться параллельно. Задачи 5-9 зависят от 4 (клиент Grok) и 1 (модель). Задачи 10-11 зависят от 8. Задача 12 — последняя, после всех.
 
-Тесты: ~43 штуки, ни один не обращается к платному API. Единственный платный шаг — задача 13, и та в отладочном режиме на двух сценах (~50 кредитов вместо ~450).
+Тесты: ~50 штук, ни один не обращается к платному API. Единственный платный шаг — задача 12, и та в отладочном режиме на двух сценах (~50 кредитов вместо ~450).
+
+**Разбор граблей, заложенных в этот план сознательно** (вскрыты аудитом 2026-07-20, каждая закрыта тестом):
+- слот параллелизма освобождается между попытками — иначе зависшие сцены останавливают конвейер;
+- сцена-заглушка проходит через `zoompan` — PNG нельзя скармливать склейке как видео;
+- таймаут проверяется подменой часов, а не `max_wait=0` — иначе тест не трогает цикл опроса;
+- удаление фото проверяется на настоящем файле — мок `_drop_photo` доказывал только запись в БД;
+- лимит трат считается в БД — счётчик в памяти обнулялся рестартом, а IP подделывается;
+- отсутствие HMAC-секрета падает, а не маскируется под «неверную подпись».
 
 **Что осталось за рамками плана** (сознательно, отдельными циклами): упаковка/лендинг, приём платежей, реклама. Клип первой версии отдаётся по инвайт-коду — публичная кнопка без оплаты сжигает баланс.
