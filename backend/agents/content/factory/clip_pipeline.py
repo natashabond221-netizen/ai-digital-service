@@ -175,3 +175,21 @@ async def render_scenes(
 
     results = await asyncio.gather(*(one(s) for s in scenes))
     return sorted(results, key=lambda r: r["index"])
+
+
+# ЗАГЛУШКИ задачи 9 (кадры, сборка, доставка). Существуют, чтобы clip_job мог
+# импортировать конвейер целиком уже сейчас; настоящая реализация — Task 9.
+async def build_frames(script: Script, *, photo_path: str | None) -> list[dict]:
+    """Старт-кадры сцен с лицом героя. Реализация — Task 9."""
+    raise NotImplementedError("build_frames будет реализована в Task 9")
+
+
+async def assemble_clip(videos: list[dict], *, music_path: str | None,
+                        script: Script) -> str:
+    """Склейка клипа с музыкой и субтитрами. Реализация — Task 9."""
+    raise NotImplementedError("assemble_clip будет реализована в Task 9")
+
+
+async def deliver_clip(job_id: str, *, contact: str, kind: str) -> None:
+    """Доставка подписанной ссылки. Реализация — Task 9."""
+    raise NotImplementedError("deliver_clip будет реализована в Task 9")
