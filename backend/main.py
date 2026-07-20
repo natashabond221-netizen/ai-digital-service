@@ -9,6 +9,7 @@ from backend.agents.content.factory.song_job import sanate_stale_song_jobs
 from backend.agents.hunter.jobs import sanate_stale_jobs
 from backend.api.admin import router as admin_router
 from backend.api.chat import router as chat_router
+from backend.api.clip import router as clip_router
 from backend.api.content import router as content_router
 from backend.api.hunter import router as hunter_router
 from backend.api.inbound import router as inbound_router
@@ -63,6 +64,7 @@ app.include_router(chat_router)
 app.include_router(content_router)
 app.include_router(screenwriter_router)
 app.include_router(studio_router)
+app.include_router(clip_router)
 
 # StaticFiles mount для контент-агента: медиа из media/content_drafts доступны по /media/content_drafts/<file>
 # Монтируем MEDIA_DIR.parent (media/), чтобы URL совпал со структурой.

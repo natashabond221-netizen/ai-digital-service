@@ -1,0 +1,112 @@
+"""Эндпоинты клипа: согласие, валидация фото, идемпотентность, доступ."""
+import io
+import uuid
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+
+from backend.db.models import Base, ClipJob, SongDraft
+from backend.main import app
+
+
+@pytest.fixture()
+def client(monkeypatch):
+    from backend.core.settings import settings
+    # Секрет обязателен: без него подпись ссылок падает RuntimeError —
+    # это поломка конфигурации, и API её намеренно не глушит.
+    monkeypatch.setattr(settings, "audit_hmac_secret", "test-secret")
+    from backend.db import session as sm
+    engine = create_engine("sqlite:///:memory:",
+                           connect_args={"check_same_thread": False},
+                           poolclass=StaticPool, future=True)
+    Base.metadata.create_all(engine)
+    Session_ = sm.sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(sm, "SessionLocal", Session_)
+    return TestClient(app)
+
+
+def _photo() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (512, 512), (10, 20, 30)).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def _draft_id() -> str:
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    d = SongDraft(event="юбилей", genre="pop", lyrics="[verse]\nстрока\n",
+                  heroes=[], guests=[], track_path="/m/a.mp3")
+    s.add(d)
+    s.commit()
+    return str(d.id)
+
+
+def test_start_requires_consent(client):
+    """Без отметки о правах на фото запуск запрещён."""
+    did = _draft_id()
+    r = client.post(f"/clip/{did}/start",
+                    files={"photo": ("h.jpg", _photo(), "image/jpeg")},
+                    data={"contact": "@m", "contact_kind": "telegram",
+                          "consent": "false"})
+    assert r.status_code == 400
+    assert "согласие" in r.json()["detail"].lower()
+
+
+def test_start_rejects_non_image(client):
+    """Расширение .jpg не спасает: содержимое проверяется."""
+    did = _draft_id()
+    r = client.post(f"/clip/{did}/start",
+                    files={"photo": ("h.jpg", b"MZ\x90\x00" * 100, "image/jpeg")},
+                    data={"contact": "@m", "contact_kind": "telegram",
+                          "consent": "true"})
+    assert r.status_code == 400
+
+
+def test_start_creates_job(client):
+    """Валидный запрос создаёт задачу и возвращает её id."""
+    did = _draft_id()
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        r = client.post(f"/clip/{did}/start",
+                        files={"photo": ("h.jpg", _photo(), "image/jpeg")},
+                        data={"contact": "@m", "contact_kind": "telegram",
+                              "consent": "true"})
+    assert r.status_code == 200
+    assert "job_id" in r.json()
+
+
+def test_start_is_idempotent(client):
+    """Второй запуск не создаёт вторую генерацию — 450 кредитов не сгорают."""
+    did = _draft_id()
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        a = client.post(f"/clip/{did}/start",
+                        files={"photo": ("h.jpg", _photo(), "image/jpeg")},
+                        data={"contact": "@m", "contact_kind": "telegram",
+                              "consent": "true"}).json()
+        b = client.post(f"/clip/{did}/start",
+                        files={"photo": ("h.jpg", _photo(), "image/jpeg")},
+                        data={"contact": "@m", "contact_kind": "telegram",
+                              "consent": "true"}).json()
+    assert a["job_id"] == b["job_id"]
+
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    assert s.query(ClipJob).count() == 1
+
+
+def test_file_requires_valid_signature(client):
+    """Без подписи файл не отдаётся — перебор ID бесполезен."""
+    r = client.get(f"/clip/{uuid.uuid4()}/file?exp=9999999999&sig=WRONG")
+    assert r.status_code in (403, 404)
+
+
+def test_unknown_draft_404(client):
+    """Неизвестный черновик — 404, а не создание задачи в пустоту."""
+    r = client.post(f"/clip/{uuid.uuid4()}/start",
+                    files={"photo": ("h.jpg", _photo(), "image/jpeg")},
+                    data={"contact": "@m", "contact_kind": "telegram",
+                          "consent": "true"})
+    assert r.status_code == 404
