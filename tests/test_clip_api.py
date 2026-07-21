@@ -1,6 +1,7 @@
 """Эндпоинты клипа: согласие, валидация фото, идемпотентность, доступ."""
 import io
 import uuid
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -100,6 +101,36 @@ def test_start_is_idempotent(client):
     from backend.db import session as sm
     s = sm.SessionLocal()
     assert s.query(ClipJob).count() == 1
+
+
+@pytest.mark.parametrize("fmt, name, ext", [
+    ("JPEG", "h.png", ".jpg"),   # имя врёт — расширение берём по содержимому
+    ("PNG", "h.jpg", ".png"),
+    ("WEBP", "h.jpg", ".webp"),
+])
+def test_saved_photo_has_extension_by_content(client, tmp_path, fmt, name, ext):
+    """Файл сохраняется с расширением по РЕАЛЬНОМУ содержимому.
+
+    Без расширения KIE отвечает 500 «File type not supported» — тип он
+    определяет по имени файла (инцидент 2026-07-21). Имя при этом остаётся
+    своим (uuid): из пользовательского берётся ровно ничего.
+    """
+    did = _draft_id()
+    buf = io.BytesIO()
+    Image.new("RGB", (512, 512), (10, 20, 30)).save(buf, format=fmt)
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        r = client.post(f"/clip/{did}/start",
+                        files={"photo": (name, buf.getvalue(), "image/jpeg")},
+                        data={"contact": "@m", "contact_kind": "telegram",
+                              "consent": "true"})
+    assert r.status_code == 200
+
+    saved = next((tmp_path / "upload").iterdir())
+    assert saved.suffix == ext
+    # Имя своё (uuid), из присланного не берётся ничего — защита от обхода
+    # каталога остаётся в силе.
+    assert saved.stem != Path(name).stem
+    assert len(saved.stem) == 32
 
 
 def test_file_requires_valid_signature(client):
