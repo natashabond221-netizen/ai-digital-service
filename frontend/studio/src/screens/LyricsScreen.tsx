@@ -16,6 +16,7 @@ export default function LyricsScreen() {
         event: data.event, heroes: data.heroes, guests: data.guests,
         theme: data.theme, genre: data.genre,
         mood: data.mood, about: data.about, special: data.special,
+        facts: data.facts.map((f) => f.trim()).filter(Boolean),
         vocal_gender: data.vocalGender || null, vocal_timbre: data.vocalTimbre,
       });
       setField("draftId", out.draft_id);

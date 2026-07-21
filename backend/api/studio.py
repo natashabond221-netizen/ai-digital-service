@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
                      UploadFile)
@@ -66,6 +66,8 @@ class LyricsIn(BaseModel):
     mood: str = Field(default="", max_length=500)
     about: str = Field(default="", max_length=500)
     special: str = Field(default="", max_length=500)
+    # Короткие факты списком — каждый обязан прозвучать в песне.
+    facts: list[Annotated[str, Field(max_length=120)]] = Field(default=[], max_length=7)
     vocal_gender: Literal["m", "f", "mixed"] | None = None
     vocal_timbre: Literal["normal", "deep", "raspy", "smooth"] | None = None
     own_lyrics: bool = False                       # свой текст без обращения к LLM

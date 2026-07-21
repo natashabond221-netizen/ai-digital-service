@@ -7,6 +7,7 @@ export type ScreenId =
 export interface WizardData {
   eventId: string; event: string; heroes: Hero[]; guests: Guest[];
   mood: string; about: string; special: string;
+  facts: string[];
   theme: string; genre: string;
   vocalGender: "m" | "f" | "mixed" | "";
   vocalTimbre: "normal" | "deep" | "raspy" | "smooth";
@@ -15,6 +16,7 @@ export interface WizardData {
 
 const INITIAL: WizardData = {
   eventId: "", event: "", heroes: [], guests: [], mood: "", about: "", special: "",
+  facts: [""],
   theme: "", genre: "", vocalGender: "", vocalTimbre: "normal",
 };
 
