@@ -13,6 +13,9 @@ MAX_BYTES = 10 * 1024 * 1024
 MIN_SIDE = 256
 MAX_SIDE = 8192
 ALLOWED = {"JPEG", "PNG", "WEBP"}
+# Расширение по распознанному формату: имя файла от клиента не используется,
+# а без расширения файловый хост не понимает тип содержимого.
+EXT_BY_FORMAT = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
 
 
 class PhotoRejected(ValueError):

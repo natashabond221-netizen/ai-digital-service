@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory.clip_job import create_clip_job, run_clip_job
 from backend.core import clip_signing
-from backend.core.image_validation import PhotoRejected, validate_photo
+from backend.core.image_validation import (EXT_BY_FORMAT, PhotoRejected,
+                                           validate_photo)
 from backend.db import session as _session_module
 from backend.db.models import ClipJob, SongDraft
 
@@ -130,7 +131,7 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
 
     data = await photo.read()
     try:
-        validate_photo(data)
+        fmt, _, _ = validate_photo(data)
     except PhotoRejected as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -143,8 +144,12 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
         return {"job_id": str(existing.id)}
 
     # Имя файла своё: пользовательское в путь не попадает (обход каталога).
+    # Расширение — из формата, распознанного ПО СОДЕРЖИМОМУ, а не из имени,
+    # присланного браузером. Без расширения файловый хост KIE отвечает
+    # 500 "File type not supported": тип он определяет по имени (инцидент
+    # 2026-07-21, клип падал на первой же загрузке фото).
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    photo_path = UPLOAD_DIR / uuid.uuid4().hex
+    photo_path = UPLOAD_DIR / (uuid.uuid4().hex + EXT_BY_FORMAT[fmt])
     photo_path.write_bytes(data)
 
     job_id = create_clip_job(draft_id, contact=contact,
