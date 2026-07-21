@@ -67,7 +67,7 @@ async def song_lyrics_node(payload: dict, *, router) -> dict:
     logger.info("song_agent: генерю текст, жанр={}", payload.get("genre"))
     raw = await router.acomplete(
         prompt=prompt, system_prompt="Ты — профессиональный автор песен.",
-        task_type="content", raise_on_exhausted=True,
+        task_type="content", raise_on_exhausted=True, max_tokens=4000,
     )
     title, lyrics = _split_title(raw or "")
     return {"lyrics": lyrics, "title": title}

@@ -432,3 +432,39 @@ def test_songs_empty_ids(client):
     r = client.get("/studio/songs?ids=")
     assert r.status_code == 200
     assert r.json() == []
+
+
+# --- Факты: список коротких строк в LyricsIn ---
+
+
+def test_lyrics_in_accepts_facts(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "x", "title": "T"})) as spy:
+        r = client.post("/studio/song/lyrics", json={
+            "event": "Свадьба", "genre": "pop", "heroes": [{"name": "Аня"}],
+            "facts": ["познакомились на Алтае", "собака Байкал"]})
+    assert r.status_code == 200
+    assert spy.await_args.args[0]["facts"] == ["познакомились на Алтае", "собака Байкал"]
+
+
+def test_lyrics_in_facts_optional(client):
+    with patch("backend.api.studio.song_lyrics_node",
+               new=AsyncMock(return_value={"lyrics": "x", "title": "T"})) as spy:
+        r = client.post("/studio/song/lyrics", json={
+            "event": "Свадьба", "genre": "pop", "heroes": [{"name": "Аня"}]})
+    assert r.status_code == 200
+    assert spy.await_args.args[0]["facts"] == []
+
+
+def test_lyrics_in_rejects_overlong_fact(client):
+    r = client.post("/studio/song/lyrics", json={
+        "event": "Свадьба", "genre": "pop", "heroes": [{"name": "Аня"}],
+        "facts": ["x" * 121]})
+    assert r.status_code == 422
+
+
+def test_lyrics_in_rejects_too_many_facts(client):
+    r = client.post("/studio/song/lyrics", json={
+        "event": "Свадьба", "genre": "pop", "heroes": [{"name": "Аня"}],
+        "facts": ["факт"] * 8})
+    assert r.status_code == 422

@@ -3,7 +3,7 @@ export interface Guest { name: string; role?: string; wish?: string; audio_path?
 export interface LyricsPayload {
   event: string; heroes: Hero[]; guests: Guest[];
   theme: string; theme_audio_path?: string | null; genre: string;
-  mood?: string; about?: string; special?: string;
+  mood?: string; about?: string; special?: string; facts?: string[];
   vocal_gender?: "m" | "f" | "mixed" | null;
   vocal_timbre?: "normal" | "deep" | "raspy" | "smooth";
   own_lyrics?: boolean; lyrics?: string;

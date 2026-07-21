@@ -1,6 +1,7 @@
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { SongWizardProvider } from "@/state/SongWizardContext";
 import LyricsScreen from "./LyricsScreen";
+import ThemeGenreScreen from "./ThemeGenreScreen";
 import * as api from "@/api/studio";
 import { vi, test, expect, beforeEach } from "vitest";
 
@@ -33,4 +34,15 @@ test("503 показывает ошибку", async () => {
   render(<SongWizardProvider><LyricsScreen /></SongWizardProvider>);
   fireEvent.click(screen.getByText(/Написать за меня/));
   await waitFor(() => expect(screen.getByText(/LLM занят/)).toBeInTheDocument());
+});
+
+test("факты уходят в payload createLyrics", async () => {
+  const spy = vi.spyOn(api, "createLyrics").mockResolvedValue({
+    draft_id: "d1", lyrics: "x", title: "T" });
+  render(<SongWizardProvider><ThemeGenreScreen /><LyricsScreen /></SongWizardProvider>);
+  fireEvent.change(screen.getByPlaceholderText(/познакомились на Алтае/i),
+    { target: { value: "собака Байкал" } });
+  fireEvent.click(screen.getByText(/Написать за меня/));
+  await waitFor(() => expect(spy).toHaveBeenCalled());
+  expect(spy.mock.calls[0][0].facts).toEqual(["собака Байкал"]);
 });
