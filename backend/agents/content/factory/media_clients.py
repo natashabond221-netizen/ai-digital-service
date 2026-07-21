@@ -7,12 +7,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 from pathlib import Path
 
 import httpx
 from loguru import logger
+
+from . import media_config as cfg
 
 UPLOAD_URL = "https://kieai.redpandaai.co/api/file-stream-upload"
 SUNO_GENERATE_URL = "https://api.kie.ai/api/v1/generate"
@@ -237,3 +240,70 @@ async def generate_video_veo(
                 await asyncio.sleep(poll_interval)
     except httpx.HTTPError as e:
         raise MediaClientError(f"veo http error: {e}") from e
+
+
+async def generate_video_grok(
+    prompt: str, *, image_url: str, duration: int = 6,
+    max_wait: int = 600, poll_interval: int = 5,
+) -> str:
+    """Оживляет старт-кадр через Grok Imagine (jobs/createTask).
+
+    Контракт выверен пробами к KIE 2026-07-20: `duration` передаётся
+    строкой (иначе HTTP 500), разрешение 720p, вертикальный кадр.
+
+    Args:
+        prompt: описание движения камеры и настроения.
+        image_url: публичный URL старт-кадра.
+        duration: длительность в секундах.
+        max_wait: предельное ожидание готовности, секунды.
+        poll_interval: пауза между опросами, секунды.
+
+    Returns:
+        URL готового mp4.
+
+    Raises:
+        MediaClientError: задача упала, истёк таймаут или сеть недоступна.
+    """
+    body = {
+        "model": cfg.GROK_VIDEO_MODEL,
+        "input": {
+            "prompt": prompt,
+            "image_urls": [image_url],
+            "duration": str(duration),
+            "resolution": cfg.GROK_RESOLUTION,
+            "aspect_ratio": cfg.GROK_ASPECT,
+            "mode": cfg.GROK_MODE,
+            "nsfw_checker": True,
+        },
+    }
+    try:
+        async with _client() as c:
+            r = await c.post(f"{cfg.KIE_BASE_URL}/api/v1/jobs/createTask",
+                             json=body)
+            r.raise_for_status()
+            task_id = ((r.json() or {}).get("data") or {}).get("taskId")
+            if not task_id:
+                raise MediaClientError(f"grok no taskId: {r.text[:200]}")
+
+            start = time.monotonic()
+            while True:
+                if time.monotonic() - start > max_wait:
+                    raise MediaClientError(f"grok {task_id} timeout {max_wait}s")
+                rr = await c.get(f"{cfg.KIE_BASE_URL}/api/v1/jobs/recordInfo",
+                                 params={"taskId": task_id})
+                rr.raise_for_status()
+                data = (rr.json() or {}).get("data") or {}
+                state = data.get("state")
+                if state == "success":
+                    raw = data.get("resultJson") or "{}"
+                    urls = (json.loads(raw) or {}).get("resultUrls") or []
+                    if not urls:
+                        raise MediaClientError(
+                            f"grok {task_id}: пустой resultUrls")
+                    return urls[0]
+                if state == "fail":
+                    raise MediaClientError(
+                        f"grok {task_id}: {data.get('failMsg') or 'fail'}")
+                await asyncio.sleep(poll_interval)
+    except httpx.HTTPError as exc:
+        raise MediaClientError(f"grok HTTP: {exc}") from exc

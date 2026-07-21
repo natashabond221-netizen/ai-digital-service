@@ -903,3 +903,38 @@ class SongJob(Base):
         DateTime(timezone=True), nullable=True)
     error_msg: Mapped[str | None] = mapped_column(String(512))
     track_path: Mapped[str | None] = mapped_column(String(512))
+
+
+class ClipJob(Base):
+    """Один запуск сборки клипа по готовой песне.
+
+    Зеркалит SongJob: status/stage/heartbeat для SSE-прогресса, sanation
+    на старте FastAPI закрывает задачи, не пережившие рестарт.
+    """
+
+    __tablename__ = "clip_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True,
+                                          default=uuid.uuid4)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    draft_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("song_drafts.id", ondelete="SET NULL"),
+        nullable=True)
+    stage: Mapped[str | None] = mapped_column(String(32))
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    error_msg: Mapped[str | None] = mapped_column(String(512))
+    clip_path: Mapped[str | None] = mapped_column(String(512))
+    contact: Mapped[str | None] = mapped_column(String(255))
+    contact_kind: Mapped[str | None] = mapped_column(String(16))
+    consent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    photo_path: Mapped[str | None] = mapped_column(String(512))
+    scenes_total: Mapped[int] = mapped_column(Integer, nullable=False,
+                                              server_default="0")
+    scenes_done: Mapped[int] = mapped_column(Integer, nullable=False,
+                                             server_default="0")

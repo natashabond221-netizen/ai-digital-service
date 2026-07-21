@@ -76,6 +76,50 @@ export function streamEvents(draftId: string, onEvent: (e: SseEvent) => void): (
   return () => es.close();
 }
 
+export interface ClipStatus {
+  status: string; stage: string;
+  scenes_done: number | null; scenes_total: number | null;
+  error: string | null; url?: string;
+}
+
+/** Запускает сборку клипа. Фото уходит multipart — как голос гостя в /stt. */
+export async function startClip(draftId: string, opts: {
+  photo: File; contact: string; contactKind: string; invite?: string;
+}): Promise<{ job_id: string }> {
+  const fd = new FormData();
+  fd.append("photo", opts.photo);
+  fd.append("contact", opts.contact);
+  fd.append("contact_kind", opts.contactKind);
+  fd.append("consent", "true");       // форма шлётся только с отмеченной галкой
+  if (opts.invite) fd.append("invite", opts.invite);
+  const r = await fetch(`/clip/${draftId}/start`, { method: "POST", body: fd });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({}));
+    throw new ApiError(r.status, (detail as { detail?: string }).detail ?? `HTTP ${r.status}`);
+  }
+  return r.json() as Promise<{ job_id: string }>;
+}
+
+export async function getClip(jobId: string): Promise<ClipStatus> {
+  const r = await fetch(`/clip/${jobId}`);
+  if (!r.ok) throw new ApiError(r.status, `HTTP ${r.status}`);
+  return r.json() as Promise<ClipStatus>;
+}
+
+export interface ClipSseEvent {
+  stage: string; status: string;
+  scenes_done: number | null; scenes_total: number | null;
+}
+
+export function streamClipEvents(jobId: string,
+                                 onEvent: (e: ClipSseEvent) => void): () => void {
+  const es = new EventSource(`/clip/${jobId}/events`);
+  es.onmessage = (ev) => {
+    try { onEvent(JSON.parse(ev.data) as ClipSseEvent); } catch { /* игнор битого кадра */ }
+  };
+  return () => es.close();
+}
+
 // track_path из БД — абсолютный путь на диске; в URL берём суффикс от /media/.
 // SEC-M1: если /media/ в пути нет — пустая строка (не раскрываем абсолютный путь ФС).
 export function mediaUrl(trackPath: string | null): string {

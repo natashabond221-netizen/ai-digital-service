@@ -317,7 +317,8 @@ def _public_media_url(dest: Path) -> str:
 
 async def _silent_start_frame(client, prompt: str, niche: str, index: int,
                               *, frame_host: str = "redpanda",
-                              image_provider: str = "kie") -> str:
+                              image_provider: str = "kie",
+                              ref_path: str | None = None) -> str:
     """Старт-кадр немой сцены: Nano-Banana text→image по промпту сцены.
 
     Kling/Seedance image→video требует обязательный image_url, а немым сценам
@@ -336,6 +337,9 @@ async def _silent_start_frame(client, prompt: str, niche: str, index: int,
             "media" (наш публичный /media-mount; H3-обход, если модель не берёт
             redpandaai-URL).
         image_provider: "kie" (KIE Nano) | "openrouter" (OpenRouter Nano Banana).
+        ref_path: опц. фото-референс героя (клип к песне) — кадр идёт image→image,
+            лицо сохраняется. Учитывается ТОЛЬКО на KIE-пути: контракт image→image
+            у OpenRouter не выверен, а закадровый формат в проде ходит через него.
 
     Returns:
         Публичный URL кадра для image_url.
@@ -352,9 +356,24 @@ async def _silent_start_frame(client, prompt: str, niche: str, index: int,
                    "aspect_ratio": "9:16", "dest": str(dest)},
             max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
     else:
+        # Референс есть → image→image, лицо героя сохраняется. Без него —
+        # прежнее поведение text→image (не ломаем существующие ролики).
+        if ref_path:
+            # Seedream: image_urls — МАССИВ (строковое image_url не читается),
+            # quality обязателен. Контракт выверен пробами 2026-07-20.
+            model = cfg.KIE_SCENE_FRAME_MODEL
+            payload = {
+                "prompt": prompt,
+                "image_urls": [await upload_file(ref_path)],
+                "aspect_ratio": "9:16",
+                "quality": cfg.KIE_SCENE_FRAME_QUALITY,
+            }
+        else:
+            model = cfg.KIE_REF_MODEL
+            payload = {"prompt": prompt, "aspect_ratio": "9:16",
+                       "output_format": "png"}
         url, _ = await client.create_and_wait(
-            model=cfg.KIE_REF_MODEL,
-            input={"prompt": prompt, "aspect_ratio": "9:16", "output_format": "png"},
+            model=model, input=payload,
             max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
         await _download(url, dest)
     if frame_host == "media":

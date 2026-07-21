@@ -4,6 +4,7 @@ import * as studioApi from "@/api/studio";
 import type { SseEvent } from "@/api/studio";
 import { rememberSong } from "@/lib/history";
 import { Button } from "@/components/ui/button";
+import ClipScreen from "./ClipScreen";
 
 const STAGE_LABEL: Record<string, string> = {
   queued: "В очереди…", tagging: "Расставляем акценты…",
@@ -17,6 +18,7 @@ export default function GenerateScreen() {
   const [failed, setFailed] = useState(false);
   const [trackPath, setTrackPath] = useState<string | null>(null);
   const [trackPath2, setTrackPath2] = useState<string | null>(null);
+  const [showClip, setShowClip] = useState(false);
   const started = useRef(false);
   const closeRef = useRef<null | (() => void)>(null);
 
@@ -64,6 +66,13 @@ export default function GenerateScreen() {
     </div>
   );
 
+  if (trackPath && showClip && data.draftId) return (
+    <div className="space-y-4">
+      <Button variant="ghost" onClick={() => setShowClip(false)}>← К песне</Button>
+      <ClipScreen draftId={data.draftId} />
+    </div>
+  );
+
   if (trackPath) return (
     <div className="space-y-4">
       <h2 className="font-display text-xl">{data.title || "Ваша песня готова"} 🎉</h2>
@@ -79,7 +88,8 @@ export default function GenerateScreen() {
           <a href={studioApi.mediaUrl(trackPath2)} download><Button variant="ghost" className="w-full">⬇ Скачать вариант 2</Button></a>
         </div>
       )}
-      <Button onClick={() => { reset(); history.replaceState(null, "", "/"); }} className="w-full">➕ Новая песня</Button>
+      <Button onClick={() => setShowClip(true)} className="w-full">🎬 Сделать клип</Button>
+      <Button variant="ghost" onClick={() => { reset(); history.replaceState(null, "", "/"); }} className="w-full">➕ Новая песня</Button>
     </div>
   );
 

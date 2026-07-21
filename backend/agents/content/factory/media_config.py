@@ -13,7 +13,16 @@ KIE_BASE_URL = "https://api.kie.ai"
 
 # KIE jobs-модели (createTask), контракты доказаны в R&D 2026-07-02
 KIE_REF_MODEL = "google/nano-banana"            # «паспортное фото» каста (text→image)
-KIE_SCENE_FRAME_MODEL = "nano-banana-pro"       # герой в обстановке (image→image)
+# Герой в обстановке (image→image). Модель выбрана пробами на живом API
+# 2026-07-20 по единственному критерию — узнаётся ли лицо с референс-фото:
+#   seedream/4.5-edit       6.5 кр  лицо + одежда держит даже крупным планом
+#   google/nano-banana-edit 4 кр    узнаётся на дальнем плане (запасная)
+#   nano-banana-pro         18 кр   референс принимает, но лицо рисует чужое
+# Контракт seedream: prompt, image_urls (МАССИВ), aspect_ratio, quality.
+KIE_SCENE_FRAME_MODEL = "seedream/4.5-edit"
+KIE_SCENE_FRAME_FALLBACK_MODEL = "google/nano-banana-edit"
+# "basic" = 2K, "high" = 4K. Без поля API отвечает "This field is required".
+KIE_SCENE_FRAME_QUALITY = "basic"
 KIE_AVATAR_MODEL = "kling/ai-avatar-standard"   # говорящая сцена (image_url+audio_url)
 
 # Немые (b-roll) сцены: Kling v2.5 Turbo image→video (контракт выверен smoke
@@ -22,6 +31,16 @@ KIE_AVATAR_MODEL = "kling/ai-avatar-standard"   # говорящая сцена 
 KIE_SILENT_VIDEO_MODEL = "kling/v2-5-turbo-image-to-video-pro"
 KLING_NEGATIVE_PROMPT = "blurry, distorted, low quality, deformed, extra limbs"
 KLING_CFG_SCALE = 0.5
+
+# Grok Imagine image→video — выбран для клипа к песне: 18 кредитов за 6 сек
+# в 720p против 40 у Kling (проба 2026-07-20). duration — СТРОКА, иначе 500.
+# 30 сек доступны только в 480p (720p+30s = таймаут upstream), поэтому режем
+# клип на куски по 6 секунд.
+GROK_VIDEO_MODEL = "grok-imagine/image-to-video"
+GROK_RESOLUTION = "720p"
+GROK_ASPECT = "9:16"
+GROK_MODE = "normal"
+CLIP_SCENE_SEC = 6
 
 # Метка провайдера для prompt_library (на развилку генерации НЕ влияет)
 DEFAULT_VIDEO_PROVIDER = "kling"
