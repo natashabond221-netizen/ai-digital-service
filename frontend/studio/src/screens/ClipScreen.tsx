@@ -5,11 +5,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 const STAGE_LABEL: Record<string, string> = {
-  queued: "В очереди…", storyboard: "Раскладываем песню на кадры…",
-  frames: "Рисуем героя в сценах…", video: "Оживляем сцены…",
+  queued: "В очереди…", storyboard: "Раскладываем песню на сцены…",
+  frames: "Собираем героя и гостей в кадрах…", video: "Оживляем сцены…",
   assembly: "Собираем клип…", delivery: "Отправляем ссылку…",
 };
 const STAGE_ORDER = ["queued", "storyboard", "frames", "video", "assembly", "delivery"];
+
+// Потолок держится и на бэке (CLIP_MAX_GUESTS): каждое лишнее лицо в кадре
+// seedream отрабатывает хуже, и каждая сцена — живые деньги.
+const MAX_GUESTS = 3;
 
 /**
  * Экран клипа: форма запуска, прогресс по SSE, ссылка на готовый файл.
@@ -18,6 +22,10 @@ const STAGE_ORDER = ["queued", "storyboard", "frames", "video", "assembly", "del
  */
 export default function ClipScreen({ draftId }: { draftId: string }) {
   const [photo, setPhoto] = useState<File | null>(null);
+  // Пустой слот гостя допустим: человек жмёт «добавить», потом выбирает файл.
+  // Пустые отсеиваются при отправке, а не мешают заполнять форму.
+  const [guests, setGuests] = useState<(File | null)[]>([]);
+  const [together, setTogether] = useState<File | null>(null);
   const [consent, setConsent] = useState(false);
   const [contact, setContact] = useState("");
   const [invite, setInvite] = useState("");
@@ -32,11 +40,26 @@ export default function ClipScreen({ draftId }: { draftId: string }) {
 
   useEffect(() => () => closeRef.current?.(), []);
 
+  /** Собирает фото с ролями в том порядке, в каком их ждёт бэк. */
+  function collectPhotos(): studioApi.ClipPhotoUpload[] {
+    const out: studioApi.ClipPhotoUpload[] = [
+      { file: photo!, role: "hero", ord: 0 },
+    ];
+    // ord считается по ФАКТИЧЕСКИ выбранным фото: если гость добавлен, но
+    // файл не выбран, нумерация не должна разрываться — раскадровка
+    // ссылается на гостей по порядковому номеру.
+    guests.filter((g): g is File => g !== null)
+      .forEach((file, i) => out.push({ file, role: "guest", ord: i }));
+    if (together) out.push({ file: together, role: "together", ord: 0 });
+    return out;
+  }
+
   async function start() {
     setError(null);
     try {
       const { job_id } = await studioApi.startClip(draftId, {
-        photo: photo!, contact, contactKind: contact.includes("@") && !contact.startsWith("@")
+        photos: collectPhotos(), contact,
+        contactKind: contact.includes("@") && !contact.startsWith("@")
           ? "email" : "telegram", invite: invite || undefined,
       });
       setJobId(job_id);
@@ -98,13 +121,49 @@ export default function ClipScreen({ draftId }: { draftId: string }) {
     <div className="space-y-4">
       <h2 className="font-display text-xl">Сделать клип по песне</h2>
       <p className="text-muted text-sm">
-        Загрузите фото героя — он станет лицом клипа. Фото удаляется сразу после сборки.
+        Загрузите фото героя и, если хотите, гостей — они станут лицами клипа.
+        Можно снять камерой прямо сейчас. Все фото удаляются сразу после сборки.
       </p>
 
       <div className="space-y-1">
         <span className="text-sm">Фото героя</span>
-        <Input type="file" accept="image/*" aria-label="Фото героя"
+        {/* capture="user" — телефон открывает камеру сразу, без похода в
+            галерею: сценарий «снимаем гостей прямо на празднике». */}
+        <Input type="file" accept="image/*" capture="user" aria-label="Фото героя"
                onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+      </div>
+
+      {guests.map((_, i) => (
+        <div className="space-y-1" key={i}>
+          <span className="text-sm">Фото гостя {i + 1}</span>
+          <div className="flex gap-2 items-center">
+            <Input type="file" accept="image/*" capture="user"
+                   aria-label={`Фото гостя ${i + 1}`}
+                   onChange={(e) => setGuests(
+                     guests.map((x, j) => j === i ? (e.target.files?.[0] ?? null) : x))} />
+            <Button type="button" aria-label={`Убрать гостя ${i + 1}`}
+                    onClick={() => setGuests(guests.filter((_, j) => j !== i))}>
+              ✕
+            </Button>
+          </div>
+        </div>
+      ))}
+
+      {guests.length < MAX_GUESTS && (
+        <Button type="button" className="w-full"
+                onClick={() => setGuests([...guests, null])}>
+          + Добавить гостя
+        </Button>
+      )}
+
+      <div className="space-y-1">
+        <span className="text-sm">Совместное фото (необязательно)</span>
+        <Input type="file" accept="image/*" capture="user"
+               aria-label="Совместное фото"
+               onChange={(e) => setTogether(e.target.files?.[0] ?? null)} />
+        <p className="text-muted text-xs">
+          Если есть общее фото — оно попадёт в клип как есть, лица не перерисуются.
+        </p>
       </div>
 
       <div className="space-y-1">
@@ -119,7 +178,7 @@ export default function ClipScreen({ draftId }: { draftId: string }) {
                aria-label="Подтверждаю право на фото"
                onChange={(e) => setConsent(e.target.checked)} />
         <span className="text-muted">
-          Подтверждаю, что имею право использовать это фото
+          Подтверждаю, что имею право использовать эти фото
         </span>
       </label>
 

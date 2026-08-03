@@ -28,7 +28,15 @@ load_dotenv(_env)
 
 _KEY = os.environ.get("KIE_API_KEY", "")
 
-pytestmark = pytest.mark.skipif(not _KEY, reason="нет KIE_API_KEY — live-probe пропущен")
+# Два маркера намеренно. skipif спасает только машину БЕЗ ключа: как только
+# KIE_API_KEY появился в .env, тест начал бить в живой KIE на КАЖДОМ прогоне
+# pytest (11 голосов, инцидент 2026-07-20). Метка live + `-m "not live"` в
+# pytest.ini выключает его по умолчанию у всех; гонять явно:
+#     pytest -m live tests/test_tts_voices_live.py
+pytestmark = [
+    pytest.mark.live,
+    pytest.mark.skipif(not _KEY, reason="нет KIE_API_KEY — live-probe пропущен"),
+]
 
 
 def _all_cast_voices() -> list[str]:

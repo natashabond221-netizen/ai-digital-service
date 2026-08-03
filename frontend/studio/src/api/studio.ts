@@ -82,12 +82,27 @@ export interface ClipStatus {
   error: string | null; url?: string;
 }
 
-/** Запускает сборку клипа. Фото уходит multipart — как голос гостя в /stt. */
+/** Фото участника клипа: файл и его роль в сюжете. */
+export interface ClipPhotoUpload {
+  file: File;
+  role: "hero" | "guest" | "together";
+  ord: number;
+}
+
+/**
+ * Запускает сборку клипа. Фото уходят multipart — как голос гостя в /stt.
+ *
+ * Роли едут отдельным полем `roles` (JSON), а не в именах файлов: имя
+ * приходит от браузера, и бэк из него ничего не берёт — защита от обхода
+ * каталога. Порядок в `roles` обязан совпадать с порядком файлов.
+ */
 export async function startClip(draftId: string, opts: {
-  photo: File; contact: string; contactKind: string; invite?: string;
+  photos: ClipPhotoUpload[]; contact: string; contactKind: string; invite?: string;
 }): Promise<{ job_id: string }> {
   const fd = new FormData();
-  fd.append("photo", opts.photo);
+  for (const p of opts.photos) fd.append("photos", p.file);
+  fd.append("roles", JSON.stringify(
+    opts.photos.map((p) => ({ role: p.role, ord: p.ord }))));
   fd.append("contact", opts.contact);
   fd.append("contact_kind", opts.contactKind);
   fd.append("consent", "true");       // форма шлётся только с отмеченной галкой

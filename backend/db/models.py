@@ -35,7 +35,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import INET, JSONB, UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from backend.db.session import Base
 
@@ -933,8 +933,52 @@ class ClipJob(Base):
     contact_kind: Mapped[str | None] = mapped_column(String(16))
     consent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True)
+    # legacy: одно фото героя. Оставлено ради существующих записей прода;
+    # новые задачи держат фото в clip_photos (герой + гости).
     photo_path: Mapped[str | None] = mapped_column(String(512))
     scenes_total: Mapped[int] = mapped_column(Integer, nullable=False,
                                               server_default="0")
     scenes_done: Mapped[int] = mapped_column(Integer, nullable=False,
                                              server_default="0")
+
+
+class ClipPhoto(Base):
+    """Одно фото участника клипа: герой, гость или совместный кадр.
+
+    Отдельная таблица, а не массив в ClipJob: у фото есть роль и порядок,
+    и путь стирается по одному по мере уборки за прогоном.
+    """
+
+    __tablename__ = "clip_photos"
+
+    ROLES = ("hero", "guest", "together")
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True,
+                                          default=uuid.uuid4)
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clip_jobs.id", ondelete="CASCADE"),
+        nullable=False, index=True)
+    # None после уборки: копия стёрта, а строка нужна для истории задачи.
+    path: Mapped[str | None] = mapped_column(String(512))
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    ord: Mapped[int] = mapped_column(Integer, nullable=False,
+                                     server_default="0", default=0)
+
+    @validates("role")
+    def _check_role(self, _key: str, value: str) -> str:
+        """Отбивает роль вне словаря до записи в БД.
+
+        Args:
+            _key: имя поля (требование SQLAlchemy).
+            value: проверяемая роль.
+
+        Returns:
+            Ту же роль, если она допустима.
+
+        Raises:
+            ValueError: роль не из ROLES.
+        """
+        if value not in self.ROLES:
+            raise ValueError(
+                f"недопустимая роль фото {value!r}; можно: {', '.join(self.ROLES)}")
+        return value

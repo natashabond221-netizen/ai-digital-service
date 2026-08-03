@@ -20,7 +20,7 @@ from backend.core import clip_signing
 from backend.core.image_validation import (EXT_BY_FORMAT, PhotoRejected,
                                            validate_photo)
 from backend.db import session as _session_module
-from backend.db.models import ClipJob, SongDraft
+from backend.db.models import ClipJob, ClipPhoto, SongDraft
 
 router = APIRouter(prefix="/clip", tags=["clip"])
 
@@ -88,23 +88,94 @@ def _uuid_or_404(value: str, what: str) -> uuid.UUID:
         raise HTTPException(status_code=404, detail=what)
 
 
+def _parse_roles(raw: str, count: int) -> list[tuple[str, int]]:
+    """Разбирает JSON-описание ролей и проверяет состав участников.
+
+    Проверяется ДО записи файлов на диск: отказ не должен оставлять после
+    себя чужие лица в папке загрузок.
+
+    Args:
+        raw: JSON-массив вида `[{"role":"hero","ord":0}, ...]`, по индексу
+            совпадающий с массивом файлов.
+        count: сколько файлов пришло.
+
+    Returns:
+        Список `(роль, порядок)` в порядке файлов.
+
+    Raises:
+        HTTPException: 400 — состав не годится для сборки клипа.
+    """
+    try:
+        items = json.loads(raw or "")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Роли фото не разобраны")
+    if not isinstance(items, list) or len(items) != count:
+        raise HTTPException(
+            status_code=400,
+            detail="Роли должны быть заданы для каждого фото")
+
+    roles: list[tuple[str, int]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=400, detail="Роль фото не разобрана")
+        role = str(item.get("role") or "")
+        if role not in ClipPhoto.ROLES:
+            raise HTTPException(status_code=400,
+                                detail=f"Неизвестная роль фото: {role}")
+        try:
+            ord_ = int(item.get("ord") or 0)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Порядок фото не число")
+        roles.append((role, max(ord_, 0)))
+
+    # Пара (роль, порядок) — идентификатор участника: по ней строится имя
+    # копии фото и ключ в словаре кадров. Дубликат тихо ломает три вещи
+    # сразу: вторая копия затирает первую на диске, оба фото схлопываются
+    # в один ключ (гость «теряется» для раскадровки), а уборка идёт по
+    # значениям словаря — файл с чужим лицом остаётся на диске при
+    # обнулённой строке в БД. Фронт нумерует верно, так что защита здесь.
+    if len(set(roles)) != len(roles):
+        raise HTTPException(
+            status_code=400,
+            detail="Каждый участник должен быть указан один раз")
+
+    heroes = sum(1 for r, _ in roles if r == "hero")
+    if heroes == 0:
+        raise HTTPException(status_code=400,
+                            detail="Нужно фото героя — клип поздравляет его")
+    if heroes > 1:
+        raise HTTPException(status_code=400,
+                            detail="Герой в клипе один: оставьте одно фото героя")
+    if sum(1 for r, _ in roles if r == "guest") > cfg.CLIP_MAX_GUESTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Гостей не больше {cfg.CLIP_MAX_GUESTS}")
+    if sum(1 for r, _ in roles if r == "together") > 1:
+        raise HTTPException(status_code=400,
+                            detail="Совместное фото может быть только одно")
+    return roles
+
+
 @router.post("/{draft_id}/start")
 async def start_clip(draft_id: str, bg: BackgroundTasks,
-                     photo: UploadFile = File(...),
+                     photos: list[UploadFile] = File(...),
+                     roles: str = Form(...),
                      contact: str = Form(...),
                      contact_kind: str = Form(...),
                      consent: str = Form(...),
                      invite: str = Form(""),
                      db: Session = Depends(get_db)) -> dict:
-    """Принимает фото героя и запускает фоновую сборку клипа.
+    """Принимает фото участников и запускает фоновую сборку клипа.
 
     Args:
         draft_id: UUID черновика песни.
         bg: фоновые задачи FastAPI.
-        photo: фото героя (проверяется по содержимому).
+        photos: фото героя и гостей (каждое проверяется по содержимому).
+        roles: JSON-массив `[{"role":"hero","ord":0}, ...]`, по индексу
+            совпадающий с `photos`.
         contact: куда доставить ссылку.
         contact_kind: telegram или email.
-        consent: "true" — пользователь подтвердил права на фото.
+        consent: "true" — пользователь подтвердил права на ВСЕ фото.
         invite: код доступа (если задан CLIP_INVITE_CODE).
         db: сессия БД.
 
@@ -113,8 +184,8 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
 
     Raises:
         HTTPException: 403 — неверный код; 429 — суточный лимит; 404 —
-            черновик не найден; 400 — нет согласия или фото не прошло
-            проверку.
+            черновик не найден; 400 — нет согласия, негодный состав
+            участников или фото не прошло проверку.
     """
     # Порядок намеренный: сперва то, что защищает баланс, — отказ не должен
     # зависеть от валидности остальной формы.
@@ -127,13 +198,28 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
         raise HTTPException(
             status_code=400,
             detail="Нужно согласие: подтвердите, что имеете право "
-                   "использовать это фото")
+                   "использовать эти фото")
+    if not photos:
+        raise HTTPException(status_code=400, detail="Нужно хотя бы одно фото")
+    if len(photos) > cfg.CLIP_MAX_PHOTOS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Фото не больше {cfg.CLIP_MAX_PHOTOS}: герой, "
+                   f"до {cfg.CLIP_MAX_GUESTS} гостей и одно совместное")
 
-    data = await photo.read()
-    try:
-        fmt, _, _ = validate_photo(data)
-    except PhotoRejected as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    parsed_roles = _parse_roles(roles, len(photos))
+
+    # КАЖДОЕ фото проверяется по содержимому, и всё — ДО записи на диск:
+    # одно битое фото роняет запрос целиком, не оставляя мусора и не
+    # запуская оплаченный прогон, который развалится на середине.
+    blobs: list[tuple[bytes, str]] = []
+    for photo in photos:
+        data = await photo.read()
+        try:
+            fmt, _, _ = validate_photo(data)
+        except PhotoRejected as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        blobs.append((data, EXT_BY_FORMAT[fmt]))
 
     # Идемпотентность: живой или успешный job — не платим за генерацию дважды.
     existing = db.execute(
@@ -149,12 +235,14 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
     # 500 "File type not supported": тип он определяет по имени (инцидент
     # 2026-07-21, клип падал на первой же загрузке фото).
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    photo_path = UPLOAD_DIR / (uuid.uuid4().hex + EXT_BY_FORMAT[fmt])
-    photo_path.write_bytes(data)
+    saved: list[tuple[str, str, int]] = []
+    for (data, ext), (role, ord_) in zip(blobs, parsed_roles):
+        path = UPLOAD_DIR / (uuid.uuid4().hex + ext)
+        path.write_bytes(data)
+        saved.append((str(path), role, ord_))
 
     job_id = create_clip_job(draft_id, contact=contact,
-                             contact_kind=contact_kind,
-                             photo_path=str(photo_path))
+                             contact_kind=contact_kind, photos=saved)
     bg.add_task(run_clip_job, job_id, draft_id)
     return {"job_id": job_id}
 

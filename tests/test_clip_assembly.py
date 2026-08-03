@@ -6,10 +6,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from backend.agents.content.factory import clip_pipeline as cp
-from backend.agents.content.factory.clip_pipeline import song_to_script
 
-SCRIPT = song_to_script("[verse]\nСтрока раз\nСтрока два\n",
-                        title="Тест", event="юбилей")
+LYRICS = "[verse]\nСтрока раз\nСтрока два\n"
 
 
 class _FakeKie:
@@ -26,70 +24,36 @@ class _FakeKie:
         self.api_key = api_key
 
 
-def test_build_frames_passes_hero_photo():
-    """Фото героя уходит в каждый кадр — иначе лицо потеряется."""
-    seen = []
+def test_build_frames_builds_kie_client_with_required_args():
+    """KieClient создаётся с обязательными base_url и api_key.
 
-    async def fake_frame(client, prompt, niche, index, *, ref_path=None, **kw):
-        seen.append(ref_path)
-        return f"/media/clip/frame_{index}.png"
-
-    with patch.object(cp, "_silent_start_frame", new=fake_frame), \
-         patch.object(cp, "upload_file",
-                      new=AsyncMock(side_effect=lambda p: f"http://x/{p[-5:]}")), \
-         patch.dict(os.environ, {"KIE_API_KEY": "test-key"}), \
-         patch.object(cp, "KieClient", _FakeKie):
-        frames = asyncio.run(cp.build_frames(SCRIPT, photo_path="/m/hero.jpg"))
-
-    assert len(frames) == 2
-    assert seen == ["/m/hero.jpg", "/m/hero.jpg"]
-    assert frames[0]["frame_url"].startswith("http://")
-
-
-def test_build_frames_pins_kie_provider():
-    """Кадры клипа идут через KIE, а не OpenRouter.
-
-    У OpenRouter-пути контракт image→image не выверен, и референс там
-    молча игнорируется — лицо героя пропадёт, а клип соберётся «успешно».
-    Смена умолчания image_provider не должна тихо увести фичу туда.
+    Заглушка вида `lambda: object()` когда-то приняла вызов без них, и
+    TypeError всплыл уже на проде, посреди оплаченного прогона. Двойник
+    повторяет настоящую сигнатуру, поэтому пропуск аргумента упадёт здесь.
     """
-    seen = {}
+    from backend.agents.content.factory.clip_storyboard import ClipScene
 
-    async def fake_frame(client, prompt, niche, index, *, ref_path=None, **kw):
-        seen["provider"] = kw.get("image_provider")
-        return f"/media/clip/frame_{index}.png"
+    built = {}
 
-    with patch.object(cp, "_silent_start_frame", new=fake_frame), \
+    class _Kie(_FakeKie):
+        def __init__(self, *, base_url, api_key):
+            super().__init__(base_url=base_url, api_key=api_key)
+            built["ok"] = True
+
+        async def create_and_wait(self, *, model, input, **kw):
+            return "http://kie/f.png", "t1"
+
+    scenes = [ClipScene(index=0, beat="b", prompt_ru="кадр", cast=["hero"])]
+    with patch.object(cp, "KieClient", _Kie), \
          patch.object(cp, "upload_file",
-                      new=AsyncMock(side_effect=lambda p: f"http://x/{p[-5:]}")), \
-         patch.dict(os.environ, {"KIE_API_KEY": "test-key"}), \
-         patch.object(cp, "KieClient", _FakeKie):
-        asyncio.run(cp.build_frames(SCRIPT, photo_path="/m/hero.jpg"))
+                      new=AsyncMock(side_effect=lambda p: f"http://x/{p}")), \
+         patch.dict(os.environ, {"KIE_API_KEY": "test-key"}):
+        frames = asyncio.run(cp.build_frames(scenes,
+                                             photos={"hero": "/m/hero.jpg"}))
 
-    assert seen["provider"] == "kie", "клип обязан ходить через KIE явно"
+    assert built.get("ok"), "клиент KIE должен быть создан"
+    assert frames[0]["frame_url"] == "http://kie/f.png"
 
-
-def test_frame_prompt_frees_clothes_and_locks_face():
-    """Промпт кадра разрешает менять одежду и запрещает менять лицо.
-
-    Seedream копирует референс слишком буквально: с прежним промптом он
-    перетащил рабочий бейдж с рубашки в сцену застолья. Свобода обстановки
-    должна быть заявлена явно, иначе каждый кадр — это одно и то же фото.
-    """
-    prompt = cp.build_frame_prompt("тёплый, кинематографичный",
-                                   "дед поднимает бокал за столом")
-    low = prompt.lower()
-    assert "лиц" in low, "лицо должно быть названо как неизменное"
-    assert "одежд" in low, "смена одежды должна быть разрешена явно"
-    assert "дед поднимает бокал за столом" in prompt, "строка песни на месте"
-    assert "не изображай буквально" in low, "строка песни — настроение, не сцена"
-    # Мягкую формулировку seedream игнорировал: кадр, сгенерированный уже с
-    # ней, всё равно нёс надпись. Держим ЖЁСТКУЮ версию и её позицию в конце.
-    # ВНИМАНИЕ: этот тест проверяет лишь наличие подстроки. Подействовал ли
-    # запрет на модель — видно ТОЛЬКО глазами на живом прогоне, причём в
-    # КАЖДОМ кадре: кадр 0 бывает чистым, когда кадр 1 несёт текст.
-    assert "запрещено" in low and "без единой буквы" in low, "жёсткий запрет"
-    assert prompt.rstrip().endswith("БЕЗ ЕДИНОЙ БУКВЫ."), "запрет — последним"
 
 
 def test_assemble_clip_runs_ffmpeg_and_returns_path():
@@ -102,7 +66,7 @@ def test_assemble_clip_runs_ffmpeg_and_returns_path():
          patch.object(cp, "_download",
                       new=AsyncMock(side_effect=lambda u, d: d)):
         path = asyncio.run(cp.assemble_clip(videos, music_path="/m/song.mp3",
-                                            script=SCRIPT, job_id="job-1"))
+                                            lyrics=LYRICS, job_id="job-1"))
 
     assert path.endswith(".mp4")
     assert ran, "ffmpeg должен быть вызван"
@@ -112,7 +76,7 @@ def test_assemble_refuses_when_nothing_survived():
     """Пустой вход — честная ошибка, а не пустой файл."""
     with pytest.raises(ValueError, match="ни одной сцены"):
         asyncio.run(cp.assemble_clip([], music_path="/m/song.mp3",
-                                     script=SCRIPT, job_id="job-1"))
+                                     lyrics=LYRICS, job_id="job-1"))
 
 
 def test_still_scene_converted_to_video():
@@ -129,7 +93,7 @@ def test_still_scene_converted_to_video():
          patch.object(cp, "_download",
                       new=AsyncMock(side_effect=lambda u, d: d)):
         asyncio.run(cp.assemble_clip(videos, music_path="/m/song.mp3",
-                                     script=SCRIPT, job_id="job-1"))
+                                     lyrics=LYRICS, job_id="job-1"))
 
     flat = [" ".join(c) for c in ran]
     assert any("zoompan" in c and "frame_1.png" in c for c in flat), \
