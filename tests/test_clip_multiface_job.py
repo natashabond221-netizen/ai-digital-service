@@ -280,6 +280,46 @@ def test_debug_scenes_really_caps_paid_scenes(tmp_path):
     assert seen["n"] == 2
 
 
+def test_job_without_photos_fails_before_paying(tmp_path):
+    """Задача без единого живого фото падает ДО платных вызовов.
+
+    Достижимо: `run_clip_job` берёт только строки с непустым path, а после
+    уборки они обнулены. Повторный запуск такой задачи без этой проверки
+    отправил бы в seedream пустой image_urls — модель нарисовала бы
+    случайное лицо, и «успешный» клип за ~350 кредитов оказался бы про
+    постороннего человека.
+    """
+    from backend.agents.content.factory import clip_job as cj
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    draft_id = _draft(fac)
+    jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
+                             photos=_photos(tmp_path, 2), session_factory=fac)
+    # Имитируем уже убранную задачу: пути стёрты, строки на месте.
+    with fac() as s:
+        for row in s.execute(select(ClipPhoto)).scalars().all():
+            row.path = None
+        s.commit()
+
+    paid = {"n": 0}
+
+    async def must_not_pay(*a, **k):
+        paid["n"] += 1
+        return []
+
+    with patch.object(cj, "build_frames", new=must_not_pay), \
+         patch.object(cj, "render_scenes", new=must_not_pay):
+        asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
+
+    assert paid["n"] == 0, "без фото платить нельзя"
+    job = fac().get(ClipJob, _uuid.UUID(jid))
+    assert job.status == "failed"
+    assert job.error_msg
+
+
 def test_stage_names_unchanged(tmp_path):
     """Стадии SSE не переименованы — фронт завязан на их имена."""
     from backend.agents.content.factory import clip_job as cj

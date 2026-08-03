@@ -174,6 +174,13 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             photos = {_photo_key(r.role, r.ord): r.path
                       for r in rows if r.path}
 
+        if not photos:
+            # Достижимо на повторе уже убранной задачи: пути обнулены, а
+            # строки остались. Без этой проверки в seedream ушёл бы пустой
+            # image_urls — модель нарисовала бы случайное лицо, и клип за
+            # ~350 кредитов оказался бы про постороннего человека.
+            raise ValueError("нет ни одного фото участника — клип не о ком собирать")
+
         guests = sum(1 for k in photos if k.startswith("guest:"))
 
         _set_stage(session_factory, jid, "storyboard")
