@@ -146,3 +146,15 @@ def test_song_lyrics_node_asks_4000_tokens():
         {"event": "e", "genre": "pop", "heroes": [{"name": "Аня"}], "guests": []},
         router=fake_router))
     assert fake_router.acomplete.await_args.kwargs["max_tokens"] == 4000
+
+
+def test_song_lyrics_node_timeout_fits_full_lyrics():
+    # Прод-дефект: max_tokens=4000 при дефолтном таймауте роутера (30с) —
+    # полный текст песни через CF-прокси приходит за ~60с, обе модели цепочки
+    # рвались по таймауту → LLMChainExhaustedError → 503 «LLM занят».
+    fake_router = AsyncMock()
+    fake_router.acomplete = AsyncMock(return_value="TITLE: T\n---\nстрока")
+    asyncio.run(song_lyrics_node(
+        {"event": "e", "genre": "pop", "heroes": [{"name": "Аня"}], "guests": []},
+        router=fake_router))
+    assert fake_router.acomplete.await_args.kwargs["timeout_s"] >= 90.0

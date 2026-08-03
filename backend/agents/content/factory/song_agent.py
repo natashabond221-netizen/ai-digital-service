@@ -68,6 +68,10 @@ async def song_lyrics_node(payload: dict, *, router) -> dict:
     raw = await router.acomplete(
         prompt=prompt, system_prompt="Ты — профессиональный автор песен.",
         task_type="content", raise_on_exhausted=True, max_tokens=4000,
+        # Дефолтные 30с роутера рассчитаны на короткие реплики. Полный текст
+        # песни (max_tokens=4000) через CF-прокси идёт ~60с — обе модели
+        # цепочки рвались по таймауту и отдавали 503 «LLM занят».
+        timeout_s=90.0,
     )
     title, lyrics = _split_title(raw or "")
     return {"lyrics": lyrics, "title": title}
