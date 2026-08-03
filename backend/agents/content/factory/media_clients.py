@@ -242,6 +242,58 @@ async def generate_video_veo(
         raise MediaClientError(f"veo http error: {e}") from e
 
 
+async def _grok_submit_and_wait(body: dict, *, max_wait: int,
+                                poll_interval: int) -> str:
+    """Ставит задачу Grok и ждёт готового mp4.
+
+    Общая часть обеих моделей Grok: сам цикл опроса у них одинаков
+    (`state=success`, `resultJson.resultUrls`), расходятся только поля
+    входа — их собирает вызывающая функция.
+
+    Args:
+        body: готовое тело запроса к jobs/createTask.
+        max_wait: предельное ожидание готовности, секунды.
+        poll_interval: пауза между опросами, секунды.
+
+    Returns:
+        URL готового mp4.
+
+    Raises:
+        MediaClientError: задача упала, истёк таймаут или сеть недоступна.
+    """
+    try:
+        async with _client() as c:
+            r = await c.post(f"{cfg.KIE_BASE_URL}/api/v1/jobs/createTask",
+                             json=body)
+            r.raise_for_status()
+            task_id = ((r.json() or {}).get("data") or {}).get("taskId")
+            if not task_id:
+                raise MediaClientError(f"grok no taskId: {r.text[:200]}")
+
+            start = time.monotonic()
+            while True:
+                if time.monotonic() - start > max_wait:
+                    raise MediaClientError(f"grok {task_id} timeout {max_wait}s")
+                rr = await c.get(f"{cfg.KIE_BASE_URL}/api/v1/jobs/recordInfo",
+                                 params={"taskId": task_id})
+                rr.raise_for_status()
+                data = (rr.json() or {}).get("data") or {}
+                state = data.get("state")
+                if state == "success":
+                    raw = data.get("resultJson") or "{}"
+                    urls = (json.loads(raw) or {}).get("resultUrls") or []
+                    if not urls:
+                        raise MediaClientError(
+                            f"grok {task_id}: пустой resultUrls")
+                    return urls[0]
+                if state == "fail":
+                    raise MediaClientError(
+                        f"grok {task_id}: {data.get('failMsg') or 'fail'}")
+                await asyncio.sleep(poll_interval)
+    except httpx.HTTPError as exc:
+        raise MediaClientError(f"grok HTTP: {exc}") from exc
+
+
 async def generate_video_grok(
     prompt: str, *, image_url: str, duration: int = 6,
     max_wait: int = 600, poll_interval: int = 5,
@@ -276,34 +328,50 @@ async def generate_video_grok(
             "nsfw_checker": True,
         },
     }
-    try:
-        async with _client() as c:
-            r = await c.post(f"{cfg.KIE_BASE_URL}/api/v1/jobs/createTask",
-                             json=body)
-            r.raise_for_status()
-            task_id = ((r.json() or {}).get("data") or {}).get("taskId")
-            if not task_id:
-                raise MediaClientError(f"grok no taskId: {r.text[:200]}")
+    return await _grok_submit_and_wait(body, max_wait=max_wait,
+                                       poll_interval=poll_interval)
 
-            start = time.monotonic()
-            while True:
-                if time.monotonic() - start > max_wait:
-                    raise MediaClientError(f"grok {task_id} timeout {max_wait}s")
-                rr = await c.get(f"{cfg.KIE_BASE_URL}/api/v1/jobs/recordInfo",
-                                 params={"taskId": task_id})
-                rr.raise_for_status()
-                data = (rr.json() or {}).get("data") or {}
-                state = data.get("state")
-                if state == "success":
-                    raw = data.get("resultJson") or "{}"
-                    urls = (json.loads(raw) or {}).get("resultUrls") or []
-                    if not urls:
-                        raise MediaClientError(
-                            f"grok {task_id}: пустой resultUrls")
-                    return urls[0]
-                if state == "fail":
-                    raise MediaClientError(
-                        f"grok {task_id}: {data.get('failMsg') or 'fail'}")
-                await asyncio.sleep(poll_interval)
-    except httpx.HTTPError as exc:
-        raise MediaClientError(f"grok HTTP: {exc}") from exc
+
+async def generate_video_grok_15(
+    prompt: str, *, image_url: str, duration: int = cfg.GROK_CLIP_DURATION,
+    max_wait: int = 600, poll_interval: int = 5,
+) -> str:
+    """Оживляет собранный кадр через Grok Imagine 1.5 Preview.
+
+    Отдельная функция, а не флаг у `generate_video_grok`: контракты полей
+    расходятся — здесь `duration` уходит ЧИСЛОМ, у старой модели СТРОКОЙ
+    (иначе HTTP 500), и `mode` эта модель не принимает. Развилка флагом
+    внутри общей функции дала бы молчаливый 500 в старом пути.
+
+    Контракт выверен живой пробой 2026-08-03 (scripts/probe_grok_multiface.py):
+    модель держит ВСЕ лица собранного кадра все 15 секунд. Присланное
+    изображение становится ПЕРВЫМ КАДРОМ видео, `image_urls` maxItems=1 —
+    все лица обязаны приехать одним кадром от seedream.
+
+    Args:
+        prompt: описание движения камеры с identity-lock на всех людей.
+        image_url: публичный URL собранного кадра (он же первый кадр).
+        duration: длительность в секундах (45 кредитов за 15 с).
+        max_wait: предельное ожидание готовности, секунды.
+        poll_interval: пауза между опросами, секунды.
+
+    Returns:
+        URL готового mp4.
+
+    Raises:
+        MediaClientError: задача упала, истёк таймаут или сеть недоступна.
+    """
+    body = {
+        "model": cfg.GROK_VIDEO_MODEL_15,
+        "input": {
+            "prompt": prompt,
+            # maxItems=1: кадр целиком, лица уже собраны seedream'ом.
+            "image_urls": [image_url],
+            "duration": duration,
+            "resolution": cfg.GROK_RESOLUTION,
+            "aspect_ratio": cfg.GROK_ASPECT,
+            "nsfw_checker": False,
+        },
+    }
+    return await _grok_submit_and_wait(body, max_wait=max_wait,
+                                       poll_interval=poll_interval)

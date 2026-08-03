@@ -62,6 +62,60 @@ def test_grok_request_body_matches_contract():
     assert body["input"]["nsfw_checker"] is True
 
 
+def test_grok_15_request_body_matches_contract():
+    """Grok 1.5 Preview: duration ЧИСЛОМ, 15 с, nsfw_checker выключен.
+
+    Контракт выверен живой пробой 2026-08-03 (probe_grok_multiface.py).
+    Число vs строка — не косметика: у старой модели строка обязательна,
+    и перепутанный тип отдаёт HTTP 500 посреди оплаченного прогона.
+    """
+    captured = {}
+    create = {"code": 200, "data": {"taskId": "t15"}}
+    record = {"code": 200, "data": {"state": "success",
+                                    "resultJson": '{"resultUrls":["http://x/v15.mp4"]}'}}
+    with patch.object(mc, "_client", lambda: _fake_client(create, [record], captured)):
+        url = asyncio.run(mc.generate_video_grok_15(
+            "тёплый свет", image_url="http://x/frame.png", poll_interval=0))
+
+    assert url == "http://x/v15.mp4"
+    body = captured["body"]
+    assert body["model"] == "grok-imagine-video-1-5-preview"
+    assert body["input"]["duration"] == 15, "duration должен быть ЧИСЛОМ"
+    assert not isinstance(body["input"]["duration"], str)
+    assert body["input"]["resolution"] == "720p"
+    assert body["input"]["aspect_ratio"] == "9:16"
+    assert body["input"]["image_urls"] == ["http://x/frame.png"]
+    assert body["input"]["nsfw_checker"] is False
+
+
+def test_grok_15_sends_single_image():
+    """image_urls ровно из одного элемента: у модели maxItems=1.
+
+    Все лица приезжают ОДНИМ собранным кадром seedream — второе фото
+    модель принять не может по контракту.
+    """
+    captured = {}
+    create = {"code": 200, "data": {"taskId": "t15"}}
+    record = {"code": 200, "data": {"state": "success",
+                                    "resultJson": '{"resultUrls":["http://x/v.mp4"]}'}}
+    with patch.object(mc, "_client", lambda: _fake_client(create, [record], captured)):
+        asyncio.run(mc.generate_video_grok_15(
+            "x", image_url="http://x/f.png", poll_interval=0))
+
+    assert len(captured["body"]["input"]["image_urls"]) == 1
+
+
+def test_grok_15_fail_state_raises():
+    """state=fail → MediaClientError: сеть и отказ апстрима не роняют задачу."""
+    captured = {}
+    create = {"code": 200, "data": {"taskId": "t15"}}
+    record = {"code": 200, "data": {"state": "fail", "failMsg": "upstream down"}}
+    with patch.object(mc, "_client", lambda: _fake_client(create, [record], captured)):
+        with pytest.raises(mc.MediaClientError, match="upstream down"):
+            asyncio.run(mc.generate_video_grok_15(
+                "x", image_url="http://x/f.png", poll_interval=0))
+
+
 def test_grok_fail_state_raises():
     """state=fail → MediaClientError с текстом причины."""
     captured = {}
