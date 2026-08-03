@@ -128,6 +128,17 @@ def _parse_roles(raw: str, count: int) -> list[tuple[str, int]]:
             raise HTTPException(status_code=400, detail="Порядок фото не число")
         roles.append((role, max(ord_, 0)))
 
+    # Пара (роль, порядок) — идентификатор участника: по ней строится имя
+    # копии фото и ключ в словаре кадров. Дубликат тихо ломает три вещи
+    # сразу: вторая копия затирает первую на диске, оба фото схлопываются
+    # в один ключ (гость «теряется» для раскадровки), а уборка идёт по
+    # значениям словаря — файл с чужим лицом остаётся на диске при
+    # обнулённой строке в БД. Фронт нумерует верно, так что защита здесь.
+    if len(set(roles)) != len(roles):
+        raise HTTPException(
+            status_code=400,
+            detail="Каждый участник должен быть указан один раз")
+
     heroes = sum(1 for r, _ in roles if r == "hero")
     if heroes == 0:
         raise HTTPException(status_code=400,
@@ -193,8 +204,8 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
     if len(photos) > cfg.CLIP_MAX_PHOTOS:
         raise HTTPException(
             status_code=400,
-            detail=f"Фото не больше {cfg.CLIP_MAX_PHOTOS}: "
-                   f"герой и до {cfg.CLIP_MAX_GUESTS} гостей")
+            detail=f"Фото не больше {cfg.CLIP_MAX_PHOTOS}: герой, "
+                   f"до {cfg.CLIP_MAX_GUESTS} гостей и одно совместное")
 
     parsed_roles = _parse_roles(roles, len(photos))
 

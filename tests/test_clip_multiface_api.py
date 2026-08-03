@@ -132,12 +132,41 @@ def test_too_many_photos_rejected(client):
 
 
 def test_max_photos_allowed(client):
-    """Ровно потолок (герой + 3 гостя) проходит — решение Михаила."""
+    """Ровно потолок гостей (герой + 3 гостя) проходит — решение Михаила."""
     did = _draft_id()
-    n = cfg.CLIP_MAX_PHOTOS
+    n = 1 + cfg.CLIP_MAX_GUESTS
     with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
         r = _post(client, did, files=_files(n), roles=_roles(n))
     assert r.status_code == 200, r.text
+
+
+def test_max_form_with_together_is_accepted(client):
+    """Форма по максимуму проходит: герой + 3 гостя + совместное фото.
+
+    Потолок считался как 1+гости и совместное фото не учитывал, поэтому
+    полностью заполненная форма отбивалась 400 — причём текст ошибки врал
+    про «до 3 гостей», хотя лишним оказывалось именно совместное фото.
+    """
+    n = 1 + cfg.CLIP_MAX_GUESTS + 1
+    did = _draft_id()
+    roles = json.dumps(
+        [{"role": "hero", "ord": 0}]
+        + [{"role": "guest", "ord": i} for i in range(cfg.CLIP_MAX_GUESTS)]
+        + [{"role": "together", "ord": 0}])
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        r = _post(client, did, files=_files(n), roles=roles)
+    assert r.status_code == 200, r.text
+
+    from backend.db import session as sm
+    rows = sm.SessionLocal().execute(select(ClipPhoto)).scalars().all()
+    assert len(rows) == n
+    assert sorted(x.role for x in rows) == ["guest"] * cfg.CLIP_MAX_GUESTS + [
+        "hero", "together"]
+
+
+def test_photo_ceiling_counts_together(client):
+    """Потолок = герой + гости + совместное, а не герой + гости."""
+    assert cfg.CLIP_MAX_PHOTOS == 1 + cfg.CLIP_MAX_GUESTS + 1
 
 
 def test_roles_count_must_match_photos(client):
@@ -145,6 +174,38 @@ def test_roles_count_must_match_photos(client):
     did = _draft_id()
     r = _post(client, did, files=_files(3), roles=_roles(2))
     assert r.status_code == 400
+
+
+def test_duplicate_role_and_ord_rejected(client):
+    """Два гостя с одним ord — 400: иначе тихо теряется фото и лицо.
+
+    На одних таких входных ломаются сразу три вещи: копии обоих гостей
+    получают имя photo_guest_0 и вторая затирает первую; словарь фото
+    схлопывает их в ключ guest:0, и гостей считается один вместо двух;
+    уборка идёт по значениям словаря, поэтому файл-копия чужого лица
+    ОСТАЁТСЯ на диске при обнулённой строке в БД. Фронт нумерует верно,
+    так что валидация на бэке — единственная защита от кривого запроса.
+    """
+    did = _draft_id()
+    roles = json.dumps([{"role": "hero", "ord": 0},
+                        {"role": "guest", "ord": 0},
+                        {"role": "guest", "ord": 0}])
+    r = _post(client, did, files=_files(3), roles=roles)
+
+    assert r.status_code == 400
+    from backend.db import session as sm
+    assert sm.SessionLocal().query(ClipJob).count() == 0
+
+
+def test_distinct_ords_still_accepted(client):
+    """Разные ord у гостей — норма, отбивать нельзя."""
+    did = _draft_id()
+    roles = json.dumps([{"role": "hero", "ord": 0},
+                        {"role": "guest", "ord": 0},
+                        {"role": "guest", "ord": 1}])
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        r = _post(client, did, files=_files(3), roles=roles)
+    assert r.status_code == 200, r.text
 
 
 def test_unknown_role_rejected(client):

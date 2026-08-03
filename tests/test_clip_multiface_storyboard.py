@@ -85,6 +85,41 @@ def test_together_photo_gets_its_own_scene():
     assert any(s.cast == ["together"] for s in scenes)
 
 
+def test_together_scene_is_never_the_whole_clip():
+    """Совместное фото занимает максимум одну сцену.
+
+    Если LLM отдаст ВСЕ сцены с cast=["together"], дописывание героя
+    пропустит их все (оно намеренно не трогает together-сцены), и клип
+    выйдет из одного фото, показанного шесть раз, — Grok при этом зовут
+    6 раз по 45 кр. (~270 кредитов), а задача завершится «успешно» и
+    ссылка уйдёт пользователю.
+    """
+    raw = json.dumps({"scenes": [
+        {"beat": "b", "prompt_ru": f"кадр {i}", "cast": ["together"]}
+        for i in range(6)]}, ensure_ascii=False)
+    scenes, _ = _build(raw, guests=2, has_together=True)
+
+    together = [s for s in scenes if s.cast == ["together"]]
+    assert len(together) <= 1, "совместное фото — одна сцена, не весь клип"
+    assert sum(1 for s in scenes if "hero" in s.cast) >= len(scenes) / 2
+
+
+def test_together_scenes_deduplicated_even_without_hero_shortage():
+    """Две together-сцены схлопываются до одной и без нехватки героя."""
+    raw = json.dumps({"scenes": [
+        {"beat": "b", "prompt_ru": "кадр", "cast": ["together"]},
+        {"beat": "b", "prompt_ru": "кадр", "cast": ["together"]},
+        {"beat": "b", "prompt_ru": "кадр", "cast": ["hero"]},
+        {"beat": "b", "prompt_ru": "кадр", "cast": ["hero"]},
+        {"beat": "b", "prompt_ru": "кадр", "cast": ["hero"]},
+        {"beat": "b", "prompt_ru": "кадр", "cast": ["hero"]},
+    ]}, ensure_ascii=False)
+    scenes, _ = _build(raw, guests=2, has_together=True)
+
+    assert sum(1 for s in scenes if s.cast == ["together"]) == 1
+    assert all(s.cast for s in scenes), "пустых сцен быть не должно"
+
+
 def test_llm_garbage_falls_back_not_crashes():
     """Мусор вместо JSON → фолбэк-раскадровка, задача НЕ падает."""
     scenes, _ = _build("извините, не могу помочь")
