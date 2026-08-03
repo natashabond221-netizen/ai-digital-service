@@ -9,7 +9,20 @@ from unittest.mock import AsyncMock, patch
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
-from backend.db.models import Base, ClipJob, SongDraft
+from sqlalchemy import select
+
+from backend.agents.content.factory.clip_storyboard import ClipScene
+from backend.db.models import Base, ClipJob, ClipPhoto, SongDraft
+
+_STORYBOARD = [ClipScene(index=0, beat="b", prompt_ru="кадр", cast=["hero"])]
+
+
+def _work_copy(fac, jid):
+    """Путь к рабочей копии фото героя (после уборки — None)."""
+    row = fac().execute(
+        select(ClipPhoto).where(ClipPhoto.job_id == _uuid.UUID(jid))
+        .where(ClipPhoto.role == "hero")).scalars().first()
+    return row.path
 
 
 def _factory():
@@ -76,10 +89,12 @@ def test_clip_job_lifecycle_done(tmp_path):
 
     draft_id = _draft(fac)
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
-                             photo_path=str(photo), session_factory=fac)
-    work_copy = fac().get(ClipJob, _uuid.UUID(jid)).photo_path
+                             photos=[(str(photo), "hero", 0)], session_factory=fac)
+    work_copy = _work_copy(fac, jid)
 
-    with patch.object(cj, "build_frames",
+    with patch.object(cj, "build_clip_storyboard",
+                      new=AsyncMock(return_value=_STORYBOARD)), \
+         patch.object(cj, "build_frames",
                       new=AsyncMock(return_value=[
                           {"index": 0, "prompt": "p", "frame_url": "http://x/0.png"}])), \
          patch.object(cj, "render_scenes",
@@ -93,7 +108,7 @@ def test_clip_job_lifecycle_done(tmp_path):
     job = fac().get(ClipJob, _uuid.UUID(jid))
     assert job.status == "done"
     assert job.clip_path == "/media/clip/final.mp4"
-    assert job.photo_path is None, "ссылка на фото должна быть очищена"
+    assert _work_copy(fac, jid) is None, "ссылка на фото должна быть очищена"
     assert not Path(work_copy).exists(), "копия фото должна быть удалена с диска"
 
 
@@ -110,13 +125,13 @@ def test_photo_deleted_even_when_job_fails(tmp_path):
 
     draft_id = _draft(fac)
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
-                             photo_path=str(photo), session_factory=fac)
-    work_copy = fac().get(ClipJob, _uuid.UUID(jid)).photo_path
+                             photos=[(str(photo), "hero", 0)], session_factory=fac)
+    work_copy = _work_copy(fac, jid)
 
     async def _boom(*a, **k):
         raise RuntimeError("kie down")
 
-    with patch.object(cj, "build_frames", side_effect=_boom):
+    with patch.object(cj, "build_clip_storyboard", side_effect=_boom):
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
     assert not Path(work_copy).exists(), "копия должна быть удалена и при падении"
@@ -142,14 +157,15 @@ def test_original_photo_is_never_deleted(tmp_path):
 
     draft_id = _draft(fac)
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
-                             photo_path=str(original), session_factory=fac)
+                             photos=[(str(original), "hero", 0)], session_factory=fac)
 
-    job = fac().get(ClipJob, _uuid.UUID(jid))
-    work_copy = job.photo_path
+    work_copy = _work_copy(fac, jid)
     assert work_copy != str(original), "в задачу должна лечь копия, не оригинал"
     assert Path(work_copy).exists(), "копия сделана до старта прогона"
 
-    with patch.object(cj, "build_frames",
+    with patch.object(cj, "build_clip_storyboard",
+                      new=AsyncMock(return_value=_STORYBOARD)), \
+         patch.object(cj, "build_frames",
                       new=AsyncMock(return_value=[
                           {"index": 0, "prompt": "p", "frame_url": "http://x/0.png"}])), \
          patch.object(cj, "render_scenes",
@@ -177,12 +193,12 @@ def test_clip_job_failure_keeps_song(tmp_path):
 
     draft_id = _draft(fac)
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
-                             photo_path=str(photo), session_factory=fac)
+                             photos=[(str(photo), "hero", 0)], session_factory=fac)
 
     async def _boom(*a, **k):
         raise RuntimeError("kie down")
 
-    with patch.object(cj, "build_frames", side_effect=_boom):
+    with patch.object(cj, "build_clip_storyboard", side_effect=_boom):
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
     job = fac().get(ClipJob, _uuid.UUID(jid))
@@ -216,9 +232,11 @@ def test_render_scenes_called_with_video_fn(tmp_path):
 
     draft_id = _draft(fac)
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
-                             photo_path=str(photo), session_factory=fac)
+                             photos=[(str(photo), "hero", 0)], session_factory=fac)
 
-    with patch.object(cj, "build_frames",
+    with patch.object(cj, "build_clip_storyboard",
+                      new=AsyncMock(return_value=_STORYBOARD)), \
+         patch.object(cj, "build_frames",
                       new=AsyncMock(return_value=[
                           {"index": 0, "prompt": "p", "frame_url": "http://x/0.png"}])), \
          patch.object(cj, "render_scenes", new=fake_render), \
@@ -227,7 +245,7 @@ def test_render_scenes_called_with_video_fn(tmp_path):
          patch.object(cj, "deliver_clip", new=AsyncMock(return_value=None)):
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
-    assert seen["video_fn"] is cj.generate_video_grok
+    assert seen["video_fn"] is cj.generate_video_grok_15
 
 
 def test_clip_sanation_closes_stale():

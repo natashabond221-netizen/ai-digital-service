@@ -10,19 +10,23 @@ from pathlib import Path
 from loguru import logger
 from sqlalchemy import update
 
-from backend.db.models import ClipJob, SongDraft
+from sqlalchemy import select
+
+from backend.core.llm_router import router as default_router
+from backend.db.models import ClipJob, ClipPhoto, SongDraft
 from backend.db.session import get_session
 
 from .clip_pipeline import (assemble_clip, build_frames, deliver_clip,
-                            render_scenes, song_to_script)
-from .media_clients import generate_video_grok
+                            render_scenes)
+from .clip_storyboard import build_clip_storyboard
+from .media_clients import generate_video_grok_15
 from .media_config import MEDIA_DIR
 
 CLIP_DIR = MEDIA_DIR / "clip"
 
 
-def _adopt_photo(path: str, job_id: str) -> str:
-    """Копирует фото героя в папку прогона, отдавая путь к КОПИИ.
+def _adopt_photo(path: str, job_id: str, slot: str) -> str:
+    """Копирует фото участника в папку прогона, отдавая путь к КОПИИ.
 
     Конвейер удаляет фото после сборки, а удалять он вправе только то, что
     создал сам. Реальный инцидент 2026-07-20: отладочный прогон получил путь
@@ -32,13 +36,15 @@ def _adopt_photo(path: str, job_id: str) -> str:
     Args:
         path: исходный путь к фото (может быть где угодно на диске).
         job_id: идентификатор задачи — имя папки прогона.
+        slot: роль с номером ("hero", "guest_0") — имя файла копии, чтобы
+            фото участников не затирали друг друга.
 
     Returns:
         Путь к копии внутри папки прогона.
     """
     workdir = CLIP_DIR / job_id
     workdir.mkdir(parents=True, exist_ok=True)
-    copy = workdir / f"photo{Path(path).suffix}"
+    copy = workdir / f"photo_{slot}{Path(path).suffix}"
     shutil.copyfile(path, copy)
     return str(copy)
 
@@ -63,30 +69,66 @@ def _drop_photo(path: str | None) -> None:
         logger.warning("не удалось удалить фото {}", path)
 
 
+def _drop_photos(session_factory, jid: _uuid.UUID,
+                 photos: dict[str, str]) -> None:
+    """Стирает копии фото всех участников и обнуляет пути в БД.
+
+    Зовётся и на успехе, и на падении: чужие лица не должны оставаться на
+    диске дольше сборки, чем бы она ни кончилась. Строки clip_photos
+    остаются — роль участника это часть истории задачи.
+
+    Args:
+        session_factory: фабрика сессий.
+        jid: идентификатор задачи.
+        photos: пути к копиям по ролям.
+    """
+    for path in photos.values():
+        _drop_photo(path)
+    try:
+        with session_factory() as s:
+            s.execute(update(ClipPhoto).where(ClipPhoto.job_id == jid)
+                      .values(path=None))
+            s.commit()
+    except Exception:
+        # Файлы уже стёрты — это главное. Провал записи не должен
+        # подменять собой настоящую причину падения задачи.
+        logger.warning("не удалось обнулить пути фото задачи {}", jid)
+
+
 def create_clip_job(draft_id: str, *, contact: str, contact_kind: str,
-                    photo_path: str, session_factory=get_session) -> str:
-    """Создаёт запись задачи в статусе running.
+                    photos: list[tuple[str, str, int]],
+                    session_factory=get_session) -> str:
+    """Создаёт запись задачи в статусе running с фото всех участников.
 
     Args:
         draft_id: идентификатор SongDraft.
         contact: куда доставить ссылку.
         contact_kind: telegram или email.
-        photo_path: локальный путь к фото героя (оригинал не изменяется —
-            в задачу ложится копия внутри папки прогона).
+        photos: список `(путь, роль, порядок)`; роль — hero/guest/together.
+            Оригиналы не изменяются — в задачу ложатся копии внутри папки
+            прогона.
         session_factory: фабрика сессий (подменяется в тестах).
 
     Returns:
         Идентификатор созданного ClipJob строкой.
     """
     jid = _uuid.uuid4()
-    work_photo = _adopt_photo(photo_path, str(jid))
+    copies = [(_adopt_photo(path, str(jid), f"{role}_{ord_}"), role, ord_)
+              for path, role, ord_ in photos]
     with session_factory() as s:
         s.add(ClipJob(id=jid, status="running", stage="queued",
                       draft_id=_uuid.UUID(draft_id), contact=contact,
-                      contact_kind=contact_kind, photo_path=work_photo,
+                      contact_kind=contact_kind,
                       consent_at=datetime.now(timezone.utc)))
+        s.add_all([ClipPhoto(job_id=jid, path=p, role=role, ord=ord_)
+                   for p, role, ord_ in copies])
         s.commit()
     return str(jid)
+
+
+def _photo_key(role: str, ord_: int) -> str:
+    """Ключ фото для раскадровки: «hero», «guest:0», «together»."""
+    return f"guest:{ord_}" if role == "guest" else role
 
 
 def _set_stage(session_factory, jid: _uuid.UUID, stage: str,
@@ -116,7 +158,7 @@ async def run_clip_job(job_id: str, draft_id: str, *,
     """
     jid = _uuid.UUID(job_id)
     did = _uuid.UUID(draft_id)
-    photo_path = None
+    photos: dict[str, str] = {}
     try:
         with session_factory() as s:
             draft = s.get(SongDraft, did)
@@ -125,35 +167,47 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             title = draft.title or "Песня"
             event = draft.event
             track = draft.track_path
-            photo_path = job.photo_path
             contact = job.contact
             contact_kind = job.contact_kind
+            rows = s.execute(select(ClipPhoto)
+                             .where(ClipPhoto.job_id == jid)).scalars().all()
+            photos = {_photo_key(r.role, r.ord): r.path
+                      for r in rows if r.path}
+
+        guests = sum(1 for k in photos if k.startswith("guest:"))
 
         _set_stage(session_factory, jid, "storyboard")
-        script = song_to_script(lyrics, title=title, event=event,
-                                limit=debug_scenes)
+        storyboard = await build_clip_storyboard(
+            lyrics, event=event, title=title, guests=guests,
+            has_together="together" in photos, router=default_router)
+        if debug_scenes:
+            # Режем ПОСЛЕ раскадровки, а не просьбой к LLM: и модель, и
+            # фолбэк всё равно выдают 6-8 сцен, а отладочный прогон обязан
+            # стоить ровно столько сцен, сколько попросили — это живые
+            # деньги (6.5+45 кредитов за сцену).
+            storyboard = storyboard[:debug_scenes]
         _set_stage(session_factory, jid, "frames",
-                   total=len(script.beats), done=0)
+                   total=len(storyboard), done=0)
 
-        frames = await build_frames(script, photo_path=photo_path)
+        frames = await build_frames(storyboard, photos=photos)
 
         _set_stage(session_factory, jid, "video")
 
         def _progress(done: int, total: int) -> None:
             _set_stage(session_factory, jid, "video", done=done, total=total)
 
-        videos = await render_scenes(frames, video_fn=generate_video_grok,
+        videos = await render_scenes(frames, video_fn=generate_video_grok_15,
                                      on_progress=_progress,
                                      cache_dir=str(CLIP_DIR / job_id / "cache"))
 
         _set_stage(session_factory, jid, "assembly")
-        path = await assemble_clip(videos, music_path=track, script=script,
+        path = await assemble_clip(videos, music_path=track, lyrics=lyrics,
                                    job_id=job_id)
 
-        _drop_photo(photo_path)
+        _drop_photos(session_factory, jid, photos)
         with session_factory() as s:
             s.execute(update(ClipJob).where(ClipJob.id == jid).values(
-                status="done", stage="done", clip_path=path, photo_path=None,
+                status="done", stage="done", clip_path=path,
                 finished_at=datetime.now(timezone.utc)))
             s.commit()
 
@@ -161,10 +215,10 @@ async def run_clip_job(job_id: str, draft_id: str, *,
         await deliver_clip(job_id, contact=contact, kind=contact_kind)
     except Exception as exc:
         logger.exception("clip job {} упал", job_id)
-        _drop_photo(photo_path)
+        _drop_photos(session_factory, jid, photos)
         with session_factory() as s:
             s.execute(update(ClipJob).where(ClipJob.id == jid).values(
-                status="failed", stage="failed", photo_path=None,
+                status="failed", stage="failed",
                 error_msg=str(exc)[:512],
                 finished_at=datetime.now(timezone.utc)))
             s.commit()

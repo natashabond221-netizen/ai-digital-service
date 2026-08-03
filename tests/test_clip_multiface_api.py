@@ -1,0 +1,257 @@
+"""API клипа на массиве фото: роли, валидация каждого, потолок числа."""
+import io
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import create_engine, select
+from sqlalchemy.pool import StaticPool
+
+from backend.agents.content.factory import media_config as cfg
+from backend.db.models import Base, ClipJob, ClipPhoto, SongDraft
+from backend.main import app
+
+
+@pytest.fixture()
+def client(monkeypatch, tmp_path):
+    from backend.core.settings import settings
+    monkeypatch.setattr(settings, "audit_hmac_secret", "test-secret")
+    # Загрузки — во временную папку: иначе прогон тестов сыпет фото в
+    # рабочее дерево (накопилось полсотни файлов, никто не убирал).
+    from backend.api import clip as clip_api
+    monkeypatch.setattr(clip_api, "UPLOAD_DIR", tmp_path / "upload")
+    from backend.db import session as sm
+    engine = create_engine("sqlite:///:memory:",
+                           connect_args={"check_same_thread": False},
+                           poolclass=StaticPool, future=True)
+    Base.metadata.create_all(engine)
+    Session_ = sm.sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(sm, "SessionLocal", Session_)
+    return TestClient(app)
+
+
+def _img(fmt="JPEG") -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (512, 512), (10, 20, 30)).save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def _draft_id() -> str:
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    d = SongDraft(event="день рождения", genre="pop",
+                  lyrics="[verse]\nстрока\n", heroes=[], guests=[],
+                  track_path="/m/a.mp3")
+    s.add(d)
+    s.commit()
+    return str(d.id)
+
+
+def _files(n=3, blobs=None):
+    """n фото под одним ключом photos — так их шлёт форма."""
+    blobs = blobs or [_img() for _ in range(n)]
+    return [("photos", (f"p{i}.jpg", b, "image/jpeg"))
+            for i, b in enumerate(blobs)]
+
+
+def _roles(n=3, extra=None):
+    """Роли по индексу фото: первое — герой, остальные гости."""
+    out = [{"role": "hero", "ord": 0}]
+    out += [{"role": "guest", "ord": i} for i in range(n - 1)]
+    return json.dumps(extra if extra is not None else out)
+
+
+def _post(client, did, *, files, roles, consent="true"):
+    return client.post(f"/clip/{did}/start", files=files,
+                       data={"contact": "@m", "contact_kind": "telegram",
+                             "consent": consent, "roles": roles})
+
+
+def test_accepts_hero_and_guests(client):
+    """Три фото с ролями → задача и три строки clip_photos."""
+    did = _draft_id()
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        r = _post(client, did, files=_files(3), roles=_roles(3))
+    assert r.status_code == 200, r.text
+
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    rows = s.execute(select(ClipPhoto)).scalars().all()
+    assert len(rows) == 3
+    assert sorted(x.role for x in rows) == ["guest", "guest", "hero"]
+
+
+def test_every_photo_validated_by_content(client, tmp_path):
+    """Одно битое фото → 400, задача НЕ создана, файлы не осели на диске.
+
+    Проверять только первое было бы дырой: за кадр с битым фото seedream
+    всё равно возьмёт деньги, а клип развалится посреди прогона.
+    """
+    did = _draft_id()
+    blobs = [_img(), b"MZ\x90\x00" * 100, _img()]
+    r = _post(client, did, files=_files(3, blobs), roles=_roles(3))
+
+    assert r.status_code == 400
+    from backend.db import session as sm
+    assert sm.SessionLocal().query(ClipJob).count() == 0
+    upload = tmp_path / "upload"
+    assert not upload.exists() or list(upload.iterdir()) == [], \
+        "при отказе на диск не пишем ничего"
+
+
+def test_hero_is_required(client):
+    """Без героя клип не собрать — 400."""
+    did = _draft_id()
+    roles = json.dumps([{"role": "guest", "ord": 0},
+                        {"role": "guest", "ord": 1}])
+    r = _post(client, did, files=_files(2), roles=roles)
+    assert r.status_code == 400
+    assert "геро" in r.json()["detail"].lower()
+
+
+def test_two_heroes_rejected(client):
+    """Два героя — противоречие: клип поздравляет одного."""
+    did = _draft_id()
+    roles = json.dumps([{"role": "hero", "ord": 0},
+                        {"role": "hero", "ord": 0}])
+    r = _post(client, did, files=_files(2), roles=roles)
+    assert r.status_code == 400
+
+
+def test_too_many_photos_rejected(client):
+    """Больше потолка — 400: каждое лишнее лицо портит кадр и стоит денег."""
+    did = _draft_id()
+    n = cfg.CLIP_MAX_PHOTOS + 1
+    roles = json.dumps([{"role": "hero", "ord": 0}]
+                       + [{"role": "guest", "ord": i} for i in range(n - 1)])
+    r = _post(client, did, files=_files(n), roles=roles)
+    assert r.status_code == 400
+
+
+def test_max_photos_allowed(client):
+    """Ровно потолок (герой + 3 гостя) проходит — решение Михаила."""
+    did = _draft_id()
+    n = cfg.CLIP_MAX_PHOTOS
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        r = _post(client, did, files=_files(n), roles=_roles(n))
+    assert r.status_code == 200, r.text
+
+
+def test_roles_count_must_match_photos(client):
+    """Ролей меньше, чем фото — форма собрана неверно, а не «как-нибудь»."""
+    did = _draft_id()
+    r = _post(client, did, files=_files(3), roles=_roles(2))
+    assert r.status_code == 400
+
+
+def test_unknown_role_rejected(client):
+    """Роль вне словаря — 400, а не молчаливое приведение к гостю."""
+    did = _draft_id()
+    roles = json.dumps([{"role": "hero", "ord": 0},
+                        {"role": "stranger", "ord": 0}])
+    r = _post(client, did, files=_files(2), roles=roles)
+    assert r.status_code == 400
+
+
+@pytest.mark.parametrize("fmt, ext", [("JPEG", ".jpg"), ("PNG", ".png"),
+                                      ("WEBP", ".webp")])
+def test_each_file_gets_extension_by_content(client, tmp_path, fmt, ext):
+    """Расширение КАЖДОГО файла — из формата по содержимому.
+
+    Регресс на фикс 1102839: без расширения файловый хост KIE отвечает 500
+    «File type not supported», тип он определяет по имени.
+    """
+    did = _draft_id()
+    blobs = [_img(fmt), _img(fmt)]
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        r = _post(client, did, files=_files(2, blobs), roles=_roles(2))
+    assert r.status_code == 200, r.text
+
+    saved = sorted((tmp_path / "upload").iterdir())
+    assert len(saved) == 2
+    assert all(p.suffix == ext for p in saved)
+
+
+def test_filenames_come_from_uuid_not_browser(client, tmp_path):
+    """Имя файла своё (uuid): присланное браузером в путь не попадает.
+
+    Защита от обхода каталога — имя приходит снаружи и доверять ему нельзя.
+    """
+    did = _draft_id()
+    files = [("photos", ("../../../etc/passwd.jpg", _img(), "image/jpeg")),
+             ("photos", ("..\\evil.jpg", _img(), "image/jpeg"))]
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        r = _post(client, did, files=files, roles=_roles(2))
+    assert r.status_code == 200, r.text
+
+    upload = tmp_path / "upload"
+    saved = list(upload.iterdir())
+    assert len(saved) == 2
+    for p in saved:
+        assert len(p.stem) == 32, "имя — голый uuid"
+        assert p.parent == upload, "файл не должен уехать из папки загрузок"
+        assert "passwd" not in p.name and "evil" not in p.name
+
+
+def test_consent_still_required(client):
+    """Согласие на права обязательно — теперь на ВСЕ фото."""
+    did = _draft_id()
+    r = _post(client, did, files=_files(2), roles=_roles(2), consent="false")
+    assert r.status_code == 400
+    assert "согласие" in r.json()["detail"].lower()
+
+
+def test_start_is_idempotent(client):
+    """Второй запуск не создаёт вторую генерацию — кредиты не сгорают."""
+    did = _draft_id()
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        a = _post(client, did, files=_files(2), roles=_roles(2)).json()
+        b = _post(client, did, files=_files(2), roles=_roles(2)).json()
+    assert a["job_id"] == b["job_id"]
+
+    from backend.db import session as sm
+    assert sm.SessionLocal().query(ClipJob).count() == 1
+
+
+def test_invite_checked_before_form_is_parsed(client, monkeypatch):
+    """Инвайт и лимит проверяются ДО разбора формы — защита баланса.
+
+    Отказ не должен зависеть от валидности остальной формы: иначе неверный
+    код с битым фото давал бы 400 вместо 403.
+    """
+    monkeypatch.setenv("CLIP_INVITE_CODE", "secret")
+    did = _draft_id()
+    r = client.post(f"/clip/{did}/start",
+                    files=_files(2, [b"MZ\x90\x00" * 50, b"nope"]),
+                    data={"contact": "@m", "contact_kind": "telegram",
+                          "consent": "true", "roles": "не json",
+                          "invite": "wrong"})
+    assert r.status_code == 403
+
+
+def test_together_role_accepted(client):
+    """Совместное фото принимается: оно идёт в кадр минуя seedream."""
+    did = _draft_id()
+    roles = json.dumps([{"role": "hero", "ord": 0},
+                        {"role": "together", "ord": 0}])
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
+        r = _post(client, did, files=_files(2), roles=roles)
+    assert r.status_code == 200, r.text
+
+    from backend.db import session as sm
+    roles_saved = {x.role for x in
+                   sm.SessionLocal().execute(select(ClipPhoto)).scalars().all()}
+    assert roles_saved == {"hero", "together"}
+
+
+def test_too_many_guests_rejected(client):
+    """Гостей больше потолка — 400 даже если общее число фото в пределах."""
+    did = _draft_id()
+    n = cfg.CLIP_MAX_GUESTS + 1
+    roles = json.dumps([{"role": "guest", "ord": i} for i in range(n)]
+                       + [{"role": "hero", "ord": 0}])
+    r = _post(client, did, files=_files(n + 1), roles=roles)
+    assert r.status_code == 400

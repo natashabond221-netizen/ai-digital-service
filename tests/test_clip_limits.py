@@ -1,5 +1,6 @@
 """Защита баланса: инвайт-код и суточный лимит запусков."""
 import io
+import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -48,9 +49,10 @@ def _draft() -> str:
 
 def _post(client, did, code="letmein"):
     return client.post(f"/clip/{did}/start",
-                       files={"photo": ("h.jpg", _photo(), "image/jpeg")},
+                       files={"photos": ("h.jpg", _photo(), "image/jpeg")},
                        data={"contact": "@m", "contact_kind": "telegram",
-                             "consent": "true", "invite": code})
+                             "consent": "true", "invite": code,
+                             "roles": json.dumps([{"role": "hero", "ord": 0}])})
 
 
 def test_wrong_invite_rejected(client):

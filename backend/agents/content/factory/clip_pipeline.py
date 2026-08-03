@@ -1,8 +1,8 @@
 """Конвейер сборки клипа по готовой песне.
 
-Раскадровка строится из текста песни напрямую, без Сценариста: слова уже
-написаны, выдумывать три варианта не нужно. Готовый Script уходит в
-production_graph.run(script=...).
+Песня раскладывается на 6-8 смысловых сцен (clip_storyboard), из фото
+участников каждой сцены seedream собирает кадр, Grok 1.5 оживляет его в
+15 секунд, строки песни ложатся субтитрами по хронометражу.
 """
 from __future__ import annotations
 
@@ -28,14 +28,8 @@ from . import media_config as cfg
 from backend.services.kie_client import KieClient
 
 from .media_clients import upload_file
-from .media_nodes import _silent_start_frame
-from .script_schemas import Beat, Script
 
 _MARKER = re.compile(r"^\s*\[[^\]]*\]\s*$")
-
-# Ниша для папки ассетов кадров: у клипа ниши нет, но _silent_start_frame
-# требует её как часть пути.
-CLIP_NICHE = "clip"
 
 
 def _lyric_lines(lyrics: str) -> list[str]:
@@ -47,46 +41,6 @@ def _lyric_lines(lyrics: str) -> list[str]:
             continue
         out.append(re.sub(r"\[[^\]]*\]", "", line).strip())
     return [x for x in out if x]
-
-
-def song_to_script(lyrics: str, *, title: str, event: str,
-                   scene_sec: int = 6, limit: int | None = None) -> Script:
-    """Собирает Script из текста песни: одна строка — один кадр.
-
-    Args:
-        lyrics: текст песни, возможно с разметкой Suno.
-        title: название песни.
-        event: повод (юбилей, свадьба) — задаёт тон.
-        scene_sec: длительность одной сцены в секундах.
-        limit: ограничение числа сцен для отладочного режима.
-
-    Returns:
-        Script с битами по строкам песни.
-
-    Raises:
-        ValueError: текст пуст после очистки разметки.
-    """
-    lines = _lyric_lines(lyrics)
-    if not lines:
-        raise ValueError("пустой текст песни — нечего раскадровывать")
-    if limit is not None:
-        lines = lines[:limit]
-
-    beats = [
-        Beat(index=i, purpose="verse", action=line, who=["hero"],
-             line=line, sung_on_screen=False)
-        for i, line in enumerate(lines)
-    ]
-    return Script(
-        mode="music_clip",
-        topic=f"{title} — {event}",
-        logline=f"Клип-поздравление «{title}» на {event}",
-        tone="тёплый, personal, кинематографичный",
-        beats=beats,
-        message=f"Поздравление с {event}",
-        target_duration_sec=float(len(beats) * scene_sec),
-        aspect_ratio="9:16",
-    )
 
 
 def _cache_get(cache_dir: str | None, index: int) -> dict | None:
@@ -196,75 +150,129 @@ async def render_scenes(
     return sorted(results, key=lambda r: r["index"])
 
 
-def build_frame_prompt(tone: str, action: str) -> str:
-    """Собирает промпт кадра: лицо героя неизменно, всё остальное — свободно.
-
-    Промпт выверен пробами на живом API 2026-07-20, каждая строка закрывает
-    свой дефект:
-    - свобода одежды и обстановки заявлена явно: иначе seedream копирует
-      референс буквально и тащит в застолье рабочий бейдж с рубашки;
-    - строка песни подаётся как настроение, а не как сцена: «через огонь и
-      лёд» модель поняла буквально и выдала фэнтези с костром и глыбой льда
-      вместо тёплого кадра дружеской встречи;
-    - запрет текста стоит ПОСЛЕДНИМ и в жёсткой форме. Строку песни модель
-      приняла за подпись к кадру, перевела на английский и вписала
-      заголовком. Мягкая формулировка («никакого текста… в кадре»)
-      seedream игнорирует — проверено: кадр, сгенерированный уже с ней,
-      всё равно нёс надпись. Работает только перечисление через
-      «ЗАПРЕЩЕНО» и «БЕЗ ЕДИНОЙ БУКВЫ» (проба советника). Текст в кадре —
-      брак: поверх него ляжет ещё и прожигаемый субтитр.
+def _role_title(role: str, ordinal: int) -> str:
+    """Человеческое имя роли для промпта кадра.
 
     Args:
-        tone: тон клипа из раскадровки.
-        action: строка песни — задаёт настроение кадра.
+        role: роль участника ("hero", "guest:0").
+        ordinal: номер фото в промпте, с 1.
 
     Returns:
-        Готовый промпт для image→image модели.
+        Строка вида «Фото 1 — именинник».
     """
+    if role == "hero":
+        who = "именинник, главный герой праздника"
+    elif role.startswith("guest:"):
+        who = f"гость №{int(role.split(':')[1]) + 1}"
+    else:
+        who = "участник праздника"
+    return f"Фото {ordinal} — {who}."
+
+
+def build_multiface_prompt(scene_prompt: str, cast: list[str]) -> str:
+    """Собирает промпт кадра на НЕСКОЛЬКО лиц.
+
+    Каждый блок закрывает свой дефект, выверенный живыми пробами:
+    - порядок референсов проговаривается по номерам фото: без этого
+      seedream вправе слепить разных людей в одно лицо (проба 2026-08-03);
+    - запрет смешения черт — тот же блок, что подтверждён пробой;
+    - средний/крупный план вместо общего: на общем плане с тремя людьми у
+      гостьи удлинился нос — лицо занимало мало пикселей уже НА КАДРЕ
+      seedream, Grok донёс искажение честно;
+    - свобода одежды и фона: иначе модель копирует референс буквально и
+      тащит в застолье рабочий бейдж с рубашки (проба 2026-07-20);
+    - жёсткий запрет текста ПОСЛЕДНЕЙ строкой: мягкую формулировку
+      seedream игнорирует — пойман кадр с надписью «Через года, через
+      огонь и лёд». Текст в кадре — брак: поверх него ляжет ещё и субтитр.
+
+    Args:
+        scene_prompt: описание кадра из раскадровки.
+        cast: роли участников в том же порядке, в каком идут референсы.
+
+    Returns:
+        Готовый промпт для seedream.
+    """
+    roster = " ".join(_role_title(r, i + 1) for i, r in enumerate(cast))
     return (
-        f"На референс-фото — герой клипа. Сохрани ЕГО ЛИЦО без изменений: "
-        f"черты, возраст, причёску, форму головы — человек должен остаться "
-        f"узнаваемым. Всё остальное перерисуй заново: одежду, позу, ракурс, "
-        f"освещение и фон подбирай под настроение, не копируй их с фото. "
-        f"Живая фотография из жизни, реалистичная, с живой обстановкой вокруг "
-        f"героя. "
-        f"Настроение кадра (НЕ изображай буквально, это строка песни): "
-        f"«{action}». Стиль: {tone}. "
+        f"На референс-фото — РАЗНЫЕ люди, по одному человеку на каждом фото, "
+        f"в том же порядке, что перечислены ниже. Сохрани лицо КАЖДОГО без "
+        f"изменений: черты, возраст, причёску, форму головы — каждый должен "
+        f"остаться узнаваемым. НЕ смешивай лица разных людей, НЕ переноси "
+        f"черты одного на другого, НЕ делай их похожими друг на друга. "
+        f"Людей в кадре ровно столько, сколько референс-фото. "
+        f"Всё остальное перерисуй заново: одежду, позу, ракурс, освещение и "
+        f"фон подбирай под сцену, не копируй их с фото. "
+        f"{roster} "
+        f"Кадр: {scene_prompt}. "
+        f"Живая реалистичная фотография, вертикальный кадр. Лица людей видно "
+        f"крупно и отчётливо: средний или крупный план, НЕ общий — лицо "
+        f"каждого должно занимать заметную часть кадра, иначе черты "
+        f"искажаются. "
         f"ЗАПРЕЩЕНО: любой текст, надписи, титры, субтитры, слова, буквы, "
         f"логотипы в кадре. Кадр БЕЗ ЕДИНОЙ БУКВЫ."
     )
 
 
-async def build_frames(script: Script, *, photo_path: str | None) -> list[dict]:
-    """Готовит старт-кадры сцен с лицом героя.
+async def build_frames(storyboard: list, *,
+                       photos: dict[str, str]) -> list[dict]:
+    """Готовит старт-кадры сцен с лицами всех участников.
 
-    Каждый кадр идёт image→image от фото героя: без референса Nano рисует
-    случайное лицо, и клип перестаёт быть поздравлением конкретному человеку.
-    Grok принимает только публичные URL, поэтому локальный кадр
-    выкладывается через upload_file.
+    Кадр идёт image→image от фото участников сцены: без референсов модель
+    рисует случайные лица, и клип перестаёт быть поздравлением конкретным
+    людям. Сцена на совместном фото минует seedream — лица там подлинные,
+    платить 6.5 кредита за пересборку незачем.
+
+    Grok принимает только публичные URL, поэтому локальные файлы
+    выкладываются через upload_file.
 
     Args:
-        script: раскадровка песни.
-        photo_path: локальный путь к фото героя.
+        storyboard: смысловые сцены (ClipScene) с составом участников.
+        photos: пути к фото по ролям, например
+            `{"hero": "/m/h.jpg", "guest:0": "/m/g.jpg"}`.
 
     Returns:
         Список `{"index", "prompt", "frame_url"}` по порядку сцен.
     """
     client = KieClient(base_url=cfg.KIE_BASE_URL,
                        api_key=os.environ["KIE_API_KEY"])
+    # Один и тот же файл переиспользуется многими сценами — заливаем каждый
+    # ровно раз, иначе платим хостингу за одно фото по разу на сцену.
+    uploaded: dict[str, str] = {}
+    lock = asyncio.Lock()
 
-    async def one(beat: Beat) -> dict:
-        prompt = build_frame_prompt(script.tone, beat.action)
-        # image_provider задан ЯВНО: у OpenRouter-пути контракт image→image
-        # не выверен и референс там игнорируется — смена умолчания молча
-        # увела бы клип туда, и лицо героя пропало бы при «успешной» сборке.
-        local = await _silent_start_frame(client, prompt, CLIP_NICHE,
-                                          beat.index, ref_path=photo_path,
-                                          image_provider="kie")
-        url = local if local.startswith("http") else await upload_file(local)
-        return {"index": beat.index, "prompt": prompt, "frame_url": url}
+    async def _url_for(path: str) -> str:
+        async with lock:
+            if path not in uploaded:
+                uploaded[path] = await upload_file(path)
+            return uploaded[path]
 
-    frames = await asyncio.gather(*(one(b) for b in script.beats))
+    async def one(scene) -> dict:
+        # Роли без фото молча пропускаем: раскадровка могла сослаться на
+        # участника, чьё фото не дошло, — это не повод ронять весь клип.
+        cast = [r for r in scene.cast if r in photos]
+
+        if cast == ["together"]:
+            url = await _url_for(photos["together"])
+            return {"index": scene.index, "prompt": scene.prompt_ru,
+                    "frame_url": url}
+
+        if not cast:
+            cast = ["hero"] if "hero" in photos else list(photos)[:1]
+
+        prompt = build_multiface_prompt(scene.prompt_ru, cast)
+        refs = [await _url_for(photos[r]) for r in cast]
+        # Контракт seedream выверен на живом API: image_urls МАССИВОМ
+        # (строковое image_url не читается), quality обязателен — без него
+        # ответ «This field is required».
+        url, _ = await client.create_and_wait(
+            model=cfg.KIE_SCENE_FRAME_MODEL,
+            input={"prompt": prompt, "image_urls": refs,
+                   "aspect_ratio": "9:16",
+                   "quality": cfg.KIE_SCENE_FRAME_QUALITY},
+            max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
+        return {"index": scene.index, "prompt": prompt, "frame_url": url}
+
+    frames = await asyncio.gather(*(one(s) for s in storyboard))
     return sorted(frames, key=lambda f: f["index"])
 
 
@@ -320,15 +328,33 @@ async def _download(url: str, dest: str) -> str:
     return dest
 
 
-def _subtitle_scenes(script: Script) -> list[dict]:
-    """Тайминги субтитров: строчка песни на сцену, равномерно."""
-    sec = float(cfg.CLIP_SCENE_SEC)
-    return [{"start": i * sec, "end": (i + 1) * sec, "text": b.line or ""}
-            for i, b in enumerate(script.beats)]
+def subtitle_lines(lyrics: str, *, scenes: int) -> list[dict]:
+    """Раскладывает строки песни субтитрами по хронометражу клипа.
+
+    Прежняя версия клала по строке НА СЦЕНУ (1:1). После перехода на 6-8
+    смысловых сцен это ломается: при 6 сценах и 20 строках 14 строк
+    пропадали бы, а каждая висела по 15 секунд. Теперь строки делят между
+    собой всю длительность клипа, а сцены живут своей раскадровкой.
+
+    Args:
+        lyrics: текст песни, возможно с разметкой Suno.
+        scenes: число сцен клипа — задаёт общий хронометраж.
+
+    Returns:
+        Список `{"start", "end", "text"}` встык, в пределах длины клипа.
+    """
+    lines = _lyric_lines(lyrics)
+    if not lines:
+        return []
+    total = float(scenes * cfg.CLIP_SCENE_SEC)
+    span = total / len(lines)
+    return [{"start": round(i * span, 3), "end": round((i + 1) * span, 3),
+             "text": line}
+            for i, line in enumerate(lines)]
 
 
 async def assemble_clip(videos: list[dict], *, music_path: str | None,
-                        script: Script, job_id: str) -> str:
+                        lyrics: str, job_id: str) -> str:
     """Склеивает сцены в клип, кладёт трек и прожигает субтитры.
 
     Статичные сцены (`status="still"`) — это PNG, а не видео: они сперва
@@ -338,7 +364,7 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
     Args:
         videos: результаты render_scenes.
         music_path: путь к треку Suno; None — клип без музыки.
-        script: раскадровка (нужна для субтитров).
+        lyrics: текст песни — ложится субтитрами по хронометражу сцен.
         job_id: идентификатор задачи — имя файла, чтобы прогоны не затирались.
 
     Returns:
@@ -395,7 +421,11 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
         current = with_music
 
     ass_path = workdir / "subs.ass"
-    ass_path.write_text(asm.build_ass(_subtitle_scenes(script)),
+    # Субтитры считаются по ФАКТИЧЕСКОМУ числу сцен, а не по раскадровке:
+    # упавшая сцена всё равно занимает свои 15 секунд заглушкой, а аутро в
+    # videos не входит — иначе строки уехали бы относительно музыки.
+    ass_path.write_text(asm.build_ass(subtitle_lines(lyrics,
+                                                     scenes=len(videos))),
                         encoding="utf-8")
     final = str(cfg.MEDIA_DIR / "clip" / f"{job_id}.mp4")
     _run_ffmpeg(asm.build_subtitles_cmd(current, str(ass_path), final))

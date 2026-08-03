@@ -1,5 +1,6 @@
 """Эндпоинты клипа: согласие, валидация фото, идемпотентность, доступ."""
 import io
+import json
 import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -41,6 +42,11 @@ def _photo() -> bytes:
     return buf.getvalue()
 
 
+def _hero_role() -> str:
+    """Роль единственного фото: герой. Форма шлёт роли рядом с файлами."""
+    return json.dumps([{"role": "hero", "ord": 0}])
+
+
 def _draft_id() -> str:
     from backend.db import session as sm
     s = sm.SessionLocal()
@@ -55,9 +61,9 @@ def test_start_requires_consent(client):
     """Без отметки о правах на фото запуск запрещён."""
     did = _draft_id()
     r = client.post(f"/clip/{did}/start",
-                    files={"photo": ("h.jpg", _photo(), "image/jpeg")},
+                    files={"photos": ("h.jpg", _photo(), "image/jpeg")},
                     data={"contact": "@m", "contact_kind": "telegram",
-                          "consent": "false"})
+                          "consent": "false", "roles": _hero_role()})
     assert r.status_code == 400
     assert "согласие" in r.json()["detail"].lower()
 
@@ -66,9 +72,9 @@ def test_start_rejects_non_image(client):
     """Расширение .jpg не спасает: содержимое проверяется."""
     did = _draft_id()
     r = client.post(f"/clip/{did}/start",
-                    files={"photo": ("h.jpg", b"MZ\x90\x00" * 100, "image/jpeg")},
+                    files={"photos": ("h.jpg", b"MZ\x90\x00" * 100, "image/jpeg")},
                     data={"contact": "@m", "contact_kind": "telegram",
-                          "consent": "true"})
+                          "consent": "true", "roles": _hero_role()})
     assert r.status_code == 400
 
 
@@ -77,9 +83,9 @@ def test_start_creates_job(client):
     did = _draft_id()
     with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
         r = client.post(f"/clip/{did}/start",
-                        files={"photo": ("h.jpg", _photo(), "image/jpeg")},
+                        files={"photos": ("h.jpg", _photo(), "image/jpeg")},
                         data={"contact": "@m", "contact_kind": "telegram",
-                              "consent": "true"})
+                              "consent": "true", "roles": _hero_role()})
     assert r.status_code == 200
     assert "job_id" in r.json()
 
@@ -89,13 +95,13 @@ def test_start_is_idempotent(client):
     did = _draft_id()
     with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
         a = client.post(f"/clip/{did}/start",
-                        files={"photo": ("h.jpg", _photo(), "image/jpeg")},
+                        files={"photos": ("h.jpg", _photo(), "image/jpeg")},
                         data={"contact": "@m", "contact_kind": "telegram",
-                              "consent": "true"}).json()
+                              "consent": "true", "roles": _hero_role()}).json()
         b = client.post(f"/clip/{did}/start",
-                        files={"photo": ("h.jpg", _photo(), "image/jpeg")},
+                        files={"photos": ("h.jpg", _photo(), "image/jpeg")},
                         data={"contact": "@m", "contact_kind": "telegram",
-                              "consent": "true"}).json()
+                              "consent": "true", "roles": _hero_role()}).json()
     assert a["job_id"] == b["job_id"]
 
     from backend.db import session as sm
@@ -120,9 +126,9 @@ def test_saved_photo_has_extension_by_content(client, tmp_path, fmt, name, ext):
     Image.new("RGB", (512, 512), (10, 20, 30)).save(buf, format=fmt)
     with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
         r = client.post(f"/clip/{did}/start",
-                        files={"photo": (name, buf.getvalue(), "image/jpeg")},
+                        files={"photos": (name, buf.getvalue(), "image/jpeg")},
                         data={"contact": "@m", "contact_kind": "telegram",
-                              "consent": "true"})
+                              "consent": "true", "roles": _hero_role()})
     assert r.status_code == 200
 
     saved = next((tmp_path / "upload").iterdir())
@@ -142,7 +148,7 @@ def test_file_requires_valid_signature(client):
 def test_unknown_draft_404(client):
     """Неизвестный черновик — 404, а не создание задачи в пустоту."""
     r = client.post(f"/clip/{uuid.uuid4()}/start",
-                    files={"photo": ("h.jpg", _photo(), "image/jpeg")},
+                    files={"photos": ("h.jpg", _photo(), "image/jpeg")},
                     data={"contact": "@m", "contact_kind": "telegram",
-                          "consent": "true"})
+                          "consent": "true", "roles": _hero_role()})
     assert r.status_code == 404
