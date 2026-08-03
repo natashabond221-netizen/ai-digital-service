@@ -34,7 +34,8 @@ test("заполненная форма отправляет фото, конт�
   await waitFor(() => expect(startSpy).toHaveBeenCalled());
   const [id, opts] = startSpy.mock.calls[0];
   expect(id).toBe("d1");
-  expect(opts.photo.name).toBe("ded.jpg");
+  expect(opts.photos[0].file.name).toBe("ded.jpg");
+  expect(opts.photos[0].role).toBe("hero");
   expect(opts.contact).toBe("@mihail");
 });
 
