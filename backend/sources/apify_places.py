@@ -122,21 +122,40 @@ def _as_list(value: Any) -> list[str]:
     return [str(v) for v in value if v]
 
 
+def _first_or_none(value: Any) -> str | None:
+    """Первое непустое значение. Карточка отдаёт сайт списком, иногда строкой."""
+    items = _as_list(value)
+    return items[0] if items else None
+
+
 def _candidate_from_row(row: dict[str, Any]) -> Candidate:
+    # Живая проба 2026-08-04: карточка отдаёт `title`, а `city` у филиалов в
+    # области — null (есть только `region`). Порядок источников города:
+    # city -> region -> address, иначе сверка города в матчинге не срабатывает.
     return Candidate(
-        name=str(row.get("name") or row.get("title") or ""),
+        name=str(row.get("title") or row.get("name") or ""),
         inn=str(row.get("inn")) if row.get("inn") else None,
-        city=row.get("city") or row.get("locationQuery") or row.get("address"),
+        city=row.get("city") or row.get("region") or row.get("address"),
         address=row.get("address") or row.get("address_name"),
         raw=row,
     )
 
 
 def _fill_contacts(result: ApifyPlacesResult, row: dict[str, Any]) -> None:
-    """Перелить контакты карточки в результат. Только для принятого матча."""
-    result.website = row.get("url") or row.get("website") or None
+    """Перелить контакты карточки в результат. Только для принятого матча.
+
+    ⚠ `url` — это страница КАРТОЧКИ в справочнике (https://2gis.ru/.../firm/...),
+    она заполнена всегда. Брать её как сайт компании нельзя: http_probe пошёл бы
+    скрести 2gis.ru вместо сайта клиента, а маршрутизация решила бы «сайт есть»
+    там, где его нет, и лид не попал бы в PHONE_ONLY. Сайт — только `website`,
+    и он приходит СПИСКОМ (проверено живьём: ['http://ssn-sp.ru']).
+    """
+    result.website = _first_or_none(row.get("website"))
     result.emails = [e.lower() for e in _as_list(row.get("emails") or row.get("email"))]
-    result.phones = _as_list(row.get("phones") or row.get("phone"))
+    # Телефон в карточке — `phoneValue` (`phoneText` — то же, но для показа).
+    result.phones = _as_list(
+        row.get("phoneValue") or row.get("phones") or row.get("phone")
+    )
     socials = row.get("socials") or {}
     if isinstance(socials, dict):
         result.socials = {k: str(v) for k, v in socials.items() if v}

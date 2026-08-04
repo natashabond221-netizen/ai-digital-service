@@ -18,28 +18,88 @@ from backend.sources.apify_places import (
 )
 
 # Vydacha aktora m_mamaev/2gis-places-scraper (forma polya proverena po Store API).
+# Имена полей выверены по живой пробе 2026-08-04 (см. LIVE_CARD ниже):
+# title / phoneValue / website списком / url = страница карточки в 2ГИС.
 DATASET = [
     {
-        "name": 'ООО "Фиера"',
+        "title": 'ООО "Фиера"',
         "address": "Пермь, ул. Ленина, 1",
-        "url": "https://fiera.ru",
-        "phones": ["+7 342 200-00-00"],
-        "emails": ["info@fiera.ru"],
+        "city": "Пермь",
+        "url": "https://2gis.ru/perm/firm/70000001000000001",
+        "website": ["https://fiera.ru"],
+        "phoneValue": "+7 342 200-00-00",
+        "email": "info@fiera.ru",
         "inn": "5902000001",
         "rubrics": ["Юридические услуги"],
-        "reviews_count": 12,
+        "reviewsCount": 12,
         "socials": {"telegram": "https://t.me/fiera"},
     },
     {
-        "name": "Правовое агентство АДВАЙС",
+        "title": "Правовое агентство АДВАЙС",
         "address": "Котельники, ул. Мира, 5",
-        "phones": ["+7 495 111-11-11"],
-        "emails": [],
+        "city": "Котельники",
+        "url": "https://2gis.ru/moscow_region/firm/70000001000000002",
+        "website": [],
+        "phoneValue": "+7 495 111-11-11",
+        "email": None,
         "rubrics": ["Юристы"],
-        "reviews_count": 3,
+        "reviewsCount": 3,
         "socials": {"whatsapp": "https://wa.me/74951111111"},
     },
 ]
+
+
+# Карточка из ЖИВОЙ пробы 2026-08-04 (run SUCCEEDED, $0.084) — сокращена, поля
+# и их форма не тронуты. Фикстуры выше писались по описанию Store API и угадали
+# имена неверно; здесь — то, что актор отдаёт на самом деле:
+#   title (не name) · phoneValue (не phones) · website СПИСКОМ · city=null у
+#   филиалов в области (есть region) · url = страница КАРТОЧКИ в 2ГИС, не сайт.
+LIVE_CARD = {
+    "id": "70000001050174880",
+    "objectType": "branch",
+    "title": "Лимонцев и партнеры, юридическая компания",
+    "url": "https://2gis.ru/moscow_region/firm/70000001050174880",
+    "website": ["http://partners77.ru"],
+    "phoneValue": "+7 496 375-11-11",
+    "phoneText": "+7 496 375-11-11",
+    "email": None,
+    "rubrics": ["Юридические услуги", "Ведение дел в судах"],
+    "country": "Россия",
+    "region": "Московская область",
+    "city": None,
+    "street": "1-я Советская улица",
+    "houseNumber": "7",
+    "address": "1-я Советская улица, 7",
+    "reviewsCount": 1,
+    "socials": {},
+}
+
+
+def test_live_card_website_is_company_site_not_2gis_page():
+    """`url` карточки — страница справочника, она заполнена ВСЕГДА.
+
+    Если брать её как сайт компании, http_probe пойдёт скрести 2gis.ru, а
+    маршрутизация решит «сайт есть» там, где его нет, и лид не попадёт в
+    PHONE_ONLY. Сайт — только `website`, и он приходит списком.
+    """
+    res = ApifyPlacesResult(fetched_at="2026-08-04T00:00:00+00:00")
+    apify_places._fill_contacts(res, LIVE_CARD)
+    assert res.website == "http://partners77.ru"
+    assert "2gis.ru" not in (res.website or "")
+
+
+def test_live_card_phone_read_from_phone_value():
+    """Телефон в карточке — `phoneValue`; `phones`/`phone` там нет вовсе."""
+    res = ApifyPlacesResult(fetched_at="2026-08-04T00:00:00+00:00")
+    apify_places._fill_contacts(res, LIVE_CARD)
+    assert res.phones == ["+7 496 375-11-11"]
+
+
+def test_live_card_name_and_city_fall_back_to_title_and_region():
+    """`title` вместо `name`; у филиалов в области `city` пуст — берём `region`."""
+    cand = apify_places._candidate_from_row(LIVE_CARD)
+    assert cand.name.startswith("Лимонцев и партнеры")
+    assert cand.city == "Московская область"
 
 
 def _items() -> list[BatchItem]:
