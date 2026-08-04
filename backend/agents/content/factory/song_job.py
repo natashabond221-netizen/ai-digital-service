@@ -85,22 +85,28 @@ async def run_song_job(job_id: str, draft_id: str, *,
                            job_id, e)
             tagged = lyrics
         _set_stage(session_factory, jid, "suno")
-        urls = await generate_song_suno(
+        song = await generate_song_suno(
             lyrics=tagged, style=style, title=title,
             callback_url=cfg.SUNO_CALLBACK_URL, model=cfg.SUNO_MODEL,
             max_wait=cfg.SONG_MAX_WAIT, poll_interval=cfg.SONG_POLL,
             vocal_gender=vocal_gender)
+        tracks = song.tracks
         _set_stage(session_factory, jid, "download")
-        path = await _download_track(urls[0])            # критичный первый
+        path = await _download_track(tracks[0]["url"])   # критичный первый
         path2 = None
-        if len(urls) > 1:
+        if len(tracks) > 1:
             try:
-                path2 = await _download_track(urls[1])   # best-effort второй
+                path2 = await _download_track(tracks[1]["url"])  # best-effort
             except Exception as e:  # noqa: BLE001
                 logger.warning("song_job {} второй трек не скачался: {}", job_id, e)
         with session_factory() as s:
             s.execute(update(SongDraft).where(SongDraft.id == did)
-                      .values(track_path=path, track_path_2=path2))
+                      # id ИМЕННО того трека, что лёг в track_path: клип
+                      # берёт по ним таймкоды, а у второго трека своя длина
+                      # и свои тайминги.
+                      .values(track_path=path, track_path_2=path2,
+                              suno_task_id=song.task_id,
+                              suno_audio_id=tracks[0]["audio_id"]))
             s.execute(update(SongJob).where(SongJob.id == jid)
                       .values(status="done", stage="done", track_path=path,
                               finished_at=datetime.now(timezone.utc)))

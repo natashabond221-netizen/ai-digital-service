@@ -869,6 +869,11 @@ class SongDraft(Base):
     lyrics: Mapped[str | None] = mapped_column(Text)
     track_path: Mapped[str | None] = mapped_column(Text)
     track_path_2: Mapped[str | None] = mapped_column(Text)      # второй вариант Suno
+    # Идентификаторы Suno ИМЕННО того трека, что лёг в track_path: по ним
+    # клип забирает пословные таймкоды и кладёт субтитры по вокалу. У задачи
+    # два трека разной длины — id от чужого дало бы разъезжающиеся субтитры.
+    suno_task_id: Mapped[str | None] = mapped_column(String(64))
+    suno_audio_id: Mapped[str | None] = mapped_column(String(64))
     title: Mapped[str | None] = mapped_column(String(80))       # название песни (LLM/фолбэк)
     vocal_gender: Mapped[str | None] = mapped_column(String(8)) # m/f/mixed
     vocal_timbre: Mapped[str | None] = mapped_column(String(16))# normal/deep/raspy/smooth
