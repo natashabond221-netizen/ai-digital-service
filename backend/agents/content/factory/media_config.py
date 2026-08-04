@@ -23,6 +23,25 @@ KIE_SCENE_FRAME_MODEL = "seedream/4.5-edit"
 KIE_SCENE_FRAME_FALLBACK_MODEL = "google/nano-banana-edit"
 # "basic" = 2K, "high" = 4K. Без поля API отвечает "This field is required".
 KIE_SCENE_FRAME_QUALITY = "basic"
+
+# Сборщик кадра КЛИПА — отдельно от контент-фабрики выше. Прод-жалоба
+# 2026-08-04: «у ребёнка в последней сцене в кадре другой ребёнок». A/B на
+# живом API (scripts/probe_frame_models_ab.py, 6 кадров, ~45 кр.) показал, что
+# виноват сборщик кадра, а не Grok и не нехватка пикселей:
+#   seedream/4.5-edit basic  подменил лицо девочки, героя одел в костюм Деда
+#                            Мороза вместо дня рождения; на взрослом наборе
+#                            выдал мультяшный рисунок с текстом в кадре
+#   seedream/4.5-edit high   фотореализм есть, но лицо ГЕРОЯ чужое — гипотеза
+#                            «мало пикселей» не подтвердилась
+#   nano-banana-2 2K         оба набора: все лица узнаваемы, текста нет
+# Дешевле прежней модели: 5 кр. @1K / 8 @2K / 12 @4K против 6.5.
+#
+# ⚠ КОНТРАКТ ПОЛЕЙ ДРУГОЙ, чем у seedream: массив референсов зовётся
+# `image_input` (не `image_urls`), размер — `image_size` (не `quality`).
+# Поэтому у клипа свои константы: подмена seedream-констант выше тихо сломала
+# бы контент-фабрику (media_nodes.py), где контракт остался seedream'овский.
+CLIP_FRAME_MODEL = "nano-banana-2"
+CLIP_FRAME_SIZE = "2K"
 KIE_AVATAR_MODEL = "kling/ai-avatar-standard"   # говорящая сцена (image_url+audio_url)
 
 # Немые (b-roll) сцены: Kling v2.5 Turbo image→video (контракт выверен smoke
