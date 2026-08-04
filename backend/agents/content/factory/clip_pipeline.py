@@ -1,7 +1,7 @@
 """Конвейер сборки клипа по готовой песне.
 
 Песня раскладывается на 6-8 смысловых сцен (clip_storyboard), из фото
-участников каждой сцены seedream собирает кадр, Grok 1.5 оживляет его в
+участников каждой сцены nano-banana-2 собирает кадр, Grok 1.5 оживляет его в
 15 секунд, строки песни ложатся субтитрами по хронометражу.
 """
 from __future__ import annotations
@@ -190,7 +190,7 @@ def build_multiface_prompt(scene_prompt: str, cast: list[str]) -> str:
         cast: роли участников в том же порядке, в каком идут референсы.
 
     Returns:
-        Готовый промпт для seedream.
+        Готовый промпт для сборщика кадра (cfg.CLIP_FRAME_MODEL).
     """
     roster = " ".join(_role_title(r, i + 1) for i, r in enumerate(cast))
     return (
@@ -219,8 +219,8 @@ async def build_frames(storyboard: list, *,
 
     Кадр идёт image→image от фото участников сцены: без референсов модель
     рисует случайные лица, и клип перестаёт быть поздравлением конкретным
-    людям. Сцена на совместном фото минует seedream — лица там подлинные,
-    платить 6.5 кредита за пересборку незачем.
+    людям. Сцена на совместном фото минует сборщик кадра — лица там
+    подлинные, платить за пересборку незачем.
 
     Grok принимает только публичные URL, поэтому локальные файлы
     выкладываются через upload_file.
@@ -261,14 +261,15 @@ async def build_frames(storyboard: list, *,
 
         prompt = build_multiface_prompt(scene.prompt_ru, cast)
         refs = [await _url_for(photos[r]) for r in cast]
-        # Контракт seedream выверен на живом API: image_urls МАССИВОМ
-        # (строковое image_url не читается), quality обязателен — без него
-        # ответ «This field is required».
+        # Контракт nano-banana-2 выверен на живом API (A/B 2026-08-04):
+        # массив референсов зовётся image_input, размер — image_size. У
+        # seedream те же поля назывались image_urls/quality, поэтому имена
+        # НЕЛЬЗЯ переносить между моделями: лишнее поле — тихий 4xx.
         url, _ = await client.create_and_wait(
-            model=cfg.KIE_SCENE_FRAME_MODEL,
-            input={"prompt": prompt, "image_urls": refs,
+            model=cfg.CLIP_FRAME_MODEL,
+            input={"prompt": prompt, "image_input": refs,
                    "aspect_ratio": "9:16",
-                   "quality": cfg.KIE_SCENE_FRAME_QUALITY},
+                   "image_size": cfg.CLIP_FRAME_SIZE},
             max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
         return {"index": scene.index, "prompt": prompt, "frame_url": url}
 

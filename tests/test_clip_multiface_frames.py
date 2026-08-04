@@ -37,23 +37,23 @@ def _run(scenes, photos=PHOTOS):
     return frames, kie, uploaded
 
 
-def test_all_scene_participants_go_to_seedream():
-    """Двое участников → в image_urls уходят ОБА фото, а не одно."""
+def test_all_scene_participants_go_to_frame_model():
+    """Двое участников → в image_input уходят ОБА фото, а не одно."""
     scenes = [ClipScene(index=0, beat="тост", prompt_ru="тост за столом",
                         cast=["hero", "guest:0"])]
     frames, kie, _ = _run(scenes)
 
-    urls = kie.calls[0]["input"]["image_urls"]
+    urls = kie.calls[0]["input"]["image_input"]
     assert len(urls) == 2, "оба участника должны приехать референсами"
     assert frames[0]["index"] == 0
     assert frames[0]["frame_url"]
 
 
 def test_reference_order_matches_prompt():
-    """Порядок фото в image_urls совпадает с порядком в промпте.
+    """Порядок фото в image_input совпадает с порядком в промпте.
 
     Порядок проговаривается по номерам («Фото 1 — именинник»): без этого
-    seedream вправе слепить разных людей в одно лицо (выверено пробой 03.08).
+    модель вправе слепить разных людей в одно лицо (выверено пробой 03.08).
     """
     scenes = [ClipScene(index=0, beat="b", prompt_ru="кадр",
                         cast=["hero", "guest:0", "guest:1"])]
@@ -90,15 +90,35 @@ def test_text_ban_is_last_line_and_hard():
     assert "ЗАПРЕЩЕНО" in prompt
 
 
-def test_quality_and_aspect_are_sent():
-    """quality обязателен — без него API отвечает «This field is required»."""
+def test_frame_model_contract_is_nano_banana():
+    """Кадр клипа идёт в nano-banana-2 её ПОЛЯМИ, не seedream'овскими.
+
+    A/B 2026-08-04: seedream/4.5-edit подменял детское лицо, nano-banana-2
+    держит. Но имена полей у моделей расходятся — image_input/image_size
+    против image_urls/quality. Отправить seedream-поля в nano-banana значит
+    получить тихий 4xx уже в проде, поэтому контракт закреплён тестом.
+    """
     scenes = [ClipScene(index=0, beat="b", prompt_ru="кадр", cast=["hero"])]
     _, kie, _ = _run(scenes)
     payload = kie.calls[0]["input"]
 
-    assert payload["quality"] == cfg.KIE_SCENE_FRAME_QUALITY
+    assert kie.calls[0]["model"] == cfg.CLIP_FRAME_MODEL
+    assert payload["image_size"] == cfg.CLIP_FRAME_SIZE
     assert payload["aspect_ratio"] == "9:16"
-    assert kie.calls[0]["model"] == cfg.KIE_SCENE_FRAME_MODEL
+    # Поля чужой модели не должны просочиться: именно они дают 4xx.
+    assert "quality" not in payload
+    assert "image_urls" not in payload
+
+
+def test_content_factory_keeps_seedream_contract():
+    """Контент-фабрика остаётся на seedream — клип её не задевает.
+
+    Обе фичи раньше читали одни константы. Переключи мы их на месте,
+    media_nodes.py послал бы seedream'у поля nano-banana и молча упал.
+    """
+    assert cfg.KIE_SCENE_FRAME_MODEL == "seedream/4.5-edit"
+    assert cfg.KIE_SCENE_FRAME_QUALITY == "basic"
+    assert cfg.CLIP_FRAME_MODEL != cfg.KIE_SCENE_FRAME_MODEL
 
 
 def test_together_photo_skips_seedream():
@@ -144,5 +164,5 @@ def test_missing_photo_for_role_is_skipped():
                         cast=["hero", "guest:2"])]
     frames, kie, _ = _run(scenes, photos={"hero": "/m/hero.jpg"})
 
-    assert len(kie.calls[0]["input"]["image_urls"]) == 1
+    assert len(kie.calls[0]["input"]["image_input"]) == 1
     assert frames[0]["frame_url"]
