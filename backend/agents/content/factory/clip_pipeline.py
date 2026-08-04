@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import subprocess
@@ -41,6 +42,141 @@ def _lyric_lines(lyrics: str) -> list[str]:
             continue
         out.append(re.sub(r"\[[^\]]*\]", "", line).strip())
     return [x for x in out if x]
+
+
+def _strip_markers(words: list[tuple[float, float, str]]
+                   ) -> list[tuple[float, float, str]]:
+    """Вырезает разметку Suno из ПОТОКА слов, сохраняя тайминги.
+
+    Метки приезжают из таймкодов двумя способами: приклеенной к слову
+    (`'[intro]\\nДогорал '`) и РАЗОРВАННОЙ между соседними словами
+    (`'летит...\\n\\n['` + `'drop]\\n\\n\\n('`). Второй случай нельзя
+    вычистить ни пословно, ни построчно: открывающая скобка попадает в одну
+    строку, закрывающая — в следующую. Поэтому режем по склейке всего
+    потока, а потом раскладываем очищенный текст обратно по словам.
+
+    Args:
+        words: слова как `(start, end, text)` по возрастанию времени.
+
+    Returns:
+        Те же слова с вычищенным текстом; слова, состоявшие из одной
+        разметки, получают пустой текст (а не выбрасываются — они всё ещё
+        несут переносы строк).
+    """
+    joined = "".join(w[2] for w in words)
+    # Метка целиком заменяется пробелами ОДИН-В-ОДИН по длине: так границы
+    # слов не съезжают и текст режется обратно точно по своим местам.
+    cleaned = re.sub(r"\[[^\]]*\]", lambda m: " " * len(m.group()), joined)
+    out: list[tuple[float, float, str]] = []
+    pos = 0
+    for start, end, text in words:
+        out.append((start, end, cleaned[pos:pos + len(text)]))
+        pos += len(text)
+    return out
+
+
+def _clean_line(text: str) -> str:
+    """Схлопывает пробелы собранной строки субтитра.
+
+    Args:
+        text: склеенный текст строки (разметка уже вырезана).
+
+    Returns:
+        Строку без лишних пробелов; может быть пустой.
+    """
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _finite(value: object) -> float | None:
+    """Приводит значение к секундам, отбраковывая всё недоверенное.
+
+    Числа приходят от стороннего API и уходят прямо в тайм-код ASS: строка,
+    None, NaN или inf дают невалидный файл, и клип падает на ПОСЛЕДНЕМ шаге,
+    после всех оплаченных генераций.
+
+    Args:
+        value: значение startS/endS из ответа.
+
+    Returns:
+        Неотрицательное конечное число секунд или None, если значение
+        непригодно.
+    """
+    # bool — подкласс int, но временем быть не может.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    num = float(value)
+    if not math.isfinite(num) or num < 0:
+        return None
+    return num
+
+
+def timings_to_lines(aligned: list[dict]) -> list[dict] | None:
+    """Собирает пословные таймкоды Suno в строки субтитров.
+
+    Слова группируются по переносам строк внутри `word` — Suno сохраняет в
+    них исходную разбивку текста. Начало строки — `startS` первого слова,
+    конец — `endS` последнего.
+
+    Порядок слов в массиве не гарантирован, поэтому сортируем по `startS`
+    сами, а не верим порядку ответа.
+
+    Args:
+        aligned: элементы `alignedWords` из `fetch_lyric_timings`.
+
+    Returns:
+        Список `{"start", "end", "text"}` по возрастанию времени или None,
+        если ни одной пригодной строки не собралось — тогда вызывающий
+        уходит в равномерный фолбэк целиком.
+    """
+    words: list[tuple[float, float, str]] = []
+    for item in aligned:
+        if not isinstance(item, dict):
+            continue
+        text = item.get("word")
+        start = _finite(item.get("startS"))
+        end = _finite(item.get("endS"))
+        if not isinstance(text, str) or start is None or end is None:
+            continue
+        words.append((start, end, text))
+    words.sort(key=lambda w: w[0])
+    words = _strip_markers(words)
+
+    lines: list[dict] = []
+    dropped = 0
+    buf: list[tuple[float, float, str]] = []
+
+    def _flush() -> None:
+        nonlocal dropped
+        if not buf:
+            return
+        text = _clean_line("".join(w[2] for w in buf))
+        start, end = buf[0][0], max(w[1] for w in buf)
+        buf.clear()
+        # Строка без единой буквы и цифры — не текст песни, а осколок
+        # вырезанной метки (после `[drop]` остаётся одинокая скобка `(`).
+        # На экране это видимый мусор, в кадр такое пускать нельзя.
+        if not re.search(r"\w", text):
+            return
+        if end <= start:
+            # Нулевой или обратный интервал: ffmpeg отверг бы весь файл.
+            dropped += 1
+            return
+        lines.append({"start": round(start, 3), "end": round(end, 3),
+                      "text": text})
+
+    for word in words:
+        buf.append(word)
+        if "\n" in word[2]:
+            _flush()
+    _flush()
+
+    if dropped:
+        logger.warning("таймкоды: отброшено {} строк с битым интервалом",
+                       dropped)
+    if not lines:
+        logger.warning("таймкоды: ни одной пригодной строки — фолбэк")
+        return None
+    return lines
 
 
 def _cache_get(cache_dir: str | None, index: int) -> dict | None:

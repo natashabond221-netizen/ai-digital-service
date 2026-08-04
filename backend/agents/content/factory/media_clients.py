@@ -218,6 +218,58 @@ async def generate_song_suno(
         raise MediaClientError(f"song suno failed: {e}") from e
 
 
+async def fetch_lyric_timings(task_id: str,
+                              audio_id: str) -> list[dict] | None:
+    """Читает пословные таймкоды спетой песни у Suno.
+
+    Чтение результата уже оплаченной задачи — новой генерации не создаёт и
+    кредитов не стоит. Оба идентификатора обязательны: только с `taskId`
+    эндпоинт отвечает `code=422 "please music index or audio id, param
+    error"` (выверено живой пробой 2026-08-04).
+
+    На ЛЮБОМ сбое возвращается None, а не исключение: субтитры — последний
+    шаг конвейера, и ронять из-за них клип, за сцены которого уже заплачено
+    ~310-410 кредитов, нельзя. Тот же принцип, что у `fallback_storyboard`.
+
+    Args:
+        task_id: идентификатор задачи Suno (`song_drafts.suno_task_id`).
+        audio_id: идентификатор КОНКРЕТНОГО трека — у задачи их два, разной
+            длины, и тайминги у каждого свои.
+
+    Returns:
+        Список слов `{"word", "startS", "endS", ...}` или None, если
+        таймкоды недоступны (сеть, не-200, `code != 200`, пустой или
+        неузнаваемый ответ).
+    """
+    try:
+        async with _client(timeout=TIMINGS_TIMEOUT) as c:
+            r = await c.post(SUNO_TIMESTAMPS_URL,
+                             json={"taskId": task_id, "audioId": audio_id})
+            if r.status_code != 200:
+                # Тело ответа НЕ логируем: там весь текст песни — имена
+                # героя и гостей, факты о них.
+                logger.warning("таймкоды {}: HTTP {}", task_id, r.status_code)
+                return None
+            payload = r.json() or {}
+            code = payload.get("code")
+            if code != 200:
+                logger.warning("таймкоды {}: code={} msg={!r}", task_id, code,
+                               str(payload.get("msg"))[:120])
+                return None
+            words = ((payload.get("data") or {}).get("alignedWords"))
+    except Exception as exc:  # noqa: BLE001 — шаг необязательный
+        # Печатаем ТИП ошибки, а не её текст: httpx кладёт в сообщение URL
+        # запроса, а вместе с ним могут поехать заголовки с KIE_API_KEY.
+        logger.warning("таймкоды {} недоступны: {}", task_id,
+                       type(exc).__name__)
+        return None
+
+    if not isinstance(words, list) or not words:
+        logger.warning("таймкоды {}: alignedWords пуст или не список", task_id)
+        return None
+    return words
+
+
 async def generate_video_veo(
     prompt: str, *, aspect_ratio: str, max_wait: int, poll_interval: int,
     image_url: str | None = None,
