@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -20,6 +21,13 @@ from . import media_config as cfg
 UPLOAD_URL = "https://kieai.redpandaai.co/api/file-stream-upload"
 SUNO_GENERATE_URL = "https://api.kie.ai/api/v1/generate"
 SUNO_RECORD_URL = "https://api.kie.ai/api/v1/generate/record-info"
+# Пословные таймкоды уже спетой песни. Чтение результата оплаченной задачи —
+# новой генерации не создаёт, кредитов не стоит (проба 2026-08-04).
+SUNO_TIMESTAMPS_URL = "https://api.kie.ai/api/v1/generate/get-timestamped-lyrics"
+# Шаг необязательный: без таймкодов клип соберётся по равномерной раскладке.
+# Держать ради него общий 120-секундный таймаут нельзя — задача всё это время
+# занимает слот и heartbeat.
+TIMINGS_TIMEOUT = 30.0
 # Veo — ОТДЕЛЬНЫЙ эндпоинт (НЕ jobs/createTask): id veo3_fast, aspectRatio camelCase,
 # статус successFlag (0=идёт,1=готово,2/3=провал), URL в response.resultUrls
 # (probe 2026-07-07 — общий jobs/createTask отбивал 'veo' 422).
@@ -33,6 +41,24 @@ _transport_for_test: httpx.MockTransport | None = None
 
 class MediaClientError(Exception):
     """Сбой upload или Suno-генерации."""
+
+
+@dataclass(frozen=True)
+class SunoSongResult:
+    """Результат генерации песни: треки и идентификаторы задачи.
+
+    Одного списка URL мало: чтобы забрать таймкоды пения, нужны и taskId
+    задачи, и audioId КОНКРЕТНОГО трека — у задачи их два, разной длины, и
+    тайминги у каждого свои.
+
+    Attributes:
+        task_id: идентификатор задачи Suno.
+        tracks: треки по порядку ответа, элементы `{"url", "audio_id"}`;
+            `audio_id` может быть None, если Suno его не прислал.
+    """
+
+    task_id: str
+    tracks: list[dict[str, str | None]]
 
 
 def _client(timeout: float = 120.0) -> httpx.AsyncClient:
@@ -131,7 +157,7 @@ async def generate_song_suno(
     *, lyrics: str, style: str, title: str,
     callback_url: str, model: str, max_wait: int, poll_interval: int,
     vocal_gender: str | None = None,
-) -> list[str]:
+) -> SunoSongResult:
     """Генерит песню с вокалом+текстом через Suno custom-mode (/api/v1/generate).
 
     В отличие от generate_music_suno (инструментал), передаёт готовый текст песни
@@ -149,7 +175,7 @@ async def generate_song_suno(
             в style, поле не шлём).
 
     Returns:
-        Список URL готовых аудио (1-2 варианта, sunoData[0..1].audioUrl).
+        SunoSongResult: taskId задачи и треки (1-2 варианта) с их audioId.
 
     Raises:
         MediaClientError: задача упала, таймаут, сетевой сбой, кривой ответ.
@@ -176,10 +202,13 @@ async def generate_song_suno(
                 status = data.get("status")
                 items = ((data.get("response") or {}).get("sunoData") or [])
                 if items and items[0].get("audioUrl"):
-                    urls = [items[0]["audioUrl"]]
-                    if len(items) > 1 and items[1].get("audioUrl"):
-                        urls.append(items[1]["audioUrl"])
-                    return urls
+                    # audioId трека лежит в поле `id` (выверено записью
+                    # record-info живой задачи 2026-08-04); его отсутствие
+                    # не повод терять оплаченный трек — просто не будет
+                    # таймкодов, и субтитры уйдут в равномерный фолбэк.
+                    tracks = [{"url": it["audioUrl"], "audio_id": it.get("id")}
+                              for it in items if it.get("audioUrl")]
+                    return SunoSongResult(task_id=task_id, tracks=tracks)
                 if status in ("FAILED", "CREATE_TASK_FAILED", "SENSITIVE_WORD_ERROR"):
                     raise MediaClientError(f"song {task_id} status={status}")
                 await asyncio.sleep(poll_interval)
@@ -187,6 +216,58 @@ async def generate_song_suno(
         raise
     except Exception as e:  # noqa: BLE001
         raise MediaClientError(f"song suno failed: {e}") from e
+
+
+async def fetch_lyric_timings(task_id: str,
+                              audio_id: str) -> list[dict] | None:
+    """Читает пословные таймкоды спетой песни у Suno.
+
+    Чтение результата уже оплаченной задачи — новой генерации не создаёт и
+    кредитов не стоит. Оба идентификатора обязательны: только с `taskId`
+    эндпоинт отвечает `code=422 "please music index or audio id, param
+    error"` (выверено живой пробой 2026-08-04).
+
+    На ЛЮБОМ сбое возвращается None, а не исключение: субтитры — последний
+    шаг конвейера, и ронять из-за них клип, за сцены которого уже заплачено
+    ~310-410 кредитов, нельзя. Тот же принцип, что у `fallback_storyboard`.
+
+    Args:
+        task_id: идентификатор задачи Suno (`song_drafts.suno_task_id`).
+        audio_id: идентификатор КОНКРЕТНОГО трека — у задачи их два, разной
+            длины, и тайминги у каждого свои.
+
+    Returns:
+        Список слов `{"word", "startS", "endS", ...}` или None, если
+        таймкоды недоступны (сеть, не-200, `code != 200`, пустой или
+        неузнаваемый ответ).
+    """
+    try:
+        async with _client(timeout=TIMINGS_TIMEOUT) as c:
+            r = await c.post(SUNO_TIMESTAMPS_URL,
+                             json={"taskId": task_id, "audioId": audio_id})
+            if r.status_code != 200:
+                # Тело ответа НЕ логируем: там весь текст песни — имена
+                # героя и гостей, факты о них.
+                logger.warning("таймкоды {}: HTTP {}", task_id, r.status_code)
+                return None
+            payload = r.json() or {}
+            code = payload.get("code")
+            if code != 200:
+                logger.warning("таймкоды {}: code={} msg={!r}", task_id, code,
+                               str(payload.get("msg"))[:120])
+                return None
+            words = ((payload.get("data") or {}).get("alignedWords"))
+    except Exception as exc:  # noqa: BLE001 — шаг необязательный
+        # Печатаем ТИП ошибки, а не её текст: httpx кладёт в сообщение URL
+        # запроса, а вместе с ним могут поехать заголовки с KIE_API_KEY.
+        logger.warning("таймкоды {} недоступны: {}", task_id,
+                       type(exc).__name__)
+        return None
+
+    if not isinstance(words, list) or not words:
+        logger.warning("таймкоды {}: alignedWords пуст или не список", task_id)
+        return None
+    return words
 
 
 async def generate_video_veo(

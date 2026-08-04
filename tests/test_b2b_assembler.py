@@ -100,6 +100,55 @@ def test_build_ass_escapes_special_chars():
     assert len(dialogue_lines) == 1  # реплика осталась ОДНОЙ строкой Dialogue
 
 
+def test_build_ass_escapes_backslash_no_tag_injection():
+    r"""Обратный слэш в тексте не порождает управляющих тегов ASS.
+
+    В ASS слэш управляющий: \N — перенос, \h — неразрывный пробел, \b1 —
+    жирный. Пока в субтитры шёл текст нашей LLM, риск был теоретическим; с
+    текстом из стороннего API таймкодов — нет. Строка `C:\Nowhere` рвалась
+    бы на две прямо в файле событий.
+    """
+    ass = asm.build_ass([{"start": 0.0, "end": 2.0, "text": r"путь C:\Nowhere тут"},
+                         {"start": 2.0, "end": 4.0, "text": r"стиль \b1 жирный"}])
+
+    dialogue = [l for l in ass.splitlines() if l.startswith("Dialogue:")]
+    assert len(dialogue) == 2, "каждая реплика осталась ОДНОЙ строкой Dialogue"
+    # Слэш пользователя обязан стать ЭКРАНИРОВАННЫМ литералом \\, а не
+    # управляющей последовательностью: \\N рисует «\N» текстом, \N ломает
+    # строку надвое. Проверяем именно это, а не наличие подстроки "\N" —
+    # она законно живёт внутри "\\N".
+    assert r"C:\\Nowhere" in dialogue[0], "слэш не экранирован"
+    assert r"\\b1" in dialogue[1], "тег жирного шрифта пролез из текста"
+
+
+def test_build_ass_brace_escaping_survives_backslash_escaping():
+    r"""Слэш экранируется ПЕРВЫМ — иначе экранирование портит само себя.
+
+    Сделай замену слэша после скобок — и добавленный нами же `\{` удвоится
+    в `\\{`: слэш перестанет экранировать скобку, и она снова станет живым
+    override-тегом. Порядок здесь — не стиль, а корректность.
+    """
+    ass = asm.build_ass([{"start": 0.0, "end": 2.0, "text": "текст {c1&H00FF00&} тут"}])
+
+    dialogue = [l for l in ass.splitlines() if l.startswith("Dialogue:")][0]
+    assert r"\{c1&H00FF00&\}" in dialogue, "скобка осталась живым тегом"
+    assert r"\\{" not in dialogue, "экранирование удвоилось — скобка снова тег"
+
+
+def test_build_ass_lone_carriage_return_becomes_hard_break():
+    r"""Одиночный \r не утекает в файл сырым.
+
+    Сырой перенос внутри Dialogue рвёт строку событий и делает ASS
+    невалидным — ffmpeg отвергнет весь файл на ПОСЛЕДНЕМ шаге клипа.
+    """
+    ass = asm.build_ass([{"start": 0.0, "end": 2.0, "text": "первая\rвторая"}])
+
+    dialogue = [l for l in ass.splitlines() if l.startswith("Dialogue:")]
+    assert len(dialogue) == 1
+    assert "\r" not in ass, "сырой возврат каретки остался в файле"
+    assert "первая" in dialogue[0] and "вторая" in dialogue[0]
+
+
 def test_voiceover_mix_delays_each_line_by_offset():
     cmd = asm.build_voiceover_mix_cmd(
         "concat.mp4", [("vo0.mp3", 0.0), ("vo1.mp3", 1.5)], "out.mp4")

@@ -35,10 +35,10 @@ def test_generate_song_suno_custom_mode_body():
             return _RecResp()
 
     with patch.object(mc, "_client", lambda: _Client()):
-        urls = asyncio.run(mc.generate_song_suno(
+        res = asyncio.run(mc.generate_song_suno(
             lyrics="[verse] привет", style="pop, energetic", title="ДР",
             callback_url="http://cb", model="V4", max_wait=5, poll_interval=0))
-    assert urls == ["http://x/a.mp3"]
+    assert [t["url"] for t in res.tracks] == ["http://x/a.mp3"]
     assert captured["body"]["customMode"] is True
     assert captured["body"]["instrumental"] is False
     assert captured["body"]["prompt"] == "[verse] привет"
@@ -75,10 +75,11 @@ def test_generate_song_suno_returns_two():
         {"data": {"status": "SUCCESS", "response": {"sunoData": [
             {"audioUrl": "http://a/1.mp3"}, {"audioUrl": "http://a/2.mp3"}]}}})
     with patch.object(mc, "_client", lambda: _Client()):
-        urls = asyncio.run(mc.generate_song_suno(
+        res = asyncio.run(mc.generate_song_suno(
             lyrics="x", style="pop", title="T", callback_url="cb",
             model="V5", max_wait=5, poll_interval=0))
-    assert urls == ["http://a/1.mp3", "http://a/2.mp3"]
+    assert [t["url"] for t in res.tracks] == ["http://a/1.mp3",
+                                              "http://a/2.mp3"]
 
 
 def test_generate_song_suno_single_ok():
@@ -86,10 +87,49 @@ def test_generate_song_suno_single_ok():
         {"data": {"status": "SUCCESS", "response": {"sunoData": [
             {"audioUrl": "http://a/1.mp3"}]}}})
     with patch.object(mc, "_client", lambda: _Client()):
-        urls = asyncio.run(mc.generate_song_suno(
+        res = asyncio.run(mc.generate_song_suno(
             lyrics="x", style="pop", title="T", callback_url="cb",
             model="V5", max_wait=5, poll_interval=0))
-    assert urls == ["http://a/1.mp3"]  # без IndexError на items[1]
+    # без IndexError на items[1]
+    assert [t["url"] for t in res.tracks] == ["http://a/1.mp3"]
+
+
+def test_generate_song_suno_returns_ids_per_track():
+    """Возвращаются taskId задачи и audioId КАЖДОГО трека, в порядке URL.
+
+    Без обоих идентификаторов клип не может забрать таймкоды: эндпоинт
+    `get-timestamped-lyrics` требует taskId И audioId. audioId трека лежит
+    в `sunoData[i].id` (выверено записью record-info живой задачи).
+    """
+    _Client, _ = _fake_suno_client(
+        {"data": {"status": "SUCCESS", "response": {"sunoData": [
+            {"audioUrl": "http://a/1.mp3", "id": "aud-1"},
+            {"audioUrl": "http://a/2.mp3", "id": "aud-2"}]}}})
+    with patch.object(mc, "_client", lambda: _Client()):
+        res = asyncio.run(mc.generate_song_suno(
+            lyrics="x", style="pop", title="T", callback_url="cb",
+            model="V5", max_wait=5, poll_interval=0))
+
+    assert res.task_id == "t1"
+    assert res.tracks == [{"url": "http://a/1.mp3", "audio_id": "aud-1"},
+                          {"url": "http://a/2.mp3", "audio_id": "aud-2"}]
+
+
+def test_generate_song_suno_without_audio_id_still_works():
+    """Ответ без `id` не роняет генерацию песни — просто не будет таймкодов.
+
+    Песня стоит живых денег; отсутствие необязательного идентификатора не
+    повод терять оплаченный трек.
+    """
+    _Client, _ = _fake_suno_client(
+        {"data": {"status": "SUCCESS", "response": {"sunoData": [
+            {"audioUrl": "http://a/1.mp3"}]}}})
+    with patch.object(mc, "_client", lambda: _Client()):
+        res = asyncio.run(mc.generate_song_suno(
+            lyrics="x", style="pop", title="T", callback_url="cb",
+            model="V5", max_wait=5, poll_interval=0))
+
+    assert res.tracks == [{"url": "http://a/1.mp3", "audio_id": None}]
 
 
 def test_generate_song_suno_sends_vocal_gender():
@@ -101,6 +141,15 @@ def test_generate_song_suno_sends_vocal_gender():
             lyrics="x", style="pop", title="T", callback_url="cb",
             model="V5", max_wait=5, poll_interval=0, vocal_gender="f"))
     assert captured["body"]["vocalGender"] == "f"
+
+
+def _suno_result(*urls: str, task_id: str = "t1",
+                 audio_ids: list[str | None] | None = None):
+    """Собирает результат generate_song_suno для подмены в song_job."""
+    ids = audio_ids or [None] * len(urls)
+    return mc.SunoSongResult(
+        task_id=task_id,
+        tracks=[{"url": u, "audio_id": i} for u, i in zip(urls, ids)])
 
 
 def _factory():
@@ -127,7 +176,8 @@ def test_song_job_lifecycle_done():
     draft_id = str(d.id)
 
     jid = sj.create_song_job(draft_id, session_factory=fac)
-    with patch.object(sj, "generate_song_suno", new=AsyncMock(return_value=["http://x/a.mp3"])), \
+    with patch.object(sj, "generate_song_suno",
+                      new=AsyncMock(return_value=_suno_result("http://x/a.mp3"))), \
          patch.object(sj, "_download_track", new=AsyncMock(return_value="/media/song/a.mp3")), \
          patch.object(sj, "song_tagger_node",
                       new=AsyncMock(return_value={"tagged_lyrics": "[verse] x"})):
@@ -188,7 +238,7 @@ def test_song_job_tagger_fallback_uses_clean_lyrics():
     captured = {}
     async def _suno(**kw):
         captured["lyrics"] = kw["lyrics"]
-        return ["http://x/a.mp3"]
+        return _suno_result("http://x/a.mp3")
     async def _tagger_boom(*a, **k):
         raise RuntimeError("tagger LLM down")
 
@@ -225,7 +275,8 @@ def test_run_song_job_second_download_fails_gracefully():
         return "/media/song/1.mp3"
 
     with patch.object(sj, "generate_song_suno",
-                      new=AsyncMock(return_value=["http://a/1.mp3", "http://a/2.mp3"])), \
+                      new=AsyncMock(return_value=_suno_result(
+                          "http://a/1.mp3", "http://a/2.mp3"))), \
          patch.object(sj, "song_tagger_node",
                       new=AsyncMock(return_value={"tagged_lyrics": "[verse] x"})), \
          patch.object(sj, "_download_track", side_effect=_fake_dl):
@@ -237,6 +288,68 @@ def test_run_song_job_second_download_fails_gracefully():
     assert draft.track_path_2 is None                # второй graceful
     job = s2.get(SongJob, __import__("uuid").UUID(jid))
     assert job.status == "done"                       # job не упал
+
+
+def test_run_song_job_saves_suno_ids_of_chosen_track():
+    """В draft ложатся taskId и audioId ИМЕННО того трека, что в track_path.
+
+    У задачи Suno два трека разной длины (в живой пробе 118.0 и 106.32 с), и
+    таймкоды у каждого свои. Сохранить audioId «первого вообще» — значит
+    получить тайминги от чужой длительности и субтитры, разъезжающиеся к
+    концу песни.
+    """
+    from backend.agents.content.factory import song_job as sj
+    Session_ = _factory()
+    def fac(): return Session_()
+    s = fac()
+    d = SongDraft(event="ДР", genre="pop", lyrics="[verse] x", heroes=[], guests=[])
+    s.add(d); s.commit()
+    draft_id = str(d.id)
+    jid = sj.create_song_job(draft_id, session_factory=fac)
+
+    async def _fake_dl(url):
+        return "/media/song/1.mp3" if url.endswith("1.mp3") else "/media/song/2.mp3"
+
+    with patch.object(sj, "generate_song_suno",
+                      new=AsyncMock(return_value=_suno_result(
+                          "http://a/1.mp3", "http://a/2.mp3",
+                          task_id="task-42", audio_ids=["aud-1", "aud-2"]))), \
+         patch.object(sj, "song_tagger_node",
+                      new=AsyncMock(return_value={"tagged_lyrics": "[verse] x"})), \
+         patch.object(sj, "_download_track", side_effect=_fake_dl):
+        asyncio.run(sj.run_song_job(jid, draft_id, session_factory=fac))
+
+    draft = fac().get(SongDraft, __import__("uuid").UUID(draft_id))
+    assert draft.track_path == "/media/song/1.mp3"
+    assert draft.suno_task_id == "task-42"
+    # id ПЕРВОГО трека — того, чей URL пошёл в track_path, а не второго.
+    assert draft.suno_audio_id == "aud-1"
+
+
+def test_run_song_job_without_audio_id_leaves_field_empty():
+    """Ответ Suno без audioId не роняет job: песня важнее субтитров."""
+    from backend.agents.content.factory import song_job as sj
+    Session_ = _factory()
+    def fac(): return Session_()
+    s = fac()
+    d = SongDraft(event="ДР", genre="pop", lyrics="[verse] x", heroes=[], guests=[])
+    s.add(d); s.commit()
+    draft_id = str(d.id)
+    jid = sj.create_song_job(draft_id, session_factory=fac)
+
+    with patch.object(sj, "generate_song_suno",
+                      new=AsyncMock(return_value=_suno_result(
+                          "http://a/1.mp3", task_id="task-7"))), \
+         patch.object(sj, "song_tagger_node",
+                      new=AsyncMock(return_value={"tagged_lyrics": "[verse] x"})), \
+         patch.object(sj, "_download_track", new=AsyncMock(return_value="/m/1.mp3")):
+        asyncio.run(sj.run_song_job(jid, draft_id, session_factory=fac))
+
+    s2 = fac()
+    assert s2.get(SongJob, __import__("uuid").UUID(jid)).status == "done"
+    draft = s2.get(SongDraft, __import__("uuid").UUID(draft_id))
+    assert draft.suno_task_id == "task-7"
+    assert draft.suno_audio_id is None
 
 
 def test_run_song_job_builds_style_with_vocal_timbre_and_mixed():
@@ -254,7 +367,7 @@ def test_run_song_job_builds_style_with_vocal_timbre_and_mixed():
     async def _suno(**kw):
         captured["style"] = kw["style"]
         captured["vocal_gender"] = kw.get("vocal_gender")
-        return ["http://a/1.mp3"]
+        return _suno_result("http://a/1.mp3")
 
     with patch.object(sj, "generate_song_suno", side_effect=_suno), \
          patch.object(sj, "song_tagger_node",

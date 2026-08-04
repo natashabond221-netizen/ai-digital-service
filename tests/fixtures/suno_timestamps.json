@@ -1,0 +1,627 @@
+{
+  "code": 200,
+  "msg": "success",
+  "data": {
+    "alignedWords": [
+      {
+        "word": "[intro]\nДогорал ",
+        "success": true,
+        "startS": 14.362,
+        "endS": 15.0,
+        "palign": 0
+      },
+      {
+        "word": "третий ",
+        "success": true,
+        "startS": 15.08,
+        "endS": 15.718,
+        "palign": 0
+      },
+      {
+        "word": "день,  \n",
+        "success": true,
+        "startS": 15.81775,
+        "endS": 17.73262,
+        "palign": 0
+      },
+      {
+        "word": "Ветер ",
+        "success": true,
+        "startS": 17.7925,
+        "endS": 18.032,
+        "palign": 0
+      },
+      {
+        "word": "кружит ",
+        "success": true,
+        "startS": 18.085,
+        "endS": 18.431,
+        "palign": 0
+      },
+      {
+        "word": "листья ",
+        "success": true,
+        "startS": 18.5105,
+        "endS": 18.91,
+        "palign": 0
+      },
+      {
+        "word": "за ",
+        "success": true,
+        "startS": 18.9895,
+        "endS": 19.069,
+        "palign": 0
+      },
+      {
+        "word": "окном.  \n",
+        "success": true,
+        "startS": 19.189,
+        "endS": 21.30333,
+        "palign": 0
+      },
+      {
+        "word": "Солнце ",
+        "success": true,
+        "startS": 21.35644,
+        "endS": 21.622,
+        "palign": 0
+      },
+      {
+        "word": "тает ",
+        "success": true,
+        "startS": 21.702,
+        "endS": 22.021,
+        "palign": 0
+      },
+      {
+        "word": "в ",
+        "success": true,
+        "startS": 22.101,
+        "endS": 22.101,
+        "palign": 0
+      },
+      {
+        "word": "облаках,  \n",
+        "success": true,
+        "startS": 22.2205,
+        "endS": 24.375,
+        "palign": 0
+      },
+      {
+        "word": "Нам ",
+        "success": true,
+        "startS": 24.415,
+        "endS": 24.495,
+        "palign": 0
+      },
+      {
+        "word": "бы ",
+        "success": true,
+        "startS": 24.6145,
+        "endS": 24.734,
+        "palign": 0
+      },
+      {
+        "word": "чуть ",
+        "success": true,
+        "startS": 24.814,
+        "endS": 25.133,
+        "palign": 0
+      },
+      {
+        "word": "больше ",
+        "success": true,
+        "startS": 25.19275,
+        "endS": 25.532,
+        "palign": 0
+      },
+      {
+        "word": "времени ",
+        "success": true,
+        "startS": 25.612,
+        "endS": 26.17,
+        "palign": 0
+      },
+      {
+        "word": "вдвоём.\n\n",
+        "success": true,
+        "startS": 26.25,
+        "endS": 29.10673,
+        "palign": 0
+      },
+      {
+        "word": "[verse]\nТанцуем ",
+        "success": true,
+        "startS": 29.1386,
+        "endS": 29.761,
+        "palign": 0
+      },
+      {
+        "word": "под ",
+        "success": true,
+        "startS": 29.84067,
+        "endS": 30.0,
+        "palign": 0
+      },
+      {
+        "word": "бит ",
+        "success": true,
+        "startS": 30.07967,
+        "endS": 30.239,
+        "palign": 0
+      },
+      {
+        "word": "ночи,  \n",
+        "success": true,
+        "startS": 30.33875,
+        "endS": 32.166,
+        "palign": 0
+      },
+      {
+        "word": "Тени ",
+        "success": true,
+        "startS": 32.223,
+        "endS": 32.394,
+        "palign": 0
+      },
+      {
+        "word": "на ",
+        "success": true,
+        "startS": 32.5135,
+        "endS": 32.633,
+        "palign": 0
+      },
+      {
+        "word": "стенах — ",
+        "success": true,
+        "startS": 32.7525,
+        "endS": 33.2076,
+        "palign": 0
+      },
+      {
+        "word": "наш ",
+        "success": true,
+        "startS": 33.2554,
+        "endS": 33.351,
+        "palign": 0
+      },
+      {
+        "word": "силуэт.  \n",
+        "success": true,
+        "startS": 33.4705,
+        "endS": 35.7284,
+        "palign": 0
+      },
+      {
+        "word": "Лето ",
+        "success": true,
+        "startS": 35.7762,
+        "endS": 36.064,
+        "palign": 0
+      },
+      {
+        "word": "уходит ",
+        "success": true,
+        "startS": 36.223,
+        "endS": 37.181,
+        "palign": 0
+      },
+      {
+        "word": "прочь,  \n",
+        "success": true,
+        "startS": 37.234,
+        "endS": 37.963,
+        "palign": 0
+      },
+      {
+        "word": "Но ",
+        "success": true,
+        "startS": 38.011,
+        "endS": 38.059,
+        "palign": 0
+      },
+      {
+        "word": "ты ",
+        "success": true,
+        "startS": 38.1785,
+        "endS": 38.537,
+        "palign": 0
+      },
+      {
+        "word": "со ",
+        "success": true,
+        "startS": 38.657,
+        "endS": 38.936,
+        "palign": 0
+      },
+      {
+        "word": "мной — ",
+        "success": true,
+        "startS": 39.03575,
+        "endS": 39.57433,
+        "palign": 0
+      },
+      {
+        "word": "и ",
+        "success": true,
+        "startS": 39.654,
+        "endS": 39.654,
+        "palign": 0
+      },
+      {
+        "word": "грусти ",
+        "success": true,
+        "startS": 39.734,
+        "endS": 40.293,
+        "palign": 0
+      },
+      {
+        "word": "следов ",
+        "success": true,
+        "startS": 40.39933,
+        "endS": 41.011,
+        "palign": 0
+      },
+      {
+        "word": "нет.\n\n",
+        "success": true,
+        "startS": 41.11733,
+        "endS": 43.46976,
+        "palign": 0
+      },
+      {
+        "word": "[chorus]\nПоследний ",
+        "success": true,
+        "startS": 43.50265,
+        "endS": 44.202,
+        "palign": 0
+      },
+      {
+        "word": "день ",
+        "success": true,
+        "startS": 44.30175,
+        "endS": 44.601,
+        "palign": 0
+      },
+      {
+        "word": "лета, ",
+        "success": true,
+        "startS": 44.70733,
+        "endS": 45.30743,
+        "palign": 0
+      },
+      {
+        "word": "последний ",
+        "success": true,
+        "startS": 45.37586,
+        "endS": 46.436,
+        "palign": 0
+      },
+      {
+        "word": "рассвет,  \n",
+        "success": true,
+        "startS": 46.493,
+        "endS": 47.0744,
+        "palign": 0
+      },
+      {
+        "word": "Мы ",
+        "success": true,
+        "startS": 47.1542,
+        "endS": 47.234,
+        "palign": 0
+      },
+      {
+        "word": "ловим ",
+        "success": true,
+        "startS": 47.3535,
+        "endS": 47.713,
+        "palign": 0
+      },
+      {
+        "word": "мгновения, ",
+        "success": true,
+        "startS": 47.793,
+        "endS": 49.1648,
+        "palign": 0
+      },
+      {
+        "word": "пока ",
+        "success": true,
+        "startS": 49.2606,
+        "endS": 49.548,
+        "palign": 0
+      },
+      {
+        "word": "есть ",
+        "success": true,
+        "startS": 49.64775,
+        "endS": 50.027,
+        "palign": 0
+      },
+      {
+        "word": "свет.  \n",
+        "success": true,
+        "startS": 50.12675,
+        "endS": 50.65463,
+        "palign": 0
+      },
+      {
+        "word": "Пусть ",
+        "success": true,
+        "startS": 50.7045,
+        "endS": 50.904,
+        "palign": 0
+      },
+      {
+        "word": "завтра ",
+        "success": true,
+        "startS": 51.01033,
+        "endS": 51.622,
+        "palign": 0
+      },
+      {
+        "word": "осень ",
+        "success": true,
+        "startS": 51.742,
+        "endS": 52.261,
+        "palign": 0
+      },
+      {
+        "word": "накроет ",
+        "success": true,
+        "startS": 52.3805,
+        "endS": 53.378,
+        "palign": 0
+      },
+      {
+        "word": "нас,  \n",
+        "success": true,
+        "startS": 53.48433,
+        "endS": 54.1597,
+        "palign": 0
+      },
+      {
+        "word": "Сегодня ",
+        "success": true,
+        "startS": 54.2076,
+        "endS": 54.495,
+        "palign": 0
+      },
+      {
+        "word": "мы — ",
+        "success": true,
+        "startS": 54.6145,
+        "endS": 55.49175,
+        "palign": 0
+      },
+      {
+        "word": "просто ",
+        "success": true,
+        "startS": 55.55163,
+        "endS": 55.851,
+        "palign": 0
+      },
+      {
+        "word": "счастливые ",
+        "success": true,
+        "startS": 55.93067,
+        "endS": 56.729,
+        "palign": 0
+      },
+      {
+        "word": "глаза.\n\n",
+        "success": true,
+        "startS": 56.8246,
+        "endS": 76.12931,
+        "palign": 0
+      },
+      {
+        "word": "[bridge]\nТанцы ",
+        "success": true,
+        "startS": 76.13546,
+        "endS": 76.676,
+        "palign": 0
+      },
+      {
+        "word": "до ",
+        "success": true,
+        "startS": 76.7955,
+        "endS": 77.074,
+        "palign": 0
+      },
+      {
+        "word": "утра,  \n",
+        "success": true,
+        "startS": 77.17375,
+        "endS": 78.89,
+        "palign": 0
+      },
+      {
+        "word": "Шёпот ",
+        "success": true,
+        "startS": 78.91,
+        "endS": 79.309,
+        "palign": 0
+      },
+      {
+        "word": "волн ",
+        "success": true,
+        "startS": 79.362,
+        "endS": 79.548,
+        "palign": 0
+      },
+      {
+        "word": "в ",
+        "success": true,
+        "startS": 79.628,
+        "endS": 79.628,
+        "palign": 0
+      },
+      {
+        "word": "бокалах ",
+        "success": true,
+        "startS": 79.7475,
+        "endS": 80.426,
+        "palign": 0
+      },
+      {
+        "word": "вина.  \n",
+        "success": true,
+        "startS": 80.5455,
+        "endS": 82.73925,
+        "palign": 0
+      },
+      {
+        "word": "Время ",
+        "success": true,
+        "startS": 82.819,
+        "endS": 83.138,
+        "palign": 0
+      },
+      {
+        "word": "не ",
+        "success": true,
+        "startS": 83.258,
+        "endS": 83.617,
+        "palign": 0
+      },
+      {
+        "word": "догонишь,  \n",
+        "success": true,
+        "startS": 83.7365,
+        "endS": 84.5424,
+        "palign": 0
+      },
+      {
+        "word": "Но ",
+        "success": true,
+        "startS": 84.6382,
+        "endS": 84.973,
+        "palign": 0
+      },
+      {
+        "word": "в ",
+        "success": true,
+        "startS": 85.133,
+        "endS": 85.372,
+        "palign": 0
+      },
+      {
+        "word": "этом ",
+        "success": true,
+        "startS": 85.432,
+        "endS": 85.612,
+        "palign": 0
+      },
+      {
+        "word": "кайф — ",
+        "success": true,
+        "startS": 85.6515,
+        "endS": 86.55757,
+        "palign": 0
+      },
+      {
+        "word": "пусть ",
+        "success": true,
+        "startS": 86.59186,
+        "endS": 86.729,
+        "palign": 0
+      },
+      {
+        "word": "летит, ",
+        "success": true,
+        "startS": 86.80867,
+        "endS": 87.40683,
+        "palign": 0
+      },
+      {
+        "word": "пусть ",
+        "success": true,
+        "startS": 87.44667,
+        "endS": 87.606,
+        "palign": 0
+      },
+      {
+        "word": "летит...\n\n[",
+        "success": true,
+        "startS": 87.686,
+        "endS": 88.4108,
+        "palign": 0
+      },
+      {
+        "word": "drop]\n\n\n(",
+        "success": true,
+        "startS": 88.49148,
+        "endS": 89.13697,
+        "palign": 0
+      },
+      {
+        "word": "Пусть ",
+        "success": true,
+        "startS": 89.21765,
+        "endS": 89.62108,
+        "palign": 0
+      },
+      {
+        "word": "летит, ",
+        "success": true,
+        "startS": 89.70176,
+        "endS": 90.18588,
+        "palign": 0
+      },
+      {
+        "word": "пусть ",
+        "success": true,
+        "startS": 90.26656,
+        "endS": 90.66999,
+        "palign": 0
+      },
+      {
+        "word": "летит...)\n\n\n[",
+        "success": true,
+        "startS": 90.75067,
+        "endS": 91.7189,
+        "palign": 0
+      },
+      {
+        "word": "outro]\n\n\n(",
+        "success": true,
+        "startS": 91.79958,
+        "endS": 92.52575,
+        "palign": 0
+      },
+      {
+        "word": "Пусть ",
+        "success": true,
+        "startS": 92.60644,
+        "endS": 93.00987,
+        "palign": 0
+      },
+      {
+        "word": "летит, ",
+        "success": true,
+        "startS": 93.09055,
+        "endS": 93.57466,
+        "palign": 0
+      },
+      {
+        "word": "пусть ",
+        "success": true,
+        "startS": 93.65535,
+        "endS": 94.05878,
+        "palign": 0
+      },
+      {
+        "word": "летит...)\n\n\n",
+        "success": true,
+        "startS": 94.13946,
+        "endS": 95.027,
+        "palign": 0
+      }
+    ],
+    "waveformData": [],
+    "hootCer": 0.2881944444444444,
+    "isStreamed": false
+  }
+}

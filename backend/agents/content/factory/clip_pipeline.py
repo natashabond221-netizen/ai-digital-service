@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import subprocess
@@ -41,6 +42,141 @@ def _lyric_lines(lyrics: str) -> list[str]:
             continue
         out.append(re.sub(r"\[[^\]]*\]", "", line).strip())
     return [x for x in out if x]
+
+
+def _strip_markers(words: list[tuple[float, float, str]]
+                   ) -> list[tuple[float, float, str]]:
+    """Вырезает разметку Suno из ПОТОКА слов, сохраняя тайминги.
+
+    Метки приезжают из таймкодов двумя способами: приклеенной к слову
+    (`'[intro]\\nДогорал '`) и РАЗОРВАННОЙ между соседними словами
+    (`'летит...\\n\\n['` + `'drop]\\n\\n\\n('`). Второй случай нельзя
+    вычистить ни пословно, ни построчно: открывающая скобка попадает в одну
+    строку, закрывающая — в следующую. Поэтому режем по склейке всего
+    потока, а потом раскладываем очищенный текст обратно по словам.
+
+    Args:
+        words: слова как `(start, end, text)` по возрастанию времени.
+
+    Returns:
+        Те же слова с вычищенным текстом; слова, состоявшие из одной
+        разметки, получают пустой текст (а не выбрасываются — они всё ещё
+        несут переносы строк).
+    """
+    joined = "".join(w[2] for w in words)
+    # Метка целиком заменяется пробелами ОДИН-В-ОДИН по длине: так границы
+    # слов не съезжают и текст режется обратно точно по своим местам.
+    cleaned = re.sub(r"\[[^\]]*\]", lambda m: " " * len(m.group()), joined)
+    out: list[tuple[float, float, str]] = []
+    pos = 0
+    for start, end, text in words:
+        out.append((start, end, cleaned[pos:pos + len(text)]))
+        pos += len(text)
+    return out
+
+
+def _clean_line(text: str) -> str:
+    """Схлопывает пробелы собранной строки субтитра.
+
+    Args:
+        text: склеенный текст строки (разметка уже вырезана).
+
+    Returns:
+        Строку без лишних пробелов; может быть пустой.
+    """
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _finite(value: object) -> float | None:
+    """Приводит значение к секундам, отбраковывая всё недоверенное.
+
+    Числа приходят от стороннего API и уходят прямо в тайм-код ASS: строка,
+    None, NaN или inf дают невалидный файл, и клип падает на ПОСЛЕДНЕМ шаге,
+    после всех оплаченных генераций.
+
+    Args:
+        value: значение startS/endS из ответа.
+
+    Returns:
+        Неотрицательное конечное число секунд или None, если значение
+        непригодно.
+    """
+    # bool — подкласс int, но временем быть не может.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    num = float(value)
+    if not math.isfinite(num) or num < 0:
+        return None
+    return num
+
+
+def timings_to_lines(aligned: list[dict]) -> list[dict] | None:
+    """Собирает пословные таймкоды Suno в строки субтитров.
+
+    Слова группируются по переносам строк внутри `word` — Suno сохраняет в
+    них исходную разбивку текста. Начало строки — `startS` первого слова,
+    конец — `endS` последнего.
+
+    Порядок слов в массиве не гарантирован, поэтому сортируем по `startS`
+    сами, а не верим порядку ответа.
+
+    Args:
+        aligned: элементы `alignedWords` из `fetch_lyric_timings`.
+
+    Returns:
+        Список `{"start", "end", "text"}` по возрастанию времени или None,
+        если ни одной пригодной строки не собралось — тогда вызывающий
+        уходит в равномерный фолбэк целиком.
+    """
+    words: list[tuple[float, float, str]] = []
+    for item in aligned:
+        if not isinstance(item, dict):
+            continue
+        text = item.get("word")
+        start = _finite(item.get("startS"))
+        end = _finite(item.get("endS"))
+        if not isinstance(text, str) or start is None or end is None:
+            continue
+        words.append((start, end, text))
+    words.sort(key=lambda w: w[0])
+    words = _strip_markers(words)
+
+    lines: list[dict] = []
+    dropped = 0
+    buf: list[tuple[float, float, str]] = []
+
+    def _flush() -> None:
+        nonlocal dropped
+        if not buf:
+            return
+        text = _clean_line("".join(w[2] for w in buf))
+        start, end = buf[0][0], max(w[1] for w in buf)
+        buf.clear()
+        # Строка без единой буквы и цифры — не текст песни, а осколок
+        # вырезанной метки (после `[drop]` остаётся одинокая скобка `(`).
+        # На экране это видимый мусор, в кадр такое пускать нельзя.
+        if not re.search(r"\w", text):
+            return
+        if end <= start:
+            # Нулевой или обратный интервал: ffmpeg отверг бы весь файл.
+            dropped += 1
+            return
+        lines.append({"start": round(start, 3), "end": round(end, 3),
+                      "text": text})
+
+    for word in words:
+        buf.append(word)
+        if "\n" in word[2]:
+            _flush()
+    _flush()
+
+    if dropped:
+        logger.warning("таймкоды: отброшено {} строк с битым интервалом",
+                       dropped)
+    if not lines:
+        logger.warning("таймкоды: ни одной пригодной строки — фолбэк")
+        return None
+    return lines
 
 
 def _cache_get(cache_dir: str | None, index: int) -> dict | None:
@@ -329,25 +465,70 @@ async def _download(url: str, dest: str) -> str:
     return dest
 
 
-def subtitle_lines(lyrics: str, *, scenes: int) -> list[dict]:
+def _fit_timings(timings: list[dict], total: float) -> list[dict]:
+    """Подрезает строки таймкодов по длительности клипа.
+
+    Главные грабли задачи. Раньше субтитры по построению не могли вылезти
+    за клип: они делили ту же величину `scenes * 15`. С таймкодами шкала
+    становится ЧУЖОЙ — они идут по длине ПЕСНИ. Замерено на живой пробе:
+    вокал до 95.027 с, клип из 6 сцен длится 90 с — 7 слов за границей.
+    Раскадровку даёт LLM (6-8 сцен недетерминированно), поэтому полагаться
+    на запас нельзя, а без обрезки хвост лёг бы за пределы видео и молча
+    пропал.
+
+    Args:
+        timings: строки `{"start", "end", "text"}` по шкале песни.
+        total: длительность клипа, секунды.
+
+    Returns:
+        Строки в пределах клипа; у пограничной строки `end` подрезан.
+    """
+    fitted: list[dict] = []
+    for line in timings:
+        if line["start"] >= total:
+            continue
+        fitted.append({**line, "end": min(line["end"], total)})
+    dropped = len(timings) - len(fitted)
+    if dropped:
+        # Молчаливая потеря хвоста песни выглядела бы как норма.
+        logger.warning("субтитры: {} строк за границей клипа ({} с) отброшено",
+                       dropped, total)
+    return fitted
+
+
+def subtitle_lines(lyrics: str, *, scenes: int,
+                   timings: list[dict] | None = None) -> list[dict]:
     """Раскладывает строки песни субтитрами по хронометражу клипа.
 
-    Прежняя версия клала по строке НА СЦЕНУ (1:1). После перехода на 6-8
-    смысловых сцен это ломается: при 6 сценах и 20 строках 14 строк
-    пропадали бы, а каждая висела по 15 секунд. Теперь строки делят между
-    собой всю длительность клипа, а сцены живут своей раскадровкой.
+    Есть таймкоды Suno — субтитры идут по ФАКТИЧЕСКОМУ пению: первая строка
+    ждёт конца проигрыша, длинная висит дольше короткой. Нет (старая песня
+    без идентификаторов, отказ эндпоинта) — прежняя равномерная раскладка:
+    строки делят между собой всю длительность клипа.
+
+    Равномерная ветка не переписывается сознательно: она рабочий фолбэк, а
+    не мёртвый код.
 
     Args:
         lyrics: текст песни, возможно с разметкой Suno.
         scenes: число сцен клипа — задаёт общий хронометраж.
+        timings: строки `{"start", "end", "text"}` из `timings_to_lines`
+            или None.
 
     Returns:
-        Список `{"start", "end", "text"}` встык, в пределах длины клипа.
+        Список `{"start", "end", "text"}` в пределах длины клипа.
     """
+    total = float(scenes * cfg.CLIP_SCENE_SEC)
+    if timings:
+        fitted = _fit_timings(timings, total)
+        if fitted:
+            return fitted
+        # Все строки за границей клипа: остаться совсем без титров хуже,
+        # чем показать их с рассинхроном, — уходим в равномерную раскладку.
+        logger.warning("субтитры: таймкоды целиком за границей клипа — фолбэк")
+
     lines = _lyric_lines(lyrics)
     if not lines:
         return []
-    total = float(scenes * cfg.CLIP_SCENE_SEC)
     span = total / len(lines)
     return [{"start": round(i * span, 3), "end": round((i + 1) * span, 3),
              "text": line}
@@ -355,7 +536,8 @@ def subtitle_lines(lyrics: str, *, scenes: int) -> list[dict]:
 
 
 async def assemble_clip(videos: list[dict], *, music_path: str | None,
-                        lyrics: str, job_id: str) -> str:
+                        lyrics: str, job_id: str,
+                        timings: list[dict] | None = None) -> str:
     """Склеивает сцены в клип, кладёт трек и прожигает субтитры.
 
     Статичные сцены (`status="still"`) — это PNG, а не видео: они сперва
@@ -367,6 +549,8 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
         music_path: путь к треку Suno; None — клип без музыки.
         lyrics: текст песни — ложится субтитрами по хронометражу сцен.
         job_id: идентификатор задачи — имя файла, чтобы прогоны не затирались.
+        timings: строки по таймкодам пения из `timings_to_lines`; None —
+            равномерная раскладка (старая песня или отказ эндпоинта).
 
     Returns:
         Путь к готовому mp4.
@@ -426,7 +610,8 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
     # упавшая сцена всё равно занимает свои 15 секунд заглушкой, а аутро в
     # videos не входит — иначе строки уехали бы относительно музыки.
     ass_path.write_text(asm.build_ass(subtitle_lines(lyrics,
-                                                     scenes=len(videos))),
+                                                     scenes=len(videos),
+                                                     timings=timings)),
                         encoding="utf-8")
     final = str(cfg.MEDIA_DIR / "clip" / f"{job_id}.mp4")
     _run_ffmpeg(asm.build_subtitles_cmd(current, str(ass_path), final))
