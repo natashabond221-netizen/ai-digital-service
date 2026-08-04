@@ -31,6 +31,8 @@ TIMEOUT_S = 15.0
 
 LEAD_STAGES = (
     "discovered", "rejected_by_icp", "low_contact_quality", "reality_check_failed",
+    # Apify: без этих двух в списке потерянных лидов в UI не посмотреть.
+    "dropped", "phone_only",
     "enriched", "qualified",
     "pitched", "approved", "sent", "replied_warm", "replied_hot",
     "demo_viewed", "meeting_requested", "briefed", "under_qualified",

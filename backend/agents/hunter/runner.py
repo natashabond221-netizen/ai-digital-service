@@ -296,7 +296,10 @@ def _check_already_contacted(inn: str) -> bool:
     if row is None:
         return False
     stage, last_outreach_at = row
-    return stage != LeadStage.DISCOVERED or last_outreach_at is not None
+    # DROPPED/PHONE_ONLY — лид сохранён, но с ним никто не работал. Считать их
+    # «уже в работе» значит раздуть счётчик UI сотнями мусорных (спека §6.3).
+    not_yet_worked = (LeadStage.DISCOVERED, LeadStage.DROPPED, LeadStage.PHONE_ONLY)
+    return stage not in not_yet_worked or last_outreach_at is not None
 
 
 def _build_features(lead: dict[str, Any]) -> dict[str, bool]:
@@ -454,10 +457,20 @@ def _upsert_lead(
             "fio_director": func.coalesce(Lead.fio_director, stmt.excluded.fio_director),
         }
 
+        # DROPPED и PHONE_ONLY — рабочие карантины, а не продвинутые стадии.
+        # Если они попадают в advanced_stages, CASE навсегда возвращает старую
+        # стадию, и лид не поднимется даже когда Apify найдёт ему контакты —
+        # фича блокировала бы сама себя (спека §6.1, аудит B1).
         advanced_stages = ", ".join(
             f"'{s.value}'"
             for s in LeadStage
-            if s not in (LeadStage.DISCOVERED, LeadStage.REJECTED_BY_ICP, LeadStage.LOW_CONTACT_QUALITY)
+            if s not in (
+                LeadStage.DISCOVERED,
+                LeadStage.REJECTED_BY_ICP,
+                LeadStage.LOW_CONTACT_QUALITY,
+                LeadStage.DROPPED,
+                LeadStage.PHONE_ONLY,
+            )
         )
         stage_update = {
             "stage": text(

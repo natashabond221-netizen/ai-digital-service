@@ -50,6 +50,7 @@ class LeadStage(str, Enum):
     DROPPED = "dropped"                # Sprint 15: контакт не найден — лид не сохраняем в воронку
     REJECTED_BY_ICP = "rejected_by_icp"  # Не прошёл ICP-фильтр (логируем для аналитики)
     LOW_CONTACT_QUALITY = "low_contact_quality"  # Naiden, no email musornyy (info@) - karantin
+    PHONE_ONLY = "phone_only"          # Apify: email net, no est' telefon — rabotaem zvonkom
     REALITY_CHECK_FAILED = "reality_check_failed"  # Sprint 15: сайт не соответствует нише пресета — карантин
     ENRICHED = "enriched"              # Researcher собрал digital-следы
     QUALIFIED = "qualified"            # Pain-Mapper подтвердил пакет
