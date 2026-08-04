@@ -86,16 +86,31 @@ def similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b).ratio()
 
 
+_CITY_NOISE = ("г", "город", "пгт", "с", "село", "п", "посёлок", "поселок", "д", "деревня")
+
+
 def _normalize_city(raw: str | None) -> str:
     """Город без типа населённого пункта («г Пермь» -> «пермь»)."""
     if not raw:
         return ""
     text = _NON_WORD_RE.sub(" ", str(raw)).lower()
-    tokens = [
-        t for t in _SPACES_RE.sub(" ", text).split(" ")
-        if t and t not in ("г", "город", "пгт", "с", "село", "п", "посёлок", "поселок", "д", "деревня")
-    ]
+    tokens = [t for t in _SPACES_RE.sub(" ", text).split(" ") if t and t not in _CITY_NOISE]
     return " ".join(tokens)
+
+
+def _city_matches(target_city_norm: str, candidate_city: str | None) -> bool:
+    """True, если город лида найден в поле города/адреса кандидата.
+
+    В выдаче справочника отдельного поля «город» может не быть — тогда сюда
+    приходит адрес целиком («Котельники, ул. Мира, 5»), и точное сравнение
+    строк не годится: ищем город среди токенов.
+    """
+    if not target_city_norm or not candidate_city:
+        return False
+    cand_norm = _normalize_city(candidate_city)
+    if cand_norm == target_city_norm:
+        return True
+    return target_city_norm in set(cand_norm.split(" "))
 
 
 _ADDRESS_NOISE = (
@@ -191,12 +206,22 @@ def match_candidates(
 
     target_city_norm = _normalize_city(target_city)
 
-    best: MatchOutcome = MatchOutcome(match_reason="rejected_low_score")
+    # «Похожий кандидат вообще был» — чтобы отличить «не нашли» от «нашли, но
+    # не наш»: в батче выдача общая на всю пачку, и у чужих лидов в ней
+    # родственных карточек нет вовсе.
+    seen_similar = any(
+        similarity(normalize_company_name(c.name), target_norm) >= FUZZY_THRESHOLD
+        for c in candidates
+    )
+
+    best: MatchOutcome = MatchOutcome(
+        match_reason="rejected_low_score" if seen_similar else "not_found"
+    )
     for cand in candidates:
         cand_norm = normalize_company_name(cand.name)
         if not cand_norm:
             continue
-        city_ok = bool(target_city_norm) and target_city_norm == _normalize_city(cand.city)
+        city_ok = _city_matches(target_city_norm, cand.city)
         if not city_ok:
             # Без совпадения города имя ничего не доказывает (тёзки в разных городах).
             continue
