@@ -240,6 +240,11 @@ def list_leads(
     stmt = select(Lead)
     if stage is not None:
         stmt = stmt.where(Lead.stage == stage)
+    else:
+        # DROPPED — потерянные лиды (контакты не нашлись). Их сотни за прогон,
+        # и в «(любая)» они топят рабочий инбокс. Показываем только по явному
+        # фильтру stage=dropped (спека 2026-08-04 §6.4).
+        stmt = stmt.where(Lead.stage != LeadStage.DROPPED)
     if okved is not None:
         stmt = stmt.where(Lead.okved_main.like(f"{okved}%"))
     if is_potential_reseller is not None:

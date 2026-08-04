@@ -29,9 +29,9 @@ from typing import Any, Callable
 from loguru import logger
 from sqlalchemy import func, text
 
-from backend.agents.hunter import contact_finder
+from backend.agents.hunter import apify_budget, contact_finder
 from backend.agents.hunter.contact_finder import ContactSearchResult
-from backend.agents.hunter.email_classifier import website_from_email
+from backend.agents.hunter.email_classifier import EmailClass, classify_all, website_from_email
 from backend.agents.hunter.icp_filter import FilterDecision, IcpThresholds, passes_icp
 from backend.agents.hunter.niche_presets import niche_key_for_okved
 from backend.agents.hunter.scorer import compute_score
@@ -41,6 +41,8 @@ from backend.agents.site_reality.models import SiteRealityResult
 from backend.core.settings import settings
 from backend.db.models import Lead, LeadStage
 from backend.db import session as _session_module
+from backend.sources import apify_places, http_probe
+from backend.sources.apify_places import ApifyPlacesResult, BatchItem
 from backend.sources.dadata import DaDataClient, get_dadata_client
 
 
@@ -119,6 +121,17 @@ class HunterStats:
     reality_check_failed_count: int = 0  # лидов попали в стадию REALITY_CHECK_FAILED
     branch_detected_count: int = 0       # network_type == "branch"
     low_confidence_count: int = 0        # is_matched=False & confidence < threshold
+    # Apify (спека 2026-08-04 §7.1)
+    apify_batches: int = 0               # запусков актора
+    apify_lookups: int = 0               # лидов отправлено в батчи
+    apify_matched: int = 0
+    apify_rejected_match: int = 0        # нашли, но не наш (порог/сеть)
+    apify_not_found: int = 0
+    apify_errors: int = 0
+    apify_charged_usd: float = 0.0
+    apify_skipped_budget: int = 0
+    apify_skipped_ttl: int = 0
+    phone_only: int = 0                  # лидов ушло в стадию PHONE_ONLY
 
     def add_rejection(self, reason: str) -> None:
         self.rejection_reasons[reason] = self.rejection_reasons.get(reason, 0) + 1
@@ -296,7 +309,10 @@ def _check_already_contacted(inn: str) -> bool:
     if row is None:
         return False
     stage, last_outreach_at = row
-    return stage != LeadStage.DISCOVERED or last_outreach_at is not None
+    # DROPPED/PHONE_ONLY — лид сохранён, но с ним никто не работал. Считать их
+    # «уже в работе» значит раздуть счётчик UI сотнями мусорных (спека §6.3).
+    not_yet_worked = (LeadStage.DISCOVERED, LeadStage.DROPPED, LeadStage.PHONE_ONLY)
+    return stage not in not_yet_worked or last_outreach_at is not None
 
 
 def _build_features(lead: dict[str, Any]) -> dict[str, bool]:
@@ -454,10 +470,20 @@ def _upsert_lead(
             "fio_director": func.coalesce(Lead.fio_director, stmt.excluded.fio_director),
         }
 
+        # DROPPED и PHONE_ONLY — рабочие карантины, а не продвинутые стадии.
+        # Если они попадают в advanced_stages, CASE навсегда возвращает старую
+        # стадию, и лид не поднимется даже когда Apify найдёт ему контакты —
+        # фича блокировала бы сама себя (спека §6.1, аудит B1).
         advanced_stages = ", ".join(
             f"'{s.value}'"
             for s in LeadStage
-            if s not in (LeadStage.DISCOVERED, LeadStage.REJECTED_BY_ICP, LeadStage.LOW_CONTACT_QUALITY)
+            if s not in (
+                LeadStage.DISCOVERED,
+                LeadStage.REJECTED_BY_ICP,
+                LeadStage.LOW_CONTACT_QUALITY,
+                LeadStage.DROPPED,
+                LeadStage.PHONE_ONLY,
+            )
         )
         stage_update = {
             "stage": text(
@@ -506,6 +532,129 @@ def _upsert_lead(
         session.commit()
 
 
+# ---------------------------------------------------------------- Apify-фаза
+
+@dataclass
+class PendingLead:
+    """Лид, просохший в проходе 1: ICP пройден, но email не найден.
+
+    В БД ещё не записан — стадия решается в проходе 2, после Apify. Писать
+    DROPPED в проходе 1 нельзя: получилась бы двойная запись с разными
+    стадиями (спека §5.4).
+    """
+    lead: dict[str, Any]
+    decision: FilterDecision
+    contact_result: ContactSearchResult
+    apify_result: ApifyPlacesResult | None = None
+
+
+def _group_by_city(pendings: list[PendingLead]) -> dict[str | None, list[PendingLead]]:
+    """Сгруппировать буфер по городам.
+
+    `locationQuery` актора — один на запуск, поэтому батч однороден по городу.
+    Лиды без города идут отдельной группой (матчинг там строже — только по ИНН).
+    """
+    groups: dict[str | None, list[PendingLead]] = {}
+    for p in pendings:
+        groups.setdefault(p.lead.get("city") or None, []).append(p)
+    return groups
+
+
+def _to_batch_items(pendings: list[PendingLead]) -> list[BatchItem]:
+    """Собрать вход батча из буфера."""
+    return [
+        BatchItem(
+            inn=p.lead["inn"],
+            name=p.lead.get("name") or "",
+            city=p.lead.get("city"),
+            address_hint=p.lead.get("address"),
+        )
+        for p in pendings
+    ]
+
+
+async def _run_apify_phase(
+    pendings: list[PendingLead],
+    stats: HunterStats,
+    budget: "apify_budget.BudgetGuard | None",
+    on_progress: Callable[[HunterStats], None] | None = None,
+) -> None:
+    """Фаза батча: добрать контакты просохшим лидам через Apify.
+
+    Проставляет `pending.apify_result` на месте. Fail-soft: любая беда с
+    источником оставляет `apify_result=None`, и лид уйдёт в DROPPED — но
+    сохранится, а не потеряется.
+
+    Args:
+        pendings: буфер лидов после прохода 1.
+        stats: счётчики прогона.
+        budget: страж дневного лимита (None — лимит не проверяем, для тестов).
+        on_progress: колбэк прогресса; дёргается после каждой группы, иначе UI
+            выглядит зависшим на время ожидания актора (аудит M8).
+    """
+    if not settings.apify_enabled or not pendings:
+        return
+
+    # TTL: за тех, кого недавно проверяли, платить второй раз незачем.
+    fresh: list[PendingLead] = []
+    for p in pendings:
+        if apify_budget.is_within_recheck_ttl(p.lead["inn"]):
+            stats.apify_skipped_ttl += 1
+        else:
+            fresh.append(p)
+    if not fresh:
+        return
+
+    for city, group in _group_by_city(fresh).items():
+        for chunk_start in range(0, len(group), settings.apify_batch_size):
+            chunk = group[chunk_start : chunk_start + settings.apify_batch_size]
+            if budget is not None and not budget.can_spend():
+                stats.apify_skipped_budget += len(chunk)
+                logger.warning("Hunter: дневной лимит Apify исчерпан, пропускаю {} лидов",
+                               len(chunk))
+                continue
+
+            outcome = await apify_places.lookup_batch(_to_batch_items(chunk), city=city)
+            stats.apify_batches += 1
+            stats.apify_lookups += len(chunk)
+            stats.apify_charged_usd += outcome.charged_usd
+            if budget is not None:
+                budget.add_spend(outcome.charged_usd)
+            if outcome.batch_error:
+                stats.apify_errors += 1
+                logger.warning("Hunter: батч Apify отдал ошибку {}", outcome.batch_error)
+
+            for p in chunk:
+                res = outcome.results.get(p.lead["inn"])
+                if res is None:
+                    continue
+                p.apify_result = res
+                if res.matched:
+                    stats.apify_matched += 1
+                elif res.match_reason == "not_found":
+                    stats.apify_not_found += 1
+                elif res.match_reason in ("rejected_network", "rejected_low_score"):
+                    stats.apify_rejected_match += 1
+
+            if on_progress is not None:
+                try:
+                    on_progress(stats)
+                except Exception:
+                    logger.exception("Hunter: on_progress callback failed, продолжаю")
+
+
+def _apify_blob(res: ApifyPlacesResult, has_website: bool) -> dict[str, Any]:
+    """Блоб источника для enrichment.contact_search.sources_results."""
+    blob = res.to_dict()
+    blob["has_website"] = has_website
+    # ⚑ Отсутствие сайта — не брак лида, а квалифицирующий признак под оффер
+    # «сайт + AI-агент 24/7»: боль видна ещё до разговора (спека §6bis).
+    blob["no_site_opportunity"] = not has_website
+    if not has_website:
+        blob["call_script_hint"] = "no_site_ai_agent"
+    return blob
+
+
 # ---------------------------------------------------------------- main
 
 async def run_hunter(
@@ -539,6 +688,33 @@ async def run_hunter(
     stats = HunterStats()
     client = get_dadata_client()
     seen_inns: set[str] = set()
+    # Буфер просохших лидов для батча Apify (спека §5.4). Стадия им ставится
+    # только в проходе 2 — раньше писать нельзя, будет двойная запись.
+    pending: list[PendingLead] = []
+    budget = apify_budget.BudgetGuard() if settings.apify_enabled else None
+
+    async def _drain_pending() -> None:
+        """Прогнать буфер через Apify и дописать лиды в БД."""
+        if not pending:
+            return
+        batch, pending[:] = list(pending), []
+        # Прогресс флашим до фазы батча: она долгая (актор + поллинг), иначе
+        # UI выглядит зависшим (аудит M8).
+        if on_progress is not None:
+            try:
+                on_progress(stats)
+            except Exception:
+                logger.exception("Hunter: on_progress callback failed, продолжаю")
+        await _run_apify_phase(batch, stats, budget=budget, on_progress=on_progress)
+        for p in batch:
+            try:
+                await _finalize_lead(
+                    p, stats, job_id=job_id,
+                    niche_preset_key=niche_preset_key, on_progress=on_progress,
+                )
+            except Exception:
+                stats.errors += 1
+                logger.exception("Hunter: ошибка финализации {}, пропускаю", p.lead.get("inn"))
 
     # DaData suggest требует непустой query. Перебираем самые частые
     # ОПФ-префиксы, чтобы покрыть юрлица и ИП. Дедуп по ИНН.
@@ -567,7 +743,7 @@ async def run_hunter(
                 if inn:
                     seen_inns.add(inn)
                 try:
-                    await _process_one(
+                    p = await _process_one_phase1(
                         s, client, thresholds, stats,
                         enrich=enrich, job_id=job_id, on_progress=on_progress,
                         niche_preset_key=niche_preset_key,
@@ -575,6 +751,14 @@ async def run_hunter(
                 except Exception:
                     stats.errors += 1
                     logger.exception("Hunter: ошибка на одной компании, пропускаю")
+                    continue
+                if p is not None:
+                    pending.append(p)
+                    if len(pending) >= settings.apify_batch_size:
+                        await _drain_pending()
+
+    # Хвост буфера — прогон закончился, добираем что накопилось.
+    await _drain_pending()
 
     logger.info(
         "Hunter завершён: fetched={} accepted={} rejected={} errors={}",
@@ -585,7 +769,7 @@ async def run_hunter(
     return stats
 
 
-async def _process_one(
+async def _process_one_phase1(
     suggestion: dict[str, Any],
     client: DaDataClient,
     thresholds: IcpThresholds,
@@ -594,11 +778,31 @@ async def _process_one(
     job_id: uuid.UUID | None = None,
     on_progress: Callable[[HunterStats], None] | None = None,
     niche_preset_key: str | None = None,
-) -> None:
+) -> PendingLead | None:
+    """Проход 1: DaData-обогащение, ICP, бесплатная цепочка contact_finder.
+
+    Лид, которому email нашёлся бесплатно, дописывается в БД прямо здесь —
+    короткое замыкание цепочки сохраняется полностью, и в платный батч Apify
+    он не попадает (спека §5.4, аудит B5/M5).
+
+    Args:
+        suggestion: сырой ответ DaData suggest.
+        client: клиент DaData.
+        thresholds: пороги ICP.
+        stats: счётчики прогона.
+        enrich: делать ли find_party_by_inn.
+        job_id: id прогона Хантера.
+        on_progress: колбэк прогресса.
+        niche_preset_key: ключ пресета ниши.
+
+    Returns:
+        PendingLead, если лид просох (email не найден) и его надо отдать в батч
+        Apify. None — лид уже финализирован или отсеян.
+    """
     lead = _extract_lead_from_dadata(suggestion)
     if not lead:
         stats.errors += 1
-        return
+        return None
 
     if _check_already_contacted(lead["inn"]):
         stats.already_contacted_skipped += 1
@@ -637,7 +841,7 @@ async def _process_one(
                 on_progress(stats)
             except Exception:
                 logger.exception("Hunter: on_progress callback failed, продолжаю")
-        return
+        return None
 
     contact_result = await contact_finder.find_contacts(
         inn=lead["inn"],
@@ -652,20 +856,50 @@ async def _process_one(
         stats.perplexity_calls += 1
 
     if contact_result.chosen_email is None:
-        stats.no_email_skipped += 1
-        stats.add_no_email_reason(contact_result.skip_reason or "unknown")
-        logger.info("Hunter: lead {} bez email ({}), DROP",
+        # Просох на бесплатной цепочке — в буфер под батч Apify. В БД НЕ пишем:
+        # стадию решает проход 2, иначе двойная запись с разными стадиями.
+        logger.info("Hunter: lead {} bez email ({}), v ochered' na Apify",
                     lead["inn"], contact_result.skip_reason)
-        if on_progress is not None:
-            try:
-                on_progress(stats)
-            except Exception:
-                logger.exception("Hunter: on_progress callback failed, prodolzhayu")
-        return
+        return PendingLead(lead=lead, decision=decision, contact_result=contact_result)
 
+    await _accept_lead(
+        lead, decision, contact_result, stats,
+        job_id=job_id, niche_preset_key=niche_preset_key, on_progress=on_progress,
+    )
+    return None
+
+
+async def _accept_lead(
+    lead: dict[str, Any],
+    decision: FilterDecision,
+    contact_result: ContactSearchResult,
+    stats: HunterStats,
+    job_id: uuid.UUID | None,
+    niche_preset_key: str | None,
+    on_progress: Callable[[HunterStats], None] | None,
+    forced_stage: LeadStage | None = None,
+    extra_source_blob: dict[str, Any] | None = None,
+) -> None:
+    """Записать принятый лид: Site Reality, выбор стадии, upsert.
+
+    Общий хвост для прохода 1 (email нашёлся бесплатно) и прохода 2 (email
+    добрал Apify) — чтобы логика записи не разъехалась между ветками.
+
+    Args:
+        lead: плоский dict лида.
+        decision: вердикт ICP.
+        contact_result: результат contact_finder (возможно, дополненный Apify).
+        stats: счётчики прогона.
+        job_id: id прогона Хантера.
+        niche_preset_key: ключ пресета ниши.
+        on_progress: колбэк прогресса.
+        forced_stage: стадия в обход `final_stage_decision` (PHONE_ONLY/DROPPED
+            из прохода 2 — там решает наличие сайта, а не email).
+        extra_source_blob: блоб источника Apify для enrichment.
+    """
     if contact_result.website:
         lead["website"] = contact_result.website
-    elif not lead.get("website"):
+    elif not lead.get("website") and contact_result.chosen_email:
         # Sprint 15.1: contact_finder не нашёл сайт — выводим из корпоративного
         # email-домена (ekbsales@fiera.ru -> https://fiera.ru). Freemail-домены
         # отсекаются внутри website_from_email. Site Reality НЕ запускаем: домен
@@ -675,7 +909,8 @@ async def _process_one(
             lead["website"] = fallback_site
     # _upsert_lead берёт контакт через _first_email/_first_phone (читают
     # emails_raw/phones_raw). Кладём найденный контакт туда, иначе он потеряется.
-    lead["emails_raw"] = [{"value": contact_result.chosen_email}]
+    if contact_result.chosen_email:
+        lead["emails_raw"] = [{"value": contact_result.chosen_email}]
     if contact_result.chosen_phone:
         lead["phones_raw"] = [{"value": contact_result.chosen_phone}]
     if contact_result.email_source:
@@ -719,11 +954,13 @@ async def _process_one(
         stats.site_reality_skipped += 1
 
     # --- Final stage decision ---
-    target_stage = final_stage_decision(contact_result, reality_result)
+    target_stage = forced_stage or final_stage_decision(contact_result, reality_result)
     if target_stage == LeadStage.LOW_CONTACT_QUALITY:
         stats.low_contact_quality += 1
     if target_stage == LeadStage.REALITY_CHECK_FAILED:
         stats.reality_check_failed_count += 1
+    if target_stage == LeadStage.PHONE_ONLY:
+        stats.phone_only += 1
 
     features = _build_features(lead)
     score_result = compute_score(features)
@@ -732,11 +969,18 @@ async def _process_one(
         lead["inn"], lead.get("name"), score_result.score, score_result.max_possible,
         target_stage.value, contact_result.chosen_email, contact_result.email_source,
     )
-    stats.accepted += 1
+    if target_stage != LeadStage.DROPPED:
+        stats.accepted += 1
+    contact_blob = contact_result.to_enrichment_dict()
+    if extra_source_blob is not None:
+        contact_blob["sources_results"] = {
+            **(contact_blob.get("sources_results") or {}),
+            apify_places.SOURCE_KEY: extra_source_blob,
+        }
     _upsert_lead(
         lead, decision, features=features, job_id=job_id,
         target_stage=target_stage,
-        contact_search_blob=contact_result.to_enrichment_dict(),
+        contact_search_blob=contact_blob,
         site_reality_blob=(reality_result.to_enrichment_dict() if reality_result is not None else None),
     )
     if on_progress is not None:
@@ -744,6 +988,120 @@ async def _process_one(
             on_progress(stats)
         except Exception:
             logger.exception("Hunter: on_progress callback failed, prodolzhayu")
+
+
+async def _finalize_lead(
+    pending: PendingLead,
+    stats: HunterStats,
+    job_id: uuid.UUID | None = None,
+    niche_preset_key: str | None = None,
+    on_progress: Callable[[HunterStats], None] | None = None,
+) -> None:
+    """Проход 2: решить судьбу просохшего лида после фазы Apify.
+
+    Маршрутизация — по наличию САЙТА, а не email (решение Михаила, спека §6bis):
+        сайт есть -> http_probe -> email найден ? DISCOVERED : PHONE_ONLY
+        сайта нет -> PHONE_ONLY + флаг `no_site_opportunity`
+
+    Отсутствие сайта — не брак лида, а квалифицирующий признак под оффер
+    «сайт + AI-агент 24/7».
+
+    Args:
+        pending: лид из буфера (с уже проставленным `apify_result`).
+        stats: счётчики прогона.
+        job_id: id прогона Хантера.
+        niche_preset_key: ключ пресета ниши.
+        on_progress: колбэк прогресса.
+    """
+    lead, cr, res = pending.lead, pending.contact_result, pending.apify_result
+
+    if res is None or not res.matched:
+        # Apify не помог — лид сохраняем в DROPPED, а не выбрасываем: он ещё
+        # поднимется, когда контакты найдутся (решение 9.4).
+        stats.no_email_skipped += 1
+        stats.add_no_email_reason(cr.skip_reason or "unknown")
+        await _accept_lead(
+            lead, pending.decision, cr, stats, job_id=job_id,
+            niche_preset_key=niche_preset_key, on_progress=on_progress,
+            forced_stage=LeadStage.DROPPED,
+            extra_source_blob=(res.to_dict() if res is not None else None),
+        )
+        return
+
+    cr.sources_tried.append(apify_places.SOURCE_KEY)
+    website = res.website or cr.website
+    emails = list(res.emails)
+
+    # Сайт появился — догоняем http_probe: карточка часто отдаёт только адрес
+    # сайта, а почта лежит на самом сайте.
+    if website and not emails:
+        try:
+            probe = await http_probe.probe(website)
+            emails.extend(probe.emails or [])
+            cr.sources_results["http_probe_apify"] = {
+                "emails": probe.emails, "phones": probe.phones
+            }
+        except Exception:
+            logger.exception("Hunter: http_probe после Apify упал для {}", lead["inn"])
+
+    if emails:
+        cls = classify_all(emails)
+        if cls.chosen_email:
+            cr.chosen_email = cls.chosen_email
+            cr.chosen_class = cls.chosen_class
+            cr.chosen_score = cls.chosen_score
+            cr.is_public_provider = cls.chosen_is_public_provider
+            cr.email_source = apify_places.SOURCE_KEY
+            cr.is_low_quality = (
+                cls.chosen_class == EmailClass.ROLE_COLD
+                or (cls.chosen_is_public_provider and cls.chosen_score < 80)
+            )
+            cr.email_classified = {k.value: v for k, v in cls.classified.items() if v}
+    cr.website = website
+    if res.phones and not cr.chosen_phone:
+        cr.chosen_phone = res.phones[0]
+
+    forced = None if cr.chosen_email else LeadStage.PHONE_ONLY
+    if forced is LeadStage.PHONE_ONLY:
+        stats.no_email_skipped += 1
+        stats.add_no_email_reason("phone_only" if res.phones else (cr.skip_reason or "unknown"))
+
+    await _accept_lead(
+        lead, pending.decision, cr, stats, job_id=job_id,
+        niche_preset_key=niche_preset_key, on_progress=on_progress,
+        forced_stage=forced,
+        extra_source_blob=_apify_blob(res, has_website=bool(website)),
+    )
+
+
+async def _process_one(
+    suggestion: dict[str, Any],
+    client: DaDataClient,
+    thresholds: IcpThresholds,
+    stats: HunterStats,
+    enrich: bool,
+    job_id: uuid.UUID | None = None,
+    on_progress: Callable[[HunterStats], None] | None = None,
+    niche_preset_key: str | None = None,
+) -> None:
+    """Обработать одну компанию целиком, без батча Apify.
+
+    Тонкая обёртка над двумя проходами для одиночного вызова (тесты, отладка,
+    возможные будущие точечные прогоны). `run_hunter` использует проходы
+    напрямую, чтобы копить буфер и платить за батч, а не за лид.
+    """
+    pending = await _process_one_phase1(
+        suggestion, client, thresholds, stats,
+        enrich=enrich, job_id=job_id, on_progress=on_progress,
+        niche_preset_key=niche_preset_key,
+    )
+    if pending is None:
+        return
+    await _run_apify_phase([pending], stats, budget=None, on_progress=on_progress)
+    await _finalize_lead(
+        pending, stats, job_id=job_id,
+        niche_preset_key=niche_preset_key, on_progress=on_progress,
+    )
 
 
 def _reason_bucket(reason: str) -> str:

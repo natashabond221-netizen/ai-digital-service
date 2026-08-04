@@ -60,7 +60,13 @@ def test_upsert_lead_accepts_target_stage_and_blob():
 
 # ---------------------------------------------------------------- Часть C
 
-def test_process_one_drops_lead_without_email():
+def test_process_one_saves_lead_without_email_as_dropped():
+    """Sprint 14 vybrasyval lid bez email vovse (`assert_not_called`).
+
+    Spec 2026-08-04 (reshenie Mikhaila 9.4) eto invertiruet: lid sokhranyaetsya
+    v stadii DROPPED, chtoby ego mozhno bylo pereobrabotat' pozzhe, kogda
+    kontakty naydutsya. Schetchiki poter' pri etom rabotayut po-prezhnemu.
+    """
     cr = ContactSearchResult(inn="6600000099", chosen_email=None, skip_reason="no_website")
     stats = runner.HunterStats()
     with patch("backend.agents.hunter.runner.contact_finder.find_contacts",
@@ -74,7 +80,8 @@ def test_process_one_drops_lead_without_email():
         asyncio.run(runner._process_one({"data": {"inn": "6600000099"}},
                                         client=AsyncMock(), thresholds=None, stats=stats,
                                         enrich=False))
-    mock_upsert.assert_not_called()
+    _, kwargs = mock_upsert.call_args
+    assert kwargs.get("target_stage") == LeadStage.DROPPED
     assert stats.no_email_skipped == 1
     assert stats.no_email_reasons.get("no_website") == 1
 

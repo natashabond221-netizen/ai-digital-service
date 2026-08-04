@@ -51,6 +51,22 @@ class Settings(BaseSettings):
     # карте» (от 21 700 ₽/мес). Пока не куплена — флаг false, 2ГИС пропускается.
     twogis_paid: bool = False
 
+    # --- Apify: 2ГИС-карточки как источник контактов (спека 2026-08-04) ---
+    # Kill-switch по умолчанию ВЫКЛ: актор платный (PAY_PER_EVENT), фича не
+    # должна включаться сама после деплоя и не должна стрелять из тестов.
+    apify_token: str | None = None
+    apify_enabled: bool = False
+    apify_actor_2gis: str = "m_mamaev~2gis-places-scraper"
+    # Старт актора стоит $0.03 против $0.003 за результат — отсюда батчинг.
+    # Начинаем с 8: время прогона на пачку неизвестно, калибруется живой пробой.
+    apify_batch_size: int = 8
+    apify_max_charge_per_run_usd: float = 0.10
+    apify_daily_budget_usd: float = 1.00
+    apify_run_timeout_s: int = 300
+    apify_min_match_score: float = 0.8
+    # Защита от повторной оплаты за тех же лидов между прогонами.
+    apify_recheck_ttl_days: int = 30
+
     # --- HH.ru API (с 2024 анонимный доступ закрыт, нужен OAuth-токен) ---
     # Регистрация приложения: https://dev.hh.ru/admin
     # Используется grant_type=client_credentials → access_token живёт ~14 дней.
