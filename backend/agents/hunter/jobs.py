@@ -38,6 +38,9 @@ def _stats_to_dict(stats: HunterStats) -> dict[str, Any]:
         "perplexity_calls": stats.perplexity_calls,
         "no_email_reasons": dict(stats.no_email_reasons),
         "email_sources": dict(stats.email_sources),
+        # Предсуществующий пропуск, найден структурным тестом сериализации:
+        # поле копилось в прогоне, но в БД не уезжало.
+        "contact_search_total_ms": stats.contact_search_total_ms,
         # Sprint 15 telemetry Reality Check (см. spec §8).
         "site_reality_called": stats.site_reality_called,
         "site_reality_succeeded": stats.site_reality_succeeded,
@@ -46,6 +49,19 @@ def _stats_to_dict(stats: HunterStats) -> dict[str, Any]:
         "reality_check_failed_count": stats.reality_check_failed_count,
         "branch_detected_count": stats.branch_detected_count,
         "low_confidence_count": stats.low_confidence_count,
+        # Apify (спека 2026-08-04 §7.1). Этот литерал — ручной, забытое поле
+        # молча не долетает до UI; регрессия закрыта
+        # test_hunter_stats_serialization.
+        "apify_batches": stats.apify_batches,
+        "apify_lookups": stats.apify_lookups,
+        "apify_matched": stats.apify_matched,
+        "apify_rejected_match": stats.apify_rejected_match,
+        "apify_not_found": stats.apify_not_found,
+        "apify_errors": stats.apify_errors,
+        "apify_charged_usd": stats.apify_charged_usd,
+        "apify_skipped_budget": stats.apify_skipped_budget,
+        "apify_skipped_ttl": stats.apify_skipped_ttl,
+        "phone_only": stats.phone_only,
     }
 
 

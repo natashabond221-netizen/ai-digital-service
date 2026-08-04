@@ -28,6 +28,8 @@ from backend.core.settings import settings
 from backend.sources.name_match import Candidate, match_candidates
 
 API_BASE = "https://api.apify.com/v2"
+# Ключ источника в enrichment.contact_search.sources_results (и в TTL-проверке).
+SOURCE_KEY = "apify_2gis"
 POLL_INTERVAL_S = 5.0
 MAX_RETRIES_429 = 2
 HTTP_TIMEOUT_S = 30.0

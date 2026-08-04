@@ -642,6 +642,39 @@ def render_inbox() -> None:
     render_lead_details(active_inn, active_name, show_title=False)
 
 
+def _render_phone_only_block(inn: str) -> None:
+    """Карточка лида, которому нельзя написать — только позвонить.
+
+    Показывает телефоны и мессенджеры из карточки 2ГИС. Если у компании нет
+    сайта, это не брак лида, а повод для конкретного оффера — так и пишем.
+    Мессенджеры сохраняем в БД, но пишем в них руками: авторассылка в
+    WhatsApp/Telegram отвергнута (бан аккаунта, одобрение шаблонов Meta).
+    """
+    try:
+        blob = (
+            ((_api_get(f"/leads/{inn}/digital-footprint").get("enrichment") or {})
+             .get("contact_search") or {}).get("sources_results") or {}
+        ).get("apify_2gis") or {}
+    except httpx.HTTPError:
+        blob = {}
+
+    st.warning("📞 Только телефон — email не найден, письмо отправить некуда.")
+    if blob.get("no_site_opportunity"):
+        st.info(
+            "⚑ **Сайта нет** — это квалифицирующий признак, а не дефект. "
+            "Оффер: сайт + AI-агент, который отвечает клиентам 24/7, знает "
+            "услуги и снимает боли. Боль видна ещё до разговора."
+        )
+    phones = blob.get("phones") or []
+    if phones:
+        st.write("**Телефоны:** " + ", ".join(phones))
+    socials = blob.get("socials") or {}
+    if socials:
+        st.write("**Мессенджеры (писать руками):** " + ", ".join(
+            f"{k}: {v}" for k, v in socials.items()
+        ))
+
+
 def render_lead_details(inn: str, name: str, show_title: bool = True) -> None:
     """3 expander: «Почему?», pitch, сырые digital-следы.
 
@@ -667,6 +700,10 @@ def render_lead_details(inn: str, name: str, show_title: bool = True) -> None:
         cols[0].metric("Руководитель", row.get("fio_director") or "—")
         cols[1].metric("Телефон", row.get("phone") or "—")
         cols[2].metric("Email", row.get("email") or "—")
+
+    # ─── PHONE_ONLY: писать некуда, работаем звонком (спека 2026-08-04 §6bis) ───
+    if row and row.get("stage") == "phone_only":
+        _render_phone_only_block(inn)
 
     with st.expander("🔍 Почему такой score? (breakdown)", expanded=True):
         try:
@@ -1211,6 +1248,28 @@ def render_hunter_progress(active_id: str) -> None:
         with st.expander("Причины отсутствия email"):
             for k, v in sorted(no_email_reasons.items(), key=lambda kv: kv[1], reverse=True):
                 st.write(f"- **{k}**: {v}")
+
+    # ── Метрики Apify (спека 2026-08-04) ──
+    a1, a2, a3, a4 = st.columns(4)
+    a1.metric("Apify: батчей", stats.get("apify_batches", 0))
+    a2.metric("Apify: попаданий", stats.get("apify_matched", 0))
+    a3.metric("Потрачено, $", round(float(stats.get("apify_charged_usd", 0) or 0), 3))
+    a4.metric("Только телефон", stats.get("phone_only", 0))
+    if any(stats.get(k) for k in ("apify_rejected_match", "apify_not_found",
+                                  "apify_errors", "apify_skipped_ttl",
+                                  "apify_skipped_budget")):
+        with st.expander("Apify: детали"):
+            st.write(f"- отбито матчингом: **{stats.get('apify_rejected_match', 0)}**")
+            st.write(f"- карточка не найдена: **{stats.get('apify_not_found', 0)}**")
+            st.write(f"- ошибок батча: **{stats.get('apify_errors', 0)}**")
+            st.write(f"- пропущено по TTL: **{stats.get('apify_skipped_ttl', 0)}**")
+            st.write(f"- пропущено по лимиту трат: **{stats.get('apify_skipped_budget', 0)}**")
+
+    # ── Метрики Reality Check (Sprint 15): сериализовались, но не выводились ──
+    r1, r2, r3 = st.columns(3)
+    r1.metric("Reality: проверок", stats.get("site_reality_called", 0))
+    r2.metric("Reality: не совпал", stats.get("reality_check_failed_count", 0))
+    r3.metric("Филиалов найдено", stats.get("branch_detected_count", 0))
 
     email_sources = stats.get("email_sources") or {}
     if email_sources:

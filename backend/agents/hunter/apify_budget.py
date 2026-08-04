@@ -22,8 +22,7 @@ from sqlalchemy import select
 from backend.core.settings import settings
 from backend.db import session as _session_module
 from backend.db.models import HunterJob, Lead
-
-APIFY_SOURCE_KEY = "apify_2gis"
+from backend.sources.apify_places import SOURCE_KEY as APIFY_SOURCE_KEY
 
 
 def spent_last_24h() -> float:
