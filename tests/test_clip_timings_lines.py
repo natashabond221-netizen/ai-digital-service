@@ -6,7 +6,9 @@
 """
 import math
 
-from backend.agents.content.factory.clip_pipeline import timings_to_lines
+from backend.agents.content.factory import media_config as cfg
+from backend.agents.content.factory.clip_pipeline import (subtitle_lines,
+                                                          timings_to_lines)
 from tests.test_suno_timings import real_response
 
 
@@ -137,3 +139,86 @@ def test_garbage_input_does_not_crash():
     assert timings_to_lines([{"нет": "ключей"}]) is None
     assert timings_to_lines(["строка вместо словаря"]) is None
     assert timings_to_lines([{"word": None, "startS": 1.0, "endS": 2.0}]) is None
+
+
+# --- Задача 6: subtitle_lines с таймкодами и обрезкой по длине клипа ---
+
+LYRICS = "\n".join(["Первая строка", "Вторая строка", "Третья строка"])
+
+
+def test_subtitle_lines_uses_timings_when_given():
+    """С таймкодами субтитры идут по ПЕНИЮ, а не с нуля равными кусками."""
+    timings = timings_to_lines(aligned())
+
+    subs = subtitle_lines(LYRICS, scenes=8, timings=timings)
+
+    assert subs[0]["start"] == 14.362, "первый титр ждёт начала вокала"
+    assert subs[0]["text"] == "Догорал"
+    # Текст берётся из таймкодов: это то, что реально спето.
+    assert "Первая строка" not in [s["text"] for s in subs]
+
+
+def test_subtitle_lines_falls_back_without_timings():
+    """Без таймкодов — прежняя равномерная раскладка, байт в байт."""
+    assert subtitle_lines(LYRICS, scenes=6, timings=None) == \
+        subtitle_lines(LYRICS, scenes=6)
+
+    subs = subtitle_lines(LYRICS, scenes=6, timings=None)
+    assert subs[0]["start"] == 0
+    assert subs[-1]["end"] == 6 * cfg.CLIP_SCENE_SEC
+
+
+def test_subtitle_lines_trims_tail_beyond_clip():
+    """Хвост песни за границей клипа отбрасывается, а не пропадает молча.
+
+    Шкала таймкодов — по ПЕСНЕ, шкала клипа — сцены*15. Замерено на пробе:
+    вокал идёт до 95.027 с, клип из 6 сцен длится 90 с — 7 слов за
+    границей. Раскадровку даёт LLM (6-8 сцен), так что случай реальный.
+    """
+    timings = timings_to_lines(aligned())
+    limit = 6 * cfg.CLIP_SCENE_SEC
+
+    subs = subtitle_lines(LYRICS, scenes=6, timings=timings)
+
+    assert subs, "обрезка не должна съедать всё"
+    for s in subs:
+        assert s["start"] < limit, "титр начинается за концом клипа"
+        assert s["end"] <= limit, "титр висит за концом клипа"
+        assert s["start"] < s["end"]
+    # При 8 сценах (120 с) обрезать нечего — хвост на месте.
+    full = subtitle_lines(LYRICS, scenes=8, timings=timings)
+    assert len(full) > len(subs)
+
+
+def test_subtitle_lines_clips_line_straddling_the_edge():
+    """Строка на стыке: end подрезан, start < end сохраняется."""
+    timings = [{"start": 10.0, "end": 20.0, "text": "через край"}]
+
+    subs = subtitle_lines(LYRICS, scenes=1, timings=timings)  # клип 15 с
+
+    assert len(subs) == 1
+    assert subs[0]["start"] == 10.0
+    assert subs[0]["end"] == 15.0, "конец подрезан по длине клипа"
+    assert subs[0]["start"] < subs[0]["end"]
+
+
+def test_subtitle_lines_empty_timings_fall_back():
+    """Пустой список таймкодов — не повод остаться без субтитров."""
+    subs = subtitle_lines(LYRICS, scenes=6, timings=[])
+
+    assert [s["text"] for s in subs] == ["Первая строка", "Вторая строка",
+                                         "Третья строка"]
+
+
+def test_subtitle_lines_all_timings_beyond_clip_fall_back():
+    """Все строки за границей клипа → равномерный фолбэк, не пустота.
+
+    Иначе клип из одной сцены по длинной песне остался бы вообще без
+    титров — хуже, чем рассинхрон.
+    """
+    timings = [{"start": 100.0, "end": 110.0, "text": "далеко за клипом"}]
+
+    subs = subtitle_lines(LYRICS, scenes=1, timings=timings)
+
+    assert [s["text"] for s in subs] == ["Первая строка", "Вторая строка",
+                                         "Третья строка"]

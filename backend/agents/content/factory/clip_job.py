@@ -18,8 +18,9 @@ from backend.db.session import get_session
 
 from .clip_pipeline import (assemble_clip, build_frames, deliver_clip,
                             render_scenes)
+from .clip_pipeline import timings_to_lines
 from .clip_storyboard import build_clip_storyboard
-from .media_clients import generate_video_grok_15
+from .media_clients import fetch_lyric_timings, generate_video_grok_15
 from .media_config import MEDIA_DIR
 
 CLIP_DIR = MEDIA_DIR / "clip"
@@ -131,6 +132,35 @@ def _photo_key(role: str, ord_: int) -> str:
     return f"guest:{ord_}" if role == "guest" else role
 
 
+async def _lyric_timings(task_id: str | None,
+                         audio_id: str | None) -> list[dict] | None:
+    """Читает таймкоды пения, если у песни есть идентификаторы Suno.
+
+    Ни один сбой здесь не имеет права уронить задачу: к этому шагу за
+    сцены уже заплачено ~310-410 кредитов, а субтитры — последнее, что
+    остаётся сделать. Нет идентификаторов (песня старше правки) или чтение
+    не удалось — субтитры лягут равномерным фолбэком, как раньше.
+
+    Args:
+        task_id: `song_drafts.suno_task_id` или None.
+        audio_id: `song_drafts.suno_audio_id` или None.
+
+    Returns:
+        Строки `{"start", "end", "text"}` или None.
+    """
+    if not (task_id and audio_id):
+        logger.info("таймкодов нет: песня без идентификаторов Suno — фолбэк")
+        return None
+    try:
+        words = await fetch_lyric_timings(task_id, audio_id)
+    except Exception:  # noqa: BLE001 — клиент и так мягкий, это страховка
+        logger.warning("чтение таймкодов сорвалось — субтитры по фолбэку")
+        return None
+    if not words:
+        return None
+    return timings_to_lines(words)
+
+
 def _set_stage(session_factory, jid: _uuid.UUID, stage: str,
                *, done: int | None = None, total: int | None = None) -> None:
     """Обновляет стадию и heartbeat короткоживущей сессией."""
@@ -167,6 +197,8 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             title = draft.title or "Песня"
             event = draft.event
             track = draft.track_path
+            suno_task_id = draft.suno_task_id
+            suno_audio_id = draft.suno_audio_id
             contact = job.contact
             contact_kind = job.contact_kind
             rows = s.execute(select(ClipPhoto)
@@ -208,8 +240,9 @@ async def run_clip_job(job_id: str, draft_id: str, *,
                                      cache_dir=str(CLIP_DIR / job_id / "cache"))
 
         _set_stage(session_factory, jid, "assembly")
+        timings = await _lyric_timings(suno_task_id, suno_audio_id)
         path = await assemble_clip(videos, music_path=track, lyrics=lyrics,
-                                   job_id=job_id)
+                                   job_id=job_id, timings=timings)
 
         _drop_photos(session_factory, jid, photos)
         with session_factory() as s:

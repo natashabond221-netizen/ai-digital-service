@@ -465,25 +465,70 @@ async def _download(url: str, dest: str) -> str:
     return dest
 
 
-def subtitle_lines(lyrics: str, *, scenes: int) -> list[dict]:
+def _fit_timings(timings: list[dict], total: float) -> list[dict]:
+    """Подрезает строки таймкодов по длительности клипа.
+
+    Главные грабли задачи. Раньше субтитры по построению не могли вылезти
+    за клип: они делили ту же величину `scenes * 15`. С таймкодами шкала
+    становится ЧУЖОЙ — они идут по длине ПЕСНИ. Замерено на живой пробе:
+    вокал до 95.027 с, клип из 6 сцен длится 90 с — 7 слов за границей.
+    Раскадровку даёт LLM (6-8 сцен недетерминированно), поэтому полагаться
+    на запас нельзя, а без обрезки хвост лёг бы за пределы видео и молча
+    пропал.
+
+    Args:
+        timings: строки `{"start", "end", "text"}` по шкале песни.
+        total: длительность клипа, секунды.
+
+    Returns:
+        Строки в пределах клипа; у пограничной строки `end` подрезан.
+    """
+    fitted: list[dict] = []
+    for line in timings:
+        if line["start"] >= total:
+            continue
+        fitted.append({**line, "end": min(line["end"], total)})
+    dropped = len(timings) - len(fitted)
+    if dropped:
+        # Молчаливая потеря хвоста песни выглядела бы как норма.
+        logger.warning("субтитры: {} строк за границей клипа ({} с) отброшено",
+                       dropped, total)
+    return fitted
+
+
+def subtitle_lines(lyrics: str, *, scenes: int,
+                   timings: list[dict] | None = None) -> list[dict]:
     """Раскладывает строки песни субтитрами по хронометражу клипа.
 
-    Прежняя версия клала по строке НА СЦЕНУ (1:1). После перехода на 6-8
-    смысловых сцен это ломается: при 6 сценах и 20 строках 14 строк
-    пропадали бы, а каждая висела по 15 секунд. Теперь строки делят между
-    собой всю длительность клипа, а сцены живут своей раскадровкой.
+    Есть таймкоды Suno — субтитры идут по ФАКТИЧЕСКОМУ пению: первая строка
+    ждёт конца проигрыша, длинная висит дольше короткой. Нет (старая песня
+    без идентификаторов, отказ эндпоинта) — прежняя равномерная раскладка:
+    строки делят между собой всю длительность клипа.
+
+    Равномерная ветка не переписывается сознательно: она рабочий фолбэк, а
+    не мёртвый код.
 
     Args:
         lyrics: текст песни, возможно с разметкой Suno.
         scenes: число сцен клипа — задаёт общий хронометраж.
+        timings: строки `{"start", "end", "text"}` из `timings_to_lines`
+            или None.
 
     Returns:
-        Список `{"start", "end", "text"}` встык, в пределах длины клипа.
+        Список `{"start", "end", "text"}` в пределах длины клипа.
     """
+    total = float(scenes * cfg.CLIP_SCENE_SEC)
+    if timings:
+        fitted = _fit_timings(timings, total)
+        if fitted:
+            return fitted
+        # Все строки за границей клипа: остаться совсем без титров хуже,
+        # чем показать их с рассинхроном, — уходим в равномерную раскладку.
+        logger.warning("субтитры: таймкоды целиком за границей клипа — фолбэк")
+
     lines = _lyric_lines(lyrics)
     if not lines:
         return []
-    total = float(scenes * cfg.CLIP_SCENE_SEC)
     span = total / len(lines)
     return [{"start": round(i * span, 3), "end": round((i + 1) * span, 3),
              "text": line}
@@ -491,7 +536,8 @@ def subtitle_lines(lyrics: str, *, scenes: int) -> list[dict]:
 
 
 async def assemble_clip(videos: list[dict], *, music_path: str | None,
-                        lyrics: str, job_id: str) -> str:
+                        lyrics: str, job_id: str,
+                        timings: list[dict] | None = None) -> str:
     """Склеивает сцены в клип, кладёт трек и прожигает субтитры.
 
     Статичные сцены (`status="still"`) — это PNG, а не видео: они сперва
@@ -503,6 +549,8 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
         music_path: путь к треку Suno; None — клип без музыки.
         lyrics: текст песни — ложится субтитрами по хронометражу сцен.
         job_id: идентификатор задачи — имя файла, чтобы прогоны не затирались.
+        timings: строки по таймкодам пения из `timings_to_lines`; None —
+            равномерная раскладка (старая песня или отказ эндпоинта).
 
     Returns:
         Путь к готовому mp4.
@@ -562,7 +610,8 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
     # упавшая сцена всё равно занимает свои 15 секунд заглушкой, а аутро в
     # videos не входит — иначе строки уехали бы относительно музыки.
     ass_path.write_text(asm.build_ass(subtitle_lines(lyrics,
-                                                     scenes=len(videos))),
+                                                     scenes=len(videos),
+                                                     timings=timings)),
                         encoding="utf-8")
     final = str(cfg.MEDIA_DIR / "clip" / f"{job_id}.mp4")
     _run_ffmpeg(asm.build_subtitles_cmd(current, str(ass_path), final))
