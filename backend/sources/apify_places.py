@@ -107,7 +107,11 @@ def build_actor_input(items: list[BatchItem], city: str | None) -> dict[str, Any
         "maxItems": MAX_ITEMS_PER_QUERY * max(len(items), 1),
         "includeContacts": True,
         "language": "ru",
-        "domain": "ru",
+        # ⚠ Полное имя домена, НЕ код страны. Живая проба 2026-08-04: при
+        # "ru" актор отбивает запуск с 400 `invalid-input` («must be equal to
+        # one of the allowed values: "", "2gis.ru", "2gis.am", ...»). Прогон
+        # 6d37e0bb на проде дал apify_errors=1 при 4 lookups именно поэтому.
+        "domain": "2gis.ru",
     }
     if city:
         payload["locationQuery"] = city
