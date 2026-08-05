@@ -126,6 +126,19 @@ def test_build_actor_input_without_city_omits_location():
     assert "locationQuery" not in payload
 
 
+def test_build_actor_input_domain_is_full_host_not_country_code():
+    """`domain` — полное имя домена 2ГИС, не код страны.
+
+    Прод-прогон 6d37e0bb (2026-08-04) дал `apify_errors=1` при 4 lookups:
+    актор отбивал запуск с 400 `invalid-input`, потому что код слал "ru".
+    Допустимые значения — "", "2gis.ru", "2gis.kz", ... (схема актора).
+    Денег такой отказ не стоит, но и контактов не приносит — молчаливый ноль.
+    """
+    payload = build_actor_input(_items()[:1], city="Пермь")
+    assert payload["domain"] == "2gis.ru"
+    assert payload["domain"] != "ru"
+
+
 # ---------------------------------------------------------------- matching
 
 def test_match_batch_returns_key_for_every_requested_inn():
