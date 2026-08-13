@@ -169,6 +169,128 @@ def test_song_lyrics_node_asks_4000_tokens():
     assert fake_router.acomplete.await_args.kwargs["max_tokens"] == 4000
 
 
+# --- Метрика: каркас размера в промпте (жалоба «песня суховатая») ---
+
+
+def _meter_payload(genre="chanson"):
+    return {"event": "годовщина", "genre": genre, "guests": [],
+            "heroes": [{"name": "Анна"}]}
+
+
+def test_build_song_prompt_states_syllable_counts():
+    from backend.agents.content.factory.song_meter import meter_for
+    m = meter_for("chanson")
+    prompt = build_song_prompt(_meter_payload("chanson"))
+    assert str(m.verse_syllables) in prompt
+    assert str(m.chorus_syllables) in prompt
+    assert "слог" in prompt.lower()
+
+
+def test_build_song_prompt_states_rhyme_and_foot():
+    prompt = build_song_prompt(_meter_payload("chanson"))
+    assert "ABAB" in prompt or "AABB" in prompt
+    assert "ударен" in prompt.lower()
+
+
+def test_build_song_prompt_meter_differs_by_genre():
+    # Каркас рэпа плотнее шансона — промпты обязаны отличаться числами.
+    assert build_song_prompt(_meter_payload("rap")) != build_song_prompt(
+        _meter_payload("chanson"))
+
+
+def test_build_song_prompt_feeling_branch_has_meter():
+    prompt = build_song_prompt(
+        {"event": "Своя песня", "genre": "rock", "heroes": [], "guests": [],
+         "about": "про мой двор"})
+    assert "слог" in prompt.lower()
+
+
+def test_build_song_prompt_still_asks_clean_text_with_meter():
+    # Каркас не должен протащить Suno-теги в промпт текста — их ставит теггер.
+    prompt = build_song_prompt(_meter_payload("pop"))
+    assert "[verse]" not in prompt and "[chorus]" not in prompt
+
+
+def test_build_song_prompt_forbids_syllable_annotations():
+    # Модель любит дописывать «(11 слогов)» прямо в текст — это попадёт в Suno.
+    prompt = build_song_prompt(_meter_payload("pop"))
+    assert "не пиши" in prompt.lower() or "не указывай" in prompt.lower()
+
+
+# --- Переспрос при сбитом размере ---
+
+
+def _ok_lyrics(genre="pop"):
+    """Текст, где все строки попадают в размер жанра (± допуск)."""
+    from backend.agents.content.factory.song_meter import meter_for
+    m = meter_for(genre)
+    # «ла-ла-ла...» ровно на нужное число слогов.
+    verse = "\n".join(["ла" * m.verse_syllables] * m.verse_lines)
+    chorus = "\n".join(["ло" * m.chorus_syllables] * m.chorus_lines)
+    return f"TITLE: T\n---\n{verse}\n\n{chorus}"
+
+
+def test_song_lyrics_node_no_retry_when_meter_holds():
+    fake_router = AsyncMock()
+    fake_router.acomplete = AsyncMock(return_value=_ok_lyrics("pop"))
+    payload = {"event": "e", "genre": "pop", "guests": [], "heroes": [{"name": "Аня"}]}
+    asyncio.run(song_lyrics_node(payload, router=fake_router))
+    assert fake_router.acomplete.await_count == 1
+
+
+def test_song_lyrics_node_retries_when_meter_broken():
+    fake_router = AsyncMock()
+    # 1-й ответ — рваные строки, 2-й — ровный.
+    fake_router.acomplete = AsyncMock(side_effect=[
+        "TITLE: T\n---\nкоротко\nа тут уже совершенно другая длина строки вышла",
+        _ok_lyrics("pop"),
+    ])
+    payload = {"event": "e", "genre": "pop", "guests": [], "heroes": [{"name": "Аня"}]}
+    out = asyncio.run(song_lyrics_node(payload, router=fake_router))
+    assert fake_router.acomplete.await_count == 2
+    assert "ла" in out["lyrics"]          # взят исправленный текст
+
+
+def test_song_lyrics_node_retry_prompt_names_bad_lines():
+    fake_router = AsyncMock()
+    fake_router.acomplete = AsyncMock(side_effect=[
+        "TITLE: T\n---\nкоротко\nа тут уже совершенно другая длина строки вышла",
+        _ok_lyrics("pop"),
+    ])
+    asyncio.run(song_lyrics_node(
+        {"event": "e", "genre": "pop", "guests": [], "heroes": [{"name": "Аня"}]},
+        router=fake_router))
+    retry_prompt = fake_router.acomplete.await_args_list[1].kwargs["prompt"]
+    assert "коротко" in retry_prompt      # указана конкретная битая строка
+    assert "слог" in retry_prompt.lower()
+
+
+def test_song_lyrics_node_retries_only_once():
+    # Второй ответ тоже кривой — сдаёмся и отдаём что есть, третьего вызова нет.
+    bad = "TITLE: T\n---\nкоротко\nа тут уже совершенно другая длина строки вышла"
+    fake_router = AsyncMock()
+    fake_router.acomplete = AsyncMock(side_effect=[bad, bad])
+    out = asyncio.run(song_lyrics_node(
+        {"event": "e", "genre": "pop", "guests": [], "heroes": [{"name": "Аня"}]},
+        router=fake_router))
+    assert fake_router.acomplete.await_count == 2
+    assert out["lyrics"]                  # текст всё равно отдан, не пустой
+
+
+def test_song_lyrics_node_keeps_title_from_first_answer():
+    # Переспрос про ритм — название не должно потеряться, даже если во втором
+    # ответе модель его не повторила.
+    fake_router = AsyncMock()
+    fake_router.acomplete = AsyncMock(side_effect=[
+        "TITLE: Агатовые сны\n---\nкоротко\nа тут совершенно другая длина строки",
+        _ok_lyrics("pop").split("---", 1)[1].strip(),   # ответ без TITLE
+    ])
+    out = asyncio.run(song_lyrics_node(
+        {"event": "e", "genre": "pop", "guests": [], "heroes": [{"name": "Аня"}]},
+        router=fake_router))
+    assert out["title"] == "Агатовые сны"
+
+
 def test_song_lyrics_node_timeout_fits_full_lyrics():
     # Прод-дефект: max_tokens=4000 при дефолтном таймауте роутера (30с) —
     # полный текст песни через CF-прокси приходит за ~60с, обе модели цепочки
