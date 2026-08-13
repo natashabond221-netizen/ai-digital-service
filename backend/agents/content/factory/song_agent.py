@@ -5,6 +5,8 @@ import re
 
 from loguru import logger
 
+from backend.agents.content.factory.song_meter import (
+    METER_TOLERANCE, meter_for, off_meter_lines, scan_lyrics)
 from backend.agents.content.factory.song_prompts import build_song_prompt
 
 _STRUCTURAL = re.compile(
@@ -49,6 +51,60 @@ def _split_title(raw: str) -> tuple[str, str]:
     return title, text
 
 
+def find_off_meter(lyrics: str, genre: str | None) -> list[tuple[str, int]]:
+    """Ищет строки, не попавшие ни в размер куплета, ни в размер припева.
+
+    Где чей размер — мы не знаем (текст приходит без разметки, теги ставит
+    song_tagger позже), поэтому строка считается битой, только если она не
+    подходит НИ под одну из двух целей жанра. Это ловит грубые выбросы и не
+    штрафует законный контраст куплет/припев.
+
+    Args:
+        lyrics: чистый текст песни.
+        genre: жанр — определяет каркас размера.
+
+    Returns:
+        Список (строка, число слогов) для выбившихся строк.
+    """
+    meter = meter_for(genre)
+    scanned = scan_lyrics(lyrics)
+    bad_verse = set(off_meter_lines(scanned, target=meter.verse_syllables))
+    bad_chorus = set(off_meter_lines(scanned, target=meter.chorus_syllables))
+    both = bad_verse & bad_chorus
+    return [item for item in scanned if item in both]
+
+
+def build_meter_retry_prompt(
+    lyrics: str, genre: str | None, bad: list[tuple[str, int]],
+) -> str:
+    """Строит промпт переспроса: перепиши только строки, выбившиеся из размера.
+
+    Args:
+        lyrics: текст первой попытки.
+        genre: жанр (определяет целевые размеры).
+        bad: строки-выбросы из find_off_meter.
+
+    Returns:
+        Готовый промпт для второго вызова LLM.
+    """
+    meter = meter_for(genre)
+    bad_block = "\n".join(f"- «{line}» — {n} слогов" for line, n in bad)
+    return (
+        "Вот текст песни, который ты написал. Ритм сбит: перечисленные строки "
+        "не попадают в размер, и песня будет спотыкаться при исполнении.\n\n"
+        f"Текст:\n{lyrics}\n\n"
+        f"Строки не в размере:\n{bad_block}\n\n"
+        f"Целевой размер: строка куплета — {meter.verse_syllables} слогов, "
+        f"строка припева — {meter.chorus_syllables} слогов "
+        f"(допустимо ±{METER_TOLERANCE}). Ударения: {meter.foot}\n"
+        "Перепиши ТОЛЬКО эти строки так, чтобы они попали в размер. Смысл, "
+        "образы, имена и факты сохрани полностью — меняй лишь формулировку. "
+        "Остальные строки оставь дословно как есть. Припев должен повторяться "
+        "слово в слово.\n"
+        "Верни ТОЛЬКО полный текст песни, без пояснений и без пометок о слогах."
+    )
+
+
 async def song_lyrics_node(payload: dict, *, router) -> dict:
     """Генерит ЧИСТЫЙ текст песни (без Suno-тегов) + название из данных события.
 
@@ -63,8 +119,9 @@ async def song_lyrics_node(payload: dict, *, router) -> dict:
     Raises:
         LLMChainExhaustedError: LLM недоступен (пробрасывается наверх).
     """
+    genre = payload.get("genre")
     prompt = build_song_prompt(payload)
-    logger.info("song_agent: генерю текст, жанр={}", payload.get("genre"))
+    logger.info("song_agent: генерю текст, жанр={}", genre)
     raw = await router.acomplete(
         prompt=prompt, system_prompt="Ты — профессиональный автор песен.",
         task_type="content", raise_on_exhausted=True, max_tokens=4000,
@@ -74,4 +131,29 @@ async def song_lyrics_node(payload: dict, *, router) -> dict:
         timeout_s=90.0,
     )
     title, lyrics = _split_title(raw or "")
+
+    # Ритм — то, из-за чего текст звучит «суховато». Меряем результат и один
+    # раз просим переписать выбившиеся строки. Ровно один переспрос: второй
+    # почти не улучшает размер, а стоит ещё ~60с и вызова LLM.
+    bad = find_off_meter(lyrics, genre)
+    if bad:
+        logger.info("song_agent: {} строк(и) не в размере, переспрашиваю", len(bad))
+        retry = await router.acomplete(
+            prompt=build_meter_retry_prompt(lyrics, genre, bad),
+            system_prompt="Ты — профессиональный автор песен.",
+            task_type="content", raise_on_exhausted=True, max_tokens=4000,
+            timeout_s=90.0,
+        )
+        retry_title, retry_lyrics = _split_title(retry or "")
+        if retry_lyrics:
+            lyrics = retry_lyrics
+            # Название держим от первой попытки: переспрос про ритм, и модель
+            # часто отвечает голым текстом без строки TITLE.
+            title = title or retry_title
+            still_bad = find_off_meter(lyrics, genre)
+            if still_bad:
+                logger.info(
+                    "song_agent: после переспроса {} строк(и) вне размера — "
+                    "отдаю как есть", len(still_bad))
+
     return {"lyrics": lyrics, "title": title}
