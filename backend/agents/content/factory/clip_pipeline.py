@@ -662,7 +662,8 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
         durations.append(cfg.OUTRO_DURATION_SEC)
 
     concat = str(workdir / "concat.mp4")
-    _run_ffmpeg(asm.build_concat_cmd(norm_paths, durations, concat))
+    _run_ffmpeg(asm.build_concat_cmd(norm_paths, durations, concat,
+                                     transitions=cfg.CLIP_TRANSITIONS))
     total = round(sum(durations) - (len(durations) - 1) * asm.XF, 3)
     current = concat
 

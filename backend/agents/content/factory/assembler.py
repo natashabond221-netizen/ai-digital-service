@@ -108,6 +108,7 @@ def compute_offsets(durations: list[float]) -> list[float]:
 
 def build_concat_cmd(
     norm_paths: list[str], durations: list[float], dest: str,
+    *, transitions: list[str] | None = None,
 ) -> list[str]:
     """Строит ffmpeg-команду склейки N нормализованных клипов.
 
@@ -118,6 +119,9 @@ def build_concat_cmd(
         norm_paths: пути нормализованных клипов по порядку сцен.
         durations: их длительности (для offset'ов и общего хронометража).
         dest: путь финального mp4.
+        transitions: имена xfade-переходов, раскладываемые по стыкам по
+            кругу. None или пустой список — везде `fade`, как раньше:
+            функцию делит контент-фабрика, её ролики менять молча нельзя.
 
     Returns:
         Список аргументов ffmpeg.
@@ -145,9 +149,11 @@ def build_concat_cmd(
     # видео xfade-цепочка
     vparts: list[str] = []
     prev = "[0:v]"
+    kinds = transitions or ["fade"]
     for i, off in enumerate(offs):
         label = f"[v{i+1}]"
-        vparts.append(f"{prev}[{i+1}:v]xfade=transition=fade:duration={XF}:offset={off}{label}")
+        kind = kinds[i % len(kinds)]
+        vparts.append(f"{prev}[{i+1}:v]xfade=transition={kind}:duration={XF}:offset={off}{label}")
         prev = label
     # fade-in/out на финальном видео-лейбле
     vfinal = f"{prev}fade=t=in:st=0:d=0.5,fade=t=out:st={round(total-0.5,3)}:d=0.5[vout]"

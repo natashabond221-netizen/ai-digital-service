@@ -235,6 +235,14 @@ OUTRO_ENABLED = True
 # контент-фабрики по нишам, но не в поздравлении, которое дарят близкому
 # человеку (ревью 2026-08-13). Флаг отдельный, чтобы не трогать рекламу.
 CLIP_OUTRO_ENABLED = False
+# Переходы между сценами клипа, по кругу. Раньше на всех стыках стоял
+# одинаковый fade — он почти незаметен, и клип выглядел нарезкой (ревью
+# 2026-08-13). Набор мягкий, без «вертушек»: клип лирический, резкие
+# переходы в поздравлении смотрятся чужеродно. Имена — штатные xfade
+# ffmpeg. Контент-фабрику это не задевает: она вызывает build_concat_cmd
+# без параметра и получает прежний fade.
+CLIP_TRANSITIONS = ["fade", "fadeblack", "smoothleft", "circleopen",
+                    "fade", "smoothright", "dissolve", "circleclose"]
 OUTRO_EMBLEM_PATH = MEDIA_DIR.parent / "brand" / "outro_emblem.png"  # media/brand/outro_emblem.png
 OUTRO_DURATION_SEC = 3.5
 
