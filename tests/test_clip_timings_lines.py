@@ -30,6 +30,28 @@ def test_first_line_starts_at_vocal_not_zero():
     assert lines[-1]["end"] == 95.027
 
 
+def test_lines_carry_word_timings_for_karaoke():
+    """Строка несёт СЛОВА с их таймингами — под караоке-подсветку.
+
+    Ревью 2026-08-13: Михаил просил бегущую строку, где слово гаснет по
+    мере пропевания. Suno отдаёт тайминги на каждое слово, но они
+    схлопывались в строку и пословная разбивка терялась.
+    """
+    aligned = [
+        {"word": "Четырнадцать ", "startS": 1.0, "endS": 1.6},
+        {"word": "лет ", "startS": 1.6, "endS": 2.0},
+        {"word": "наш\n", "startS": 2.0, "endS": 2.4},
+    ]
+
+    lines = timings_to_lines(aligned)
+
+    assert len(lines) == 1
+    words = lines[0]["words"]
+    assert [w["text"] for w in words] == ["Четырнадцать", "лет", "наш"]
+    assert words[0]["start"] == 1.0 and words[0]["end"] == 1.6
+    assert words[2]["end"] == 2.4
+
+
 def test_service_markers_do_not_reach_subtitles():
     """Разметка Suno в титры не попадает.
 

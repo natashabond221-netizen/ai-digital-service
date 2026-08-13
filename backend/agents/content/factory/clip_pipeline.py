@@ -201,6 +201,7 @@ def timings_to_lines(aligned: list[dict]) -> list[dict] | None:
             return
         text = _clean_line("".join(w[2] for w in buf))
         start, end = buf[0][0], max(w[1] for w in buf)
+        buf_snapshot = list(buf)
         buf.clear()
         # Строка без единой буквы и цифры — не текст песни, а осколок
         # вырезанной метки (после `[drop]` остаётся одинокая скобка `(`).
@@ -211,8 +212,14 @@ def timings_to_lines(aligned: list[dict]) -> list[dict] | None:
             # Нулевой или обратный интервал: ffmpeg отверг бы весь файл.
             dropped += 1
             return
+        # Слова с их таймингами едут вместе со строкой — из них строится
+        # караоке-подсветка (ASS-теги \k). Без этого пословная разбивка,
+        # которую Suno уже прислала, терялась бы при склейке в строку.
+        words_out = [{"text": w[2].strip(), "start": round(w[0], 3),
+                      "end": round(w[1], 3)}
+                     for w in buf_snapshot if w[2].strip()]
         lines.append({"start": round(start, 3), "end": round(end, 3),
-                      "text": text})
+                      "text": text, "words": words_out})
 
     for word in words:
         buf.append(word)
@@ -669,9 +676,12 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
     # Субтитры считаются по ФАКТИЧЕСКОМУ числу сцен, а не по раскадровке:
     # упавшая сцена всё равно занимает свои 15 секунд заглушкой, а аутро в
     # videos не входит — иначе строки уехали бы относительно музыки.
-    ass_path.write_text(asm.build_ass(subtitle_lines(lyrics,
-                                                     scenes=len(videos),
-                                                     timings=timings)),
+    # Караоке-версия: слово подсвечивается в момент, когда его поют
+    # (ревью 2026-08-13). Строки без пословных таймингов — старые песни без
+    # alignedWords — она отдаёт обычными титрами, клип собирается всё равно.
+    ass_path.write_text(asm.build_karaoke_ass(subtitle_lines(lyrics,
+                                                             scenes=len(videos),
+                                                             timings=timings)),
                         encoding="utf-8")
     final = str(cfg.MEDIA_DIR / "clip" / f"{job_id}.mp4")
     _run_ffmpeg(asm.build_subtitles_cmd(current, str(ass_path), final))

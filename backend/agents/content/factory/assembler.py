@@ -394,6 +394,73 @@ def build_ass(scenes: list[dict]) -> str:
     return header + "\n".join(lines) + "\n"
 
 
+def build_karaoke_ass(lines: list[dict]) -> str:
+    """Генерит ASS-субтитры с караоке-подсветкой по словам.
+
+    Ревью 2026-08-13: строка целиком не бежит в такт песни — нужно, чтобы
+    слово подсвечивалось ровно тогда, когда его поют. Suno присылает
+    тайминги на каждое слово (`alignedWords`), они доезжают сюда в поле
+    `words` каждой строки.
+
+    Отдельная функция, а не правка `build_ass`: ту делит контент-фабрика,
+    где караоке не нужно и пословных таймингов нет.
+
+    Args:
+        lines: строки `{start, end, text}`; при наличии `words` —
+            `[{text, start, end}]` для пословной подсветки.
+
+    Returns:
+        Содержимое .ass файла (строка).
+    """
+    def _ts(sec: float) -> str:
+        h = int(sec // 3600)
+        m = int((sec % 3600) // 60)
+        s = sec % 60
+        return f"{h}:{m:02d}:{s:05.2f}"
+
+    def _cs(sec: float) -> int:
+        """Секунды → сотые доли: единица измерения тега \\k."""
+        return max(0, int(round(sec * 100)))
+
+    # PrimaryColour — уже спетое, SecondaryColour — ещё нет. Без второго
+    # цвета подсветка не видна: слово просто не меняется.
+    header = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 720\nPlayResY: 1280\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+        "OutlineColour, BorderStyle, Outline, Shadow, Alignment, MarginV\n"
+        "Style: Karaoke,Arial,48,&H0000D7FF,&H00FFFFFF,&H00000000,1,3,1,2,120\n\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Text\n"
+    )
+
+    events = []
+    for ln in lines:
+        text = str(ln.get("text") or "").strip()
+        if not text:
+            continue
+        words = ln.get("words") or []
+        if not words:
+            # Старая песня без alignedWords: обычный титр, клип всё равно
+            # обязан собраться.
+            body = _escape_ass(text)
+        else:
+            parts = []
+            # Пауза от начала строки до первого слова: без неё подсветка
+            # стартует раньше вокала и «убегает» на всю строку.
+            lead = _cs(float(words[0]["start"]) - float(ln["start"]))
+            if lead > 0:
+                parts.append(f"{{\\k{lead}}}")
+            for w in words:
+                dur = _cs(float(w["end"]) - float(w["start"]))
+                parts.append(f"{{\\k{dur}}}{_escape_ass(str(w['text']))}")
+            body = " ".join(parts).replace("} {", "}{")
+        events.append(f"Dialogue: 0,{_ts(ln['start'])},{_ts(ln['end'])},"
+                      f"Karaoke,{body}")
+
+    return header + "\n".join(events) + "\n"
+
+
 def split_into_chunks(text: str, max_words: int = 3) -> list[str]:
     """Бьёт текст на короткие фразы по ≤max_words СЛОВ (для субтитров-фраз).
 
