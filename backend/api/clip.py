@@ -217,7 +217,10 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
     for photo in photos:
         data = await photo.read()
         try:
-            fmt, _, _ = validate_photo(data, name=photo.filename or "")
+            # Байты берём из валидатора: у MPO с айфона он отдаёт
+            # пересохранённый первый кадр, а не исходный контейнер.
+            fmt, _, _, data = validate_photo(data, name=photo.filename or "",
+                                             with_data=True)
         except PhotoRejected as exc:
             logger.warning("клип: фото отвергнуто — {}", exc)
             raise HTTPException(status_code=400, detail=str(exc))

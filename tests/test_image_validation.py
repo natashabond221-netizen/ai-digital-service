@@ -13,6 +13,19 @@ def _png(w: int = 512, h: int = 512) -> bytes:
     return buf.getvalue()
 
 
+def _mpo(w: int = 724, h: int = 1086) -> bytes:
+    """Двухкадровый MPO — так айфон отдаёт HDR и портретный режим.
+
+    Кадры разного цвета: по цвету пикселя видно, какой из них дошёл до
+    результата (первый — «настоящий» снимок, второй — довесок).
+    """
+    buf = io.BytesIO()
+    first = Image.new("RGB", (w, h), (200, 60, 60))
+    second = Image.new("RGB", (w, h), (60, 60, 200))
+    first.save(buf, format="MPO", append_images=[second])
+    return buf.getvalue()
+
+
 def test_valid_png_accepted():
     fmt, w, h = validate_photo(_png())
     assert fmt == "PNG"
@@ -63,3 +76,45 @@ def test_reject_names_the_file():
     """Имя файла в тексте отказа — видно, КАКОЕ из трёх фото не прошло."""
     with pytest.raises(PhotoRejected, match="IMG_0423.jpeg"):
         validate_photo(b"MZ\x90\x00" + b"\x00" * 2048, name="IMG_0423.jpeg")
+
+
+def test_mpo_accepted_as_jpeg():
+    """MPO с айфона принимается и отдаётся наружу как обычный JPEG.
+
+    Прод 2026-08-13: «Сделать клип» падал с 400 на `IMG_0423.jpeg` —
+    Pillow распознавал айфоновский HDR-снимок как MPO (контейнер из
+    нескольких JPEG-кадров), а в ALLOWED его не было. Файл при этом
+    нормальный: отказывать пользователю на массовом формате нельзя.
+    """
+    fmt, w, h = validate_photo(_mpo())
+
+    assert fmt == "JPEG", "наружу MPO уходить не должен — только JPEG"
+    assert (w, h) == (724, 1086)
+
+
+def test_mpo_data_is_rewritten_to_single_frame():
+    """Байты пересохраняются: на выходе один кадр, а не контейнер.
+
+    Второй кадр не должен уехать в nano-banana-2 и Grok — как модели
+    поведут себя с MPO, не проверено, а проверка платная.
+    """
+    _, _, _, data = validate_photo(_mpo(), with_data=True)
+
+    out = Image.open(io.BytesIO(data))
+    assert out.format == "JPEG"
+    assert getattr(out, "n_frames", 1) == 1
+    # Красный — первый кадр; синий означал бы, что взят довесок.
+    r, g, b = out.convert("RGB").getpixel((10, 10))
+    assert r > 150 and b < 100
+
+
+def test_plain_jpeg_bytes_untouched():
+    """Обычный JPEG не пересохраняется — лишней потери качества нет."""
+    buf = io.BytesIO()
+    Image.new("RGB", (512, 512), (10, 20, 30)).save(buf, format="JPEG")
+    src = buf.getvalue()
+
+    fmt, _, _, data = validate_photo(src, with_data=True)
+
+    assert fmt == "JPEG"
+    assert data is src
