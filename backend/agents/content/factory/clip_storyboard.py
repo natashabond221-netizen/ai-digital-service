@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -45,32 +46,55 @@ class ClipScene:
     cast: list[str] = field(default_factory=list)
 
 
-# Фиксированная раскадровка на случай отказа LLM: та же драматургия дня
-# рождения, что в спеке. Обрезается под фактическое число гостей.
+# Фиксированная раскадровка на случай отказа LLM. Повод НЕ зашивается:
+# прод-ревью 2026-08-13 — клип на годовщину свадьбы получил сюжет про день
+# рождения. Сцены нейтральные и годятся любому поводу; конкретику даёт
+# LLM, знающая событие. Обрезается под фактическое число гостей.
 _FALLBACK: list[tuple[str, str, list[str]]] = [
-    ("гости собираются",
-     "Гости приходят на праздник, снимают верхнюю одежду в прихожей, "
+    ("сборы",
+     "Близкие приходят, снимают верхнюю одежду в прихожей, "
      "улыбаются и переговариваются в ожидании",
      ["guest:0"]),
     ("герой входит",
-     "Именинник входит в комнату, гости встречают его и хлопают в ладоши, "
+     "Главный герой входит в комнату, его встречают и хлопают в ладоши, "
      "радостные лица", ["hero", "guest:0"]),
     ("застолье",
-     "Праздничный стол: именинник и гости сидят рядом, разговаривают и "
+     "Накрытый стол: главный герой и близкие сидят рядом, разговаривают и "
      "смеются, тарелки и бокалы на столе", ["hero", "guest:0"]),
     ("тост",
-     "Гость поднимает бокал и говорит тост, именинник слушает и улыбается, "
-     "оба лица крупно в кадре", ["guest:0", "hero"]),
-    ("подарок",
-     "Именинник разворачивает подарок, лицо освещено радостью, средний план",
+     "Гость поднимает бокал и говорит тост, главный герой слушает и "
+     "улыбается, оба лица крупно в кадре", ["guest:0", "hero"]),
+    ("тёплый момент",
+     "Главный герой растроган, лицо освещено радостью, средний план",
      ["hero"]),
     ("веселье",
-     "Именинник и гости танцуют и веселятся под музыку, тёплый свет "
+     "Главный герой и близкие танцуют и веселятся под музыку, тёплый свет "
      "гирлянд", ["hero", "guest:0"]),
     ("тёплый финал",
-     "Именинник смотрит в камеру и тепло улыбается, мягкий вечерний свет, "
+     "Главный герой смотрит в камеру и тепло улыбается, мягкий вечерний свет, "
      "крупный план", ["hero"]),
 ]
+
+
+def scenes_for_song(duration_s: float) -> int:
+    """Сколько сцен нужно, чтобы клип шёл не короче песни.
+
+    Прод-ревью 2026-08-13: хронометраж считался как «число сцен × 15 с» и
+    о длине песни не знал ничего — клип обрывался раньше музыки.
+
+    Args:
+        duration_s: длительность трека в секундах; 0.0 — неизвестна
+            (ffprobe не смог), тогда берётся прежний минимум.
+
+    Returns:
+        Число сцен в пределах [CLIP_SCENES_MIN, CLIP_SCENES_HARD_MAX].
+    """
+    if duration_s <= 0:
+        return cfg.CLIP_SCENES_MIN
+    # Округление вверх: недобор оставит хвост песни без картинки, а лишние
+    # секунды видео просто обрежутся по музыке.
+    need = math.ceil(duration_s / cfg.CLIP_SCENE_SEC)
+    return max(cfg.CLIP_SCENES_MIN, min(need, cfg.CLIP_SCENES_HARD_MAX))
 
 
 def fallback_storyboard(*, guests: int,
@@ -95,7 +119,7 @@ def fallback_storyboard(*, guests: int,
                                 prompt_ru=prompt, cast=fixed))
     if has_together:
         scenes[2] = ClipScene(index=2, beat="общий кадр",
-                              prompt_ru="Все вместе на празднике",
+                              prompt_ru="Все вместе, тёплый общий кадр",
                               cast=["together"])
     return _renumber(scenes[:cfg.CLIP_SCENES_MAX])
 
@@ -139,7 +163,8 @@ def _fix_cast(cast: list[str], *, guests: int,
     return out[:MAX_CAST_PER_SCENE]
 
 
-def _parse(raw: str, *, guests: int, has_together: bool) -> list[ClipScene]:
+def _parse(raw: str, *, guests: int, has_together: bool,
+           want: int | None = None) -> list[ClipScene]:
     """Разбирает ответ LLM в сцены, отбраковывая всё сомнительное.
 
     Args:
@@ -181,10 +206,12 @@ def _parse(raw: str, *, guests: int, has_together: bool) -> list[ClipScene]:
                                 beat=str(item.get("beat") or "сцена").strip(),
                                 prompt_ru=prompt, cast=cast))
 
-    if not cfg.CLIP_SCENES_MIN <= len(scenes) <= cfg.CLIP_SCENES_MAX:
+    # Верхняя граница — сколько сцен ЗАПРОСИЛИ: под длинную песню их может
+    # быть больше прежнего потолка в 8, и такая раскадровка не брак.
+    top = max(want or cfg.CLIP_SCENES_MAX, cfg.CLIP_SCENES_MAX)
+    if not cfg.CLIP_SCENES_MIN <= len(scenes) <= top:
         logger.warning("clip storyboard: LLM дал {} сцен вместо {}-{}, "
-                       "беру фолбэк", len(scenes), cfg.CLIP_SCENES_MIN,
-                       cfg.CLIP_SCENES_MAX)
+                       "беру фолбэк", len(scenes), cfg.CLIP_SCENES_MIN, top)
         return []
 
     # Совместное фото — ОДНА сцена, не весь клип. Инвариант вводится до
@@ -234,7 +261,7 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
     Returns:
         Готовый user-промпт.
     """
-    cast_lines = ['"hero" — главный герой праздника']
+    cast_lines = ['"hero" — главный герой']
     for i in range(guests):
         cast_lines.append(f'"guest:{i}" — гость №{i + 1}')
     if has_together:
@@ -248,6 +275,10 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
         f"драматургия события, а не иллюстрация каждой строки. Сцены должны "
         f"складываться в связный сюжет поздравления: от подготовки к "
         f"кульминации и тёплому финалу.\n\n"
+        f"Веди сюжет песни: каждая сцена продолжает ту историю, о которой "
+        f"поётся в тексте выше — её образы, время года, места и чувства. "
+        f"Снимай кинематографично: продуманный свет, глубина кадра, "
+        f"осмысленная крупность плана, живое действие в кадре.\n\n"
         f"Участники (гостей — {guests}):\n" + "\n".join(cast_lines) + "\n\n"
         f"Правила:\n"
         f"- в кадре не больше {MAX_CAST_PER_SCENE} человек: чем больше людей, "
@@ -255,6 +286,8 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
         f"- предпочитай средний и крупный план общему — лица должны быть "
         f"хорошо видны;\n"
         f"- герой обязан быть минимум в половине сцен;\n"
+        f"- сцены НЕ должны повторять друг друга: разные места, время суток "
+        f"и действия, иначе клип выглядит одним кадром на всю песню;\n"
         f"- prompt_ru — описание того, что ВИДНО в кадре (люди, действие, "
         f"свет, обстановка), без строк песни и без текста на экране;\n"
         f"- ссылайся только на перечисленных участников.\n\n"
@@ -298,7 +331,8 @@ async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
         logger.warning("clip storyboard: LLM недоступен ({}), беру фолбэк", exc)
         raw = ""
 
-    parsed = _parse(raw or "", guests=guests, has_together=has_together)
+    parsed = _parse(raw or "", guests=guests, has_together=has_together,
+                    want=want)
     if parsed:
         logger.info("clip storyboard: {} сцен от LLM", len(parsed))
         return parsed

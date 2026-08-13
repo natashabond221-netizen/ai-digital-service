@@ -19,7 +19,8 @@ from backend.db.session import get_session
 from .clip_pipeline import (assemble_clip, build_frames, deliver_clip,
                             render_scenes)
 from .clip_pipeline import timings_to_lines
-from .clip_storyboard import build_clip_storyboard
+from .assembler import _probe_duration
+from .clip_storyboard import build_clip_storyboard, scenes_for_song
 from .media_clients import fetch_lyric_timings, generate_video_grok_15
 from .media_config import MEDIA_DIR
 
@@ -216,9 +217,17 @@ async def run_clip_job(job_id: str, draft_id: str, *,
         guests = sum(1 for k in photos if k.startswith("guest:"))
 
         _set_stage(session_factory, jid, "storyboard")
+        # Сцен столько, чтобы клип шёл не короче песни: прод-ревью
+        # 2026-08-13 — клип обрывался раньше музыки, потому что сцен всегда
+        # просили 7 независимо от трека. Трека нет (клип без музыки) —
+        # scenes_for_song(0.0) вернёт прежний минимум.
+        song_s = _probe_duration(track) if track else 0.0
+        want_scenes = scenes_for_song(song_s)
+        logger.info("clip: песня {:.1f} с → {} сцен", song_s, want_scenes)
         storyboard = await build_clip_storyboard(
             lyrics, event=event, title=title, guests=guests,
-            has_together="together" in photos, router=default_router)
+            has_together="together" in photos, router=default_router,
+            scenes=want_scenes)
         if debug_scenes:
             # Режем ПОСЛЕ раскадровки, а не просьбой к LLM: и модель, и
             # фолбэк всё равно выдают 6-8 сцен, а отладочный прогон обязан

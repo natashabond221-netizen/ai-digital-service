@@ -247,6 +247,39 @@ def test_storyboard_gets_actual_guest_count(tmp_path):
     assert seen["has_together"] is True
 
 
+def test_scene_count_comes_from_song_duration(tmp_path):
+    """Число сцен считается по длине трека, а не берётся фиксированным.
+
+    Прод-ревью 2026-08-13: «песня ещё не закончилась, а клип уже
+    закончился». При песне 3:00 и сцене 15 с нужно 12 сцен, а раскадровка
+    всегда просила 7.
+    """
+    from backend.agents.content.factory import clip_job as cj
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    seen = {}
+
+    async def fake_sb(lyrics, **kw):
+        seen.update(kw)
+        return [ClipScene(index=i, beat="b", prompt_ru="к", cast=["hero"])
+                for i in range(6)]
+
+    draft_id = _draft(fac)
+    jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
+                             photos=_photos(tmp_path, 1), session_factory=fac)
+
+    _, p2, p3, p4, p5 = _patched_run(cj)
+    with patch.object(cj, "build_clip_storyboard", new=fake_sb), \
+         patch.object(cj, "_probe_duration", new=lambda p: 180.0), \
+         p2, p3, p4, p5:
+        asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
+
+    assert seen["scenes"] == 12, "3 минуты песни — это 12 сцен по 15 с"
+
+
 def test_debug_scenes_really_caps_paid_scenes(tmp_path):
     """debug_scenes=2 → ровно 2 сцены уходят в генерацию.
 

@@ -44,6 +44,73 @@ def _build(raw, *, guests=2, has_together=False):
     return scenes, router
 
 
+def test_scene_count_covers_the_whole_song():
+    """Сцен столько, чтобы клип шёл не короче песни.
+
+    Прод-ревью 2026-08-13: «песня ещё не закончилась, а клип уже
+    закончился». Хронометраж считался как 7 сцен × 15 с = 105 с и о
+    длине песни не знал ничего — трёхминутная песня обрывалась на
+    середине.
+    """
+    from backend.agents.content.factory.clip_storyboard import scenes_for_song
+
+    # Песня 3:00 при сцене 15 с — нужно 12 сцен, а не потолок в 8.
+    assert scenes_for_song(180.0) == 12
+    # Короткая песня не должна давать меньше осмысленного минимума.
+    assert scenes_for_song(30.0) == cfg.CLIP_SCENES_MIN
+    # Длительность неизвестна (ffprobe отдал 0.0) — прежнее поведение.
+    assert scenes_for_song(0.0) == cfg.CLIP_SCENES_MIN
+
+
+def test_prompt_asks_for_cinematic_scenes_from_the_lyrics():
+    """Промпт требует кино по СЮЖЕТУ песни, а не общий праздник.
+
+    Ревью 2026-08-13: сцены шли «просто так» и не следовали за текстом —
+    Михаил просил кинематографичную съёмку, привязанную к сюжету песни.
+    """
+    from backend.agents.content.factory.clip_storyboard import _build_prompt
+
+    prompt = _build_prompt("Четырнадцать лет — наш агатовый свет",
+                           event="💍 Свадьба", title="Агатовые сны",
+                           guests=1, has_together=True, scenes=12)
+
+    low = prompt.lower()
+    assert "кинематограф" in low
+    assert "сюжет песни" in low or "по тексту песни" in low
+    # Повод не должен подменяться днём рождения из зашитых формулировок.
+    assert "именинник" not in low
+
+
+def test_llm_may_return_more_scenes_than_old_cap():
+    """12 запрошенных сцен принимаются, а не бракуются потолком в 8.
+
+    Ловушка: проверка диапазона стояла на CLIP_SCENES_MAX=8, и длинная
+    раскадровка молча уходила в фолбэк на 6 сцен — клип снова оказался бы
+    короче песни, хотя сцен запросили достаточно.
+    """
+    payload = {"scenes": [{"beat": f"сцена {i}", "prompt_ru": f"кадр {i}",
+                           "cast": ["hero"]} for i in range(12)]}
+    router = _Router(json.dumps(payload, ensure_ascii=False))
+
+    scenes = asyncio.run(build_clip_storyboard(
+        LYRICS, event="💍 Свадьба", title="Агатовые сны", guests=0,
+        has_together=False, router=router, scenes=12))
+
+    assert len(scenes) == 12, "длинная раскадровка не должна падать в фолбэк"
+    assert [s.index for s in scenes] == list(range(12))
+
+
+def test_scene_count_is_capped_for_absurd_input():
+    """Потолок держит стоимость: сцена — это ~50 кредитов.
+
+    Без верхней границы битый ffprobe или часовой файл заказали бы
+    сотни сцен и сожгли бы счёт.
+    """
+    from backend.agents.content.factory.clip_storyboard import scenes_for_song
+
+    assert scenes_for_song(3600.0) == cfg.CLIP_SCENES_HARD_MAX
+
+
 def test_returns_six_to_eight_scenes_indexed_from_zero():
     """6-8 сцен, index подряд с нуля — по ним считается хронометраж."""
     scenes, _ = _build(_good(7))
