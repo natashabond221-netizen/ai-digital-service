@@ -129,6 +129,11 @@ def test_frame_model_contract_is_qwen():
     # prompt_extend по умолчанию true: модель переписывает промпт по-своему
     # и может размыть запрет текста и требование сохранить лицо.
     assert payload["prompt_extend"] is False
+    # negative_prompt — штатное поле Qwen под «чего в кадре быть не должно»:
+    # надёжнее запретов внутри основного промпта.
+    neg = payload["negative_prompt"].lower()
+    assert "голова" in neg, "диспропорция головы — жалоба с прода 13.08"
+    assert "текст" in neg or "надпис" in neg
     # Поля чужих моделей не должны просочиться: именно они дают 4xx.
     assert "quality" not in payload
     assert "image_input" not in payload
@@ -158,6 +163,24 @@ def test_together_photo_skips_seedream():
     assert kie.calls == [], "seedream не должен вызываться на together"
     assert frames[0]["frame_url"] == "http://up/m/all.jpg"
     assert uploaded == ["/m/all.jpg"]
+
+
+def test_prompt_demands_correct_body_proportions():
+    """Промпт требует правильных пропорций головы и тела.
+
+    Прод 2026-08-13: «голова непропорционально телу». Причина — требование
+    «лицо должно занимать заметную часть кадра»: модель понимала его
+    буквально и раздувала голову, вместо того чтобы подвести камеру.
+    Крупность плана задаётся планом, а не размером головы.
+    """
+    scenes = [ClipScene(index=0, beat="b", prompt_ru="кадр", cast=["hero"])]
+    _, kie, _ = _run(scenes)
+    prompt = kie.calls[0]["input"]["prompt"]
+    low = prompt.lower()
+
+    assert "пропорц" in low, "пропорции тела должны быть оговорены явно"
+    # Формулировка, из-за которой голова раздувалась, вернуться не должна.
+    assert "занимать заметную часть кадра" not in low
 
 
 def test_prompt_asks_for_close_enough_faces():
