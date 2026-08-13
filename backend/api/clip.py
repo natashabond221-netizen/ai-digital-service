@@ -11,6 +11,7 @@ from pathlib import Path
 from fastapi import (APIRouter, BackgroundTasks, Depends, File, Form,
                      HTTPException, UploadFile)
 from fastapi.responses import FileResponse, StreamingResponse
+from loguru import logger
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -216,8 +217,9 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
     for photo in photos:
         data = await photo.read()
         try:
-            fmt, _, _ = validate_photo(data)
+            fmt, _, _ = validate_photo(data, name=photo.filename or "")
         except PhotoRejected as exc:
+            logger.warning("клип: фото отвергнуто — {}", exc)
             raise HTTPException(status_code=400, detail=str(exc))
         blobs.append((data, EXT_BY_FORMAT[fmt]))
 

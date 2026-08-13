@@ -43,3 +43,23 @@ def test_decompression_bomb_rejected():
     Image.new("RGB", (20000, 20000), (0, 0, 0)).save(buf, format="PNG")
     with pytest.raises(PhotoRejected):
         validate_photo(buf.getvalue())
+
+
+def test_reject_names_the_actual_format():
+    """Отказ называет РАСПОЗНАННЫЙ формат.
+
+    Прод 2026-08-05: пользователь грузит три файла с расширением .jpeg,
+    получает «нужен JPEG, PNG или WebP» — и не знает ни какой из файлов
+    виноват, ни чем он на самом деле является. Разбор занял всю сессию.
+    """
+    buf = io.BytesIO()
+    Image.new("RGB", (512, 512), (10, 20, 30)).save(buf, format="GIF")
+
+    with pytest.raises(PhotoRejected, match="GIF"):
+        validate_photo(buf.getvalue())
+
+
+def test_reject_names_the_file():
+    """Имя файла в тексте отказа — видно, КАКОЕ из трёх фото не прошло."""
+    with pytest.raises(PhotoRejected, match="IMG_0423.jpeg"):
+        validate_photo(b"MZ\x90\x00" + b"\x00" * 2048, name="IMG_0423.jpeg")
