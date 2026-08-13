@@ -94,6 +94,27 @@ def test_song_lyrics_node_returns_title():
     assert "Город мой" in out["lyrics"]
 
 
+def test_title_parsed_when_llm_wraps_it_in_markdown():
+    """`**TITLE: ...**` со звёздочками разбирается как обычный TITLE.
+
+    Прод 2026-08-13, песня «Агатовые сны»: LLM вернула заголовок
+    выделенным Markdown'ом, условие `startswith("TITLE:")` не сработало
+    — и метка осталась И в title, И первой строкой lyrics. Дальше она
+    уезжала в титры клипа и в промпт раскадровки.
+    """
+    fake_router = AsyncMock()
+    fake_router.acomplete = AsyncMock(
+        return_value="**TITLE: Агатовые сны**\n---\n"
+                     "Четырнадцать лет — наш агатовый свет,")
+    out = asyncio.run(song_lyrics_node(
+        {"event": "💍 Свадьба", "genre": "pop", "heroes": [],
+         "mood": "нежность", "about": "годовщина"}, router=fake_router))
+
+    assert out["title"] == "Агатовые сны"
+    assert "TITLE" not in out["lyrics"]
+    assert "Четырнадцать лет" in out["lyrics"]
+
+
 def test_build_song_prompt_feeling_branch_without_heroes():
     payload = {"event": "Своя песня", "genre": "pop", "heroes": [], "guests": [],
                "mood": "ностальгия", "about": "про мой двор", "special": "первый снег"}

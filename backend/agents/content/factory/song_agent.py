@@ -40,9 +40,13 @@ def _split_title(raw: str) -> tuple[str, str]:
     """
     text = (raw or "").strip()
     title = ""
-    if text.upper().startswith("TITLE:"):
+    # Разметка вокруг заголовка снимается ДО проверки: LLM возвращает и
+    # «TITLE: ...», и «**TITLE: ...**» (прод 2026-08-13, «Агатовые сны»).
+    # Без этого условие не срабатывало, и метка оставалась И в названии,
+    # И первой строкой текста — дальше она уезжала в титры клипа.
+    if re.match(r"^[*_#>\s]*title\s*[:：]", text, re.IGNORECASE):
         head, _, rest = text.partition("---")
-        title = head.split(":", 1)[1].strip()[:60]
+        title = head.split(":", 1)[1].strip().strip("*_#> \t")[:60]
         text = rest.strip()
     if not title:
         title = fallback_title(text)

@@ -34,13 +34,19 @@ KIE_SCENE_FRAME_QUALITY = "basic"
 #   seedream/4.5-edit high   фотореализм есть, но лицо ГЕРОЯ чужое — гипотеза
 #                            «мало пикселей» не подтвердилась
 #   nano-banana-2 2K         оба набора: все лица узнаваемы, текста нет
-# Дешевле прежней модели: 5 кр. @1K / 8 @2K / 12 @4K против 6.5.
 #
-# ⚠ КОНТРАКТ ПОЛЕЙ ДРУГОЙ, чем у seedream: массив референсов зовётся
-# `image_input` (не `image_urls`), размер — `image_size` (не `quality`).
-# Поэтому у клипа свои константы: подмена seedream-констант выше тихо сломала
-# бы контент-фабрику (media_nodes.py), где контракт остался seedream'овский.
-CLIP_FRAME_MODEL = "nano-banana-2"
+# Прод-ревью 2026-08-13: nano-banana-2 лицо НЕ удержала — в первой сцене
+# вместо героя чужой бородатый мужчина. На ручной пробе в кабинете KIE
+# qwen3/pro-image-to-image держала лицо лучше, на неё и перешли.
+#
+# ⚠ КОНТРАКТ ПОЛЕЙ У КАЖДОЙ МОДЕЛИ СВОЙ, имена совпадают обманчиво:
+#   seedream/4.5-edit  image_urls + quality
+#   nano-banana-2      image_input + image_size(=разрешение) + aspect_ratio
+#   qwen3/pro-i2i      image_urls + image_size(=ПРОПОРЦИИ) + resolution
+# `image_size` есть у двух моделей и значит РАЗНОЕ. Поэтому у клипа свои
+# константы: подмена seedream-констант выше тихо сломала бы контент-фабрику
+# (media_nodes.py), где контракт остался seedream'овский.
+CLIP_FRAME_MODEL = "qwen3/pro-image-to-image"
 CLIP_FRAME_SIZE = "2K"
 KIE_AVATAR_MODEL = "kling/ai-avatar-standard"   # говорящая сцена (image_url+audio_url)
 
@@ -220,6 +226,10 @@ OPENROUTER_FRAME_HOST = os.environ.get("OPENROUTER_FRAME_HOST", "redpanda")
 
 # Аутро-заставка: статичная PNG-эмблема (неоновая A) → 3.5с muted-сцена в конце ролика.
 OUTRO_ENABLED = True
+# В клипе-подарке аутро не нужно: эмблема — реклама, уместная в роликах
+# контент-фабрики по нишам, но не в поздравлении, которое дарят близкому
+# человеку (ревью 2026-08-13). Флаг отдельный, чтобы не трогать рекламу.
+CLIP_OUTRO_ENABLED = False
 OUTRO_EMBLEM_PATH = MEDIA_DIR.parent / "brand" / "outro_emblem.png"  # media/brand/outro_emblem.png
 OUTRO_DURATION_SEC = 3.5
 

@@ -1,6 +1,8 @@
 """Сборка клипа и доставка ссылки. ffmpeg и сеть не вызываются."""
 import asyncio
 import os
+import tempfile
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -8,6 +10,17 @@ import pytest
 from backend.agents.content.factory import clip_pipeline as cp
 
 LYRICS = "[verse]\nСтрока раз\nСтрока два\n"
+
+
+def tmp_emblem() -> Path:
+    """Существующий файл-эмблема: на проде он есть, локально нет.
+
+    Без него ветка аутро в assemble_clip не выполняется и тест про
+    отсутствие заставки зеленеет впустую, ничего не проверив.
+    """
+    path = Path(tempfile.gettempdir()) / "outro_emblem_test.png"
+    path.write_bytes(b"\x89PNG\r\n\x1a\n")
+    return path
 
 
 class _FakeKie:
@@ -98,6 +111,33 @@ def test_still_scene_converted_to_video():
     flat = [" ".join(c) for c in ran]
     assert any("zoompan" in c and "frame_1.png" in c for c in flat), \
         "статичная сцена должна пройти через zoompan"
+
+
+def test_clip_has_no_brand_outro():
+    """В клип-подарок эмблема AI Digital Service не клеится.
+
+    Аутро — реклама: оно уместно в роликах контент-фабрики по нишам, но
+    поздравление с годовщиной, которое дарят жене, фирменной заставкой
+    заканчиваться не должно (ревью Михаила 2026-08-13). Общий флаг
+    OUTRO_ENABLED трогать нельзя — на нём висит assembly_nodes.
+    """
+    ran = []
+    videos = [{"index": 0, "path": "http://v/0.mp4", "status": "done"}]
+
+    # Условия прода: эмблема на диске ЕСТЬ и общий флаг включён — иначе
+    # ветка аутро не выполнится и тест проверит пустоту (локально файла
+    # нет, и первая версия этого теста зеленела впустую).
+    emblem = tmp_emblem()
+    with patch.object(cp.cfg, "OUTRO_EMBLEM_PATH", emblem), \
+         patch.object(cp, "_run_ffmpeg", new=lambda cmd: ran.append(cmd)), \
+         patch.object(cp, "_download",
+                      new=AsyncMock(side_effect=lambda u, d: d)):
+        asyncio.run(cp.assemble_clip(videos, music_path="/m/song.mp3",
+                                     lyrics=LYRICS, job_id="job-1"))
+
+    flat = [" ".join(c) for c in ran]
+    assert not any("outro" in c for c in flat), \
+        "эмблема бренда в клипе-подарке не нужна"
 
 
 def test_deliver_sends_signed_link():

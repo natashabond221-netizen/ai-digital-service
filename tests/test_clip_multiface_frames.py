@@ -38,19 +38,19 @@ def _run(scenes, photos=PHOTOS):
 
 
 def test_all_scene_participants_go_to_frame_model():
-    """Двое участников → в image_input уходят ОБА фото, а не одно."""
+    """Двое участников → в image_urls уходят ОБА фото, а не одно."""
     scenes = [ClipScene(index=0, beat="тост", prompt_ru="тост за столом",
                         cast=["hero", "guest:0"])]
     frames, kie, _ = _run(scenes)
 
-    urls = kie.calls[0]["input"]["image_input"]
+    urls = kie.calls[0]["input"]["image_urls"]
     assert len(urls) == 2, "оба участника должны приехать референсами"
     assert frames[0]["index"] == 0
     assert frames[0]["frame_url"]
 
 
 def test_reference_order_matches_prompt():
-    """Порядок фото в image_input совпадает с порядком в промпте.
+    """Порядок фото в image_urls совпадает с порядком в промпте.
 
     Порядок проговаривается по номерам («Фото 1 — именинник»): без этого
     модель вправе слепить разных людей в одно лицо (выверено пробой 03.08).
@@ -71,9 +71,26 @@ def test_prompt_names_participants_by_role():
     _, kie, _ = _run(scenes)
     prompt = kie.calls[0]["input"]["prompt"]
 
-    assert "именинник" in prompt.lower()
+    assert "герой" in prompt.lower()
     assert "гост" in prompt.lower()
     assert "НЕ смешивай" in prompt
+
+
+def test_prompt_does_not_hardcode_birthday():
+    """Слово «именинник» не зашито: повод бывает не день рождения.
+
+    Прод-ревью 2026-08-13: клип на рубиновую свадьбу (40 лет вдвоём)
+    получил сюжет про день рождения с гостями. Причина — промпт КАЖДОГО
+    кадра звал героя «именинник, главный герой праздника», и модель семь
+    сцен подряд рисовала именины.
+    """
+    scenes = [ClipScene(index=0, beat="b", prompt_ru="кадр",
+                        cast=["hero", "guest:0"])]
+    _, kie, _ = _run(scenes)
+    prompt = kie.calls[0]["input"]["prompt"].lower()
+
+    assert "именинник" not in prompt
+    assert "праздника" not in prompt
 
 
 def test_text_ban_is_last_line_and_hard():
@@ -90,24 +107,32 @@ def test_text_ban_is_last_line_and_hard():
     assert "ЗАПРЕЩЕНО" in prompt
 
 
-def test_frame_model_contract_is_nano_banana():
-    """Кадр клипа идёт в nano-banana-2 её ПОЛЯМИ, не seedream'овскими.
+def test_frame_model_contract_is_qwen():
+    """Кадр клипа идёт в qwen3/pro-image-to-image ЕЁ полями.
 
-    A/B 2026-08-04: seedream/4.5-edit подменял детское лицо, nano-banana-2
-    держит. Но имена полей у моделей расходятся — image_input/image_size
-    против image_urls/quality. Отправить seedream-поля в nano-banana значит
-    получить тихий 4xx уже в проде, поэтому контракт закреплён тестом.
+    Ревью Михаила 2026-08-13: nano-banana-2 не удержала лицо (в первой
+    сцене вместо героя чужой бородатый мужчина), на ручной пробе в KIE
+    Qwen держала лучше — переключились на неё.
+
+    ⚠ Ловушка контракта: `image_size` есть у ОБЕИХ моделей, но значит
+    РАЗНОЕ. У nano-banana это разрешение ("2K"), у Qwen — пропорции
+    ("9:16"), а разрешение зовётся `resolution`. Слепой перенос дал бы
+    кадр в чужих пропорциях или тихий 4xx, поэтому закреплено тестом.
     """
     scenes = [ClipScene(index=0, beat="b", prompt_ru="кадр", cast=["hero"])]
     _, kie, _ = _run(scenes)
     payload = kie.calls[0]["input"]
 
     assert kie.calls[0]["model"] == cfg.CLIP_FRAME_MODEL
-    assert payload["image_size"] == cfg.CLIP_FRAME_SIZE
-    assert payload["aspect_ratio"] == "9:16"
-    # Поля чужой модели не должны просочиться: именно они дают 4xx.
+    assert payload["image_size"] == "9:16", "у Qwen image_size — пропорции"
+    assert payload["resolution"] == cfg.CLIP_FRAME_SIZE
+    # prompt_extend по умолчанию true: модель переписывает промпт по-своему
+    # и может размыть запрет текста и требование сохранить лицо.
+    assert payload["prompt_extend"] is False
+    # Поля чужих моделей не должны просочиться: именно они дают 4xx.
     assert "quality" not in payload
-    assert "image_urls" not in payload
+    assert "image_input" not in payload
+    assert "aspect_ratio" not in payload
 
 
 def test_content_factory_keeps_seedream_contract():
@@ -164,5 +189,5 @@ def test_missing_photo_for_role_is_skipped():
                         cast=["hero", "guest:2"])]
     frames, kie, _ = _run(scenes, photos={"hero": "/m/hero.jpg"})
 
-    assert len(kie.calls[0]["input"]["image_input"]) == 1
+    assert len(kie.calls[0]["input"]["image_urls"]) == 1
     assert frames[0]["frame_url"]

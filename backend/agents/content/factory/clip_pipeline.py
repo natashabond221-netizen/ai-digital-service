@@ -58,6 +58,12 @@ _MD_SECTION = re.compile(
 _MD_TITLED = re.compile(
     r"^[*_#>]+\s*(?:" + "|".join(_SECTION_WORDS) + r")\b.*$",
     re.IGNORECASE)
+# `TITLE: <название>` без всякой разметки. Хвост после двоеточия здесь
+# разрешён, в отличие от _MD_SECTION: «TITLE» — служебное слово формата
+# ответа LLM (см. song_prompts), в самой песне оно не поётся никогда,
+# поэтому ложное срабатывание невозможно. Прод 2026-08-13: заголовок
+# «TITLE: Агатовые сны» уехал первой строкой титров.
+_BARE_TITLE = re.compile(r"^\s*title\s*[:：].*$", re.IGNORECASE)
 _MD_RULE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
 
 
@@ -78,7 +84,8 @@ def _lyric_lines(lyrics: str) -> list[str]:
             continue
         line = re.sub(r"\[[^\]]*\]", "", line).strip()
         # Заголовок секции целиком — строка не поётся, выбрасываем.
-        if _MD_SECTION.match(line) or _MD_TITLED.match(line):
+        if (_MD_SECTION.match(line) or _MD_TITLED.match(line)
+                or _BARE_TITLE.match(line)):
             continue
         # Выделение ВНУТРИ поющейся строки («наш **бриллиант**») — снимаем
         # только разметку: сами слова звучат в песне и нужны в титрах.
@@ -337,14 +344,20 @@ def _role_title(role: str, ordinal: int) -> str:
         ordinal: номер фото в промпте, с 1.
 
     Returns:
-        Строка вида «Фото 1 — именинник».
+        Строка вида «Фото 1 — главный герой».
+
+    Повод НЕ зашивается в имена ролей: прод-ревью 2026-08-13 — клип на
+    годовщину свадьбы получил сюжет про день рождения, потому что здесь
+    стояло «именинник, главный герой праздника», и модель семь сцен
+    подряд рисовала именины. Драматургию задаёт раскадровка, знающая
+    настоящий повод; кадру достаточно знать, КТО есть кто.
     """
     if role == "hero":
-        who = "именинник, главный герой праздника"
+        who = "главный герой"
     elif role.startswith("guest:"):
         who = f"гость №{int(role.split(':')[1]) + 1}"
     else:
-        who = "участник праздника"
+        who = "участник"
     return f"Фото {ordinal} — {who}."
 
 
@@ -440,15 +453,19 @@ async def build_frames(storyboard: list, *,
 
         prompt = build_multiface_prompt(scene.prompt_ru, cast)
         refs = [await _url_for(photos[r]) for r in cast]
-        # Контракт nano-banana-2 выверен на живом API (A/B 2026-08-04):
-        # массив референсов зовётся image_input, размер — image_size. У
-        # seedream те же поля назывались image_urls/quality, поэтому имена
-        # НЕЛЬЗЯ переносить между моделями: лишнее поле — тихий 4xx.
+        # Контракт qwen3/pro-image-to-image сверен с её документацией и
+        # живым запросом из логов KIE (2026-08-13): референсы — массив
+        # image_urls, ПРОПОРЦИИ — image_size, разрешение — resolution.
+        # У nano-banana те же по имени поля значили другое (image_size —
+        # разрешение), поэтому переносить их между моделями нельзя.
+        # prompt_extend выключен: по умолчанию он true и модель переписывает
+        # промпт по-своему, размывая запрет текста и требование лица.
         url, _ = await client.create_and_wait(
             model=cfg.CLIP_FRAME_MODEL,
-            input={"prompt": prompt, "image_input": refs,
-                   "aspect_ratio": "9:16",
-                   "image_size": cfg.CLIP_FRAME_SIZE},
+            input={"prompt": prompt, "image_urls": refs,
+                   "image_size": "9:16",
+                   "resolution": cfg.CLIP_FRAME_SIZE,
+                   "prompt_extend": False},
             max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
         return {"index": scene.index, "prompt": prompt, "frame_url": url}
 
@@ -628,7 +645,7 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
 
     # Аутро — последней немой сценой в concat (как в assembly_nodes), не
     # пост-проходом: иначе хронометраж музыки его не учтёт.
-    if cfg.OUTRO_ENABLED and cfg.OUTRO_EMBLEM_PATH.exists():
+    if cfg.CLIP_OUTRO_ENABLED and cfg.OUTRO_EMBLEM_PATH.exists():
         raw = str(workdir / "outro_raw.mp4")
         _run_ffmpeg(asm.build_outro_cmd(str(cfg.OUTRO_EMBLEM_PATH),
                                         cfg.OUTRO_DURATION_SEC, "9:16", raw))
