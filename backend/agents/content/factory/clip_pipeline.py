@@ -28,7 +28,7 @@ from . import assembler as asm
 from . import media_config as cfg
 from backend.services.kie_client import KieClient
 
-from .media_clients import upload_file
+from .media_clients import OutOfCreditsError, upload_file
 
 _MARKER = re.compile(r"^\s*\[[^\]]*\]\s*$")
 # Пометка секции от LLM: `**Припев:**`, `**TITLE: Катенька, свети**`,
@@ -305,9 +305,16 @@ async def render_scenes(
     total = len(scenes)
     done_count = 0
     lock = asyncio.Lock()
+    # Кончились деньги — сцены, ещё не начатые, не идут в KIE вовсе.
+    # asyncio.gather не отменяет уже запущенные корутины, поэтому одного
+    # `raise` мало: без флага остальные сцены отработали бы полностью
+    # (прод 13.08.2026 — платные попытки уже на пустом балансе).
+    broke = asyncio.Event()
 
     async def one(sc: dict[str, Any]) -> dict:
         nonlocal done_count
+        if broke.is_set():
+            raise OutOfCreditsError("прогон остановлен: кончились кредиты")
         cached = _cache_get(cache_dir, sc["index"])
         if cached is not None:
             out = {"index": sc["index"], **cached}
@@ -326,6 +333,15 @@ async def render_scenes(
                                "status": "done"}
                         _cache_put(cache_dir, sc["index"], out)
                         break
+                    except OutOfCreditsError:
+                        # Деньги кончились: ни повторять, ни продолжать
+                        # остальные сцены нельзя — упрутся в тот же отказ.
+                        # Прогон валится наружу, задача уходит в failed с
+                        # честной причиной, оплаченные сцены лежат в кэше.
+                        logger.error("сцена {}: кончились кредиты — "
+                                     "останавливаем прогон", sc["index"])
+                        broke.set()
+                        raise
                     except Exception as exc:
                         logger.warning("сцена {} попытка {}/{}: {}",
                                        sc["index"], attempt, retries, exc)
@@ -339,7 +355,17 @@ async def render_scenes(
                 on_progress(done_count, total)
         return out
 
-    results = await asyncio.gather(*(one(s) for s in scenes))
+    results = await asyncio.gather(*(one(s) for s in scenes),
+                                   return_exceptions=True)
+    # Нехватка денег — единственная причина оборвать весь прогон: она
+    # относится ко всему клипу, а не к одной сцене. Прочие сбои сцена
+    # переживает заглушкой (`still`), как и раньше.
+    for res in results:
+        if isinstance(res, OutOfCreditsError):
+            raise res
+    for res in results:
+        if isinstance(res, BaseException):
+            raise res
     return sorted(results, key=lambda r: r["index"])
 
 

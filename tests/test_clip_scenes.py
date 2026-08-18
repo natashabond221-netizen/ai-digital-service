@@ -3,7 +3,10 @@ import asyncio
 import json
 from unittest.mock import patch
 
+import pytest
+
 from backend.agents.content.factory.clip_pipeline import render_scenes
+from backend.agents.content.factory.media_clients import OutOfCreditsError
 
 SCENES = [{"index": i, "prompt": f"кадр {i}", "frame_url": f"http://x/{i}.png"}
           for i in range(5)]
@@ -176,3 +179,59 @@ def test_corrupt_cache_falls_back_to_generation(tmp_path):
     res = asyncio.run(render_scenes(SCENES[:1], video_fn=video,
                                     cache_dir=str(cache)))
     assert res[0]["path"] == "http://v/fresh.mp4"
+
+
+def test_no_retry_on_out_of_credits():
+    """Нехватка денег НЕ повторяется: повтор — гарантированный отказ.
+
+    Прод 13.08.2026: на 6-й сцене из 7 кончился баланс, и код честно
+    сделал вторую попытку — с тем же 402. Бессмысленный круг ожидания
+    на пустом кошельке.
+    """
+    calls = []
+
+    async def broke(prompt, *, image_url, **kw):
+        calls.append(image_url)
+        raise OutOfCreditsError("Credits insufficient")
+
+    with pytest.raises(OutOfCreditsError):
+        asyncio.run(render_scenes(SCENES[:1], video_fn=broke, retries=3))
+    # Просили 3 попытки — сделана одна: повторять нечем.
+    assert len(calls) == 1
+
+
+def test_out_of_credits_stops_the_run():
+    """Кончились деньги — прогон встаёт, остальные сцены не пытаются.
+
+    Прод 13.08.2026: баланс кончился на 6-й сцене, а конвейер продолжил
+    дёргать оставшиеся. Каждая такая попытка — либо новый отказ, либо, при
+    случайном пополнении, оплата половины клипа, которая всё равно не
+    соберётся целиком.
+    """
+    seen = []
+
+    async def broke_on_third(prompt, *, image_url, **kw):
+        seen.append(image_url)
+        if len(seen) >= 3:
+            raise OutOfCreditsError("Credits insufficient")
+        return f"http://v/{image_url[-5]}.mp4"
+
+    with pytest.raises(OutOfCreditsError):
+        asyncio.run(render_scenes(SCENES, video_fn=broke_on_third,
+                                  concurrency=1, retries=2))
+    # Сцены после отказа даже не пробовались: 5 в списке, вызовов 3.
+    assert len(seen) == 3
+
+
+def test_other_errors_still_retry():
+    """Обычный сбой повторяется как раньше — 402 не должен сломать retry."""
+    calls = []
+
+    async def flaky(prompt, *, image_url, **kw):
+        calls.append(image_url)
+        raise RuntimeError("Internal Error")
+
+    res = asyncio.run(render_scenes(SCENES[:1], video_fn=flaky, retries=3,
+                                    backoff_sec=0))
+    assert len(calls) == 3
+    assert res[0]["status"] == "still"

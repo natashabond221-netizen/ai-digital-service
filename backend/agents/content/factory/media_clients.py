@@ -43,6 +43,16 @@ class MediaClientError(Exception):
     """Сбой upload или Suno-генерации."""
 
 
+class OutOfCreditsError(MediaClientError):
+    """На счету KIE не хватает кредитов (HTTP 402).
+
+    Отдельный тип, а не текст ошибки: повторять такую попытку бессмысленно
+    (деньги от повтора не появятся), и продолжать прогон тоже — остальные
+    сцены упрутся в тот же отказ. Прод 13.08.2026: баланс кончился на 6-й
+    сцене из 7, код сделал вторую попытку и пошёл дальше по списку.
+    """
+
+
 @dataclass(frozen=True)
 class SunoSongResult:
     """Результат генерации песни: треки и идентификаторы задачи.
@@ -371,6 +381,14 @@ async def _grok_submit_and_wait(body: dict, *, max_wait: int,
                     raise MediaClientError(
                         f"grok {task_id}: {data.get('failMsg') or 'fail'}")
                 await asyncio.sleep(poll_interval)
+    except httpx.HTTPStatusError as exc:
+        # 402 отделяется от прочих HTTP-сбоев: только по нему прогон
+        # останавливается целиком, остальное повторяется как раньше.
+        if exc.response.status_code == 402:
+            raise OutOfCreditsError(
+                f"на счету KIE кончились кредиты: {exc.response.text[:200]}"
+            ) from exc
+        raise MediaClientError(f"grok HTTP: {exc}") from exc
     except httpx.HTTPError as exc:
         raise MediaClientError(f"grok HTTP: {exc}") from exc
 
