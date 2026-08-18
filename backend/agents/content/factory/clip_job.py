@@ -17,7 +17,7 @@ from backend.db.models import ClipJob, ClipPhoto, SongDraft
 from backend.db.session import get_session
 
 from .clip_pipeline import (assemble_clip, build_frames, deliver_clip,
-                            render_scenes)
+                            ensure_budget, render_scenes)
 from .clip_pipeline import timings_to_lines
 from .assembler import _probe_duration
 from .clip_storyboard import build_clip_storyboard, scenes_for_song
@@ -236,6 +236,11 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             storyboard = storyboard[:debug_scenes]
         _set_stage(session_factory, jid, "frames",
                    total=len(storyboard), done=0)
+
+        # Баланс проверяется здесь: число сцен уже известно, а платить ещё
+        # не начали. Прод 13.08.2026 — денег хватило на 5 сцен из 7, ~370
+        # кредитов ушло впустую (недособранный клип бесполезен целиком).
+        await ensure_budget(scenes=len(storyboard))
 
         frames = await build_frames(storyboard, photos=photos)
 

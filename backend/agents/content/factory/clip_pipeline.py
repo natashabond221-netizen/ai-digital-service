@@ -28,7 +28,8 @@ from . import assembler as asm
 from . import media_config as cfg
 from backend.services.kie_client import KieClient
 
-from .media_clients import OutOfCreditsError, upload_file
+from .media_clients import (OutOfCreditsError, fetch_credits,
+                            upload_file)
 
 _MARKER = re.compile(r"^\s*\[[^\]]*\]\s*$")
 # Пометка секции от LLM: `**Припев:**`, `**TITLE: Катенька, свети**`,
@@ -270,6 +271,56 @@ def _cache_put(cache_dir: str | None, index: int, result: dict) -> None:
             encoding="utf-8")
     except OSError as exc:
         logger.warning("не удалось закэшировать сцену {}: {}", index, exc)
+
+
+# Цены выверены живыми прогонами (память clip-grok-probe-facts, KIE-кабинет):
+# кадр Qwen 2K ~8 кр., оживление Grok 15 с — 45 кр. Держим здесь, а не в
+# media_config: это стоимость СЦЕНЫ КЛИПА, у контент-фабрики свой расчёт.
+CREDITS_PER_FRAME = 8
+CREDITS_PER_VIDEO = 45
+
+
+def scene_cost(scenes: int) -> int:
+    """Считает стоимость прогона в кредитах.
+
+    Args:
+        scenes: число сцен раскадровки.
+
+    Returns:
+        Ожидаемый расход в кредитах.
+    """
+    return scenes * (CREDITS_PER_FRAME + CREDITS_PER_VIDEO)
+
+
+async def ensure_budget(*, scenes: int) -> None:
+    """Отказывает ДО первой платной сцены, если денег заведомо не хватит.
+
+    Прод 13.08.2026: баланса хватило на 5 сцен из 7 — заплатили ~370
+    кредитов и получили ноль. Недособранный клип бесполезен целиком,
+    поэтому дешевле не начинать и назвать сумму, которой не хватает.
+
+    Сбой чтения баланса прогон НЕ останавливает: это удобство, а не
+    гарантия. Настоящая защита от перерасхода — остановка по 402 в
+    `render_scenes`; отбирать клип из-за недоступной справки нельзя.
+
+    Args:
+        scenes: число сцен предстоящего прогона.
+
+    Raises:
+        OutOfCreditsError: остаток заведомо меньше стоимости прогона.
+    """
+    need = scene_cost(scenes)
+    try:
+        have = await fetch_credits()
+    except Exception as exc:  # noqa: BLE001 — справка не вправе ронять прогон
+        logger.warning("баланс KIE не прочитан ({}) — идём как есть", exc)
+        return
+    logger.info("clip: баланс {} кр., нужно ~{} кр. на {} сцен",
+                have, need, scenes)
+    if have < need:
+        raise OutOfCreditsError(
+            f"на счету KIE {have} кредитов, а на {scenes} сцен нужно ~{need}. "
+            f"Пополните баланс — недособранный клип бесполезен целиком")
 
 
 async def render_scenes(

@@ -79,6 +79,36 @@ def _client(timeout: float = 120.0) -> httpx.AsyncClient:
     return httpx.AsyncClient(**kwargs)
 
 
+async def fetch_credits(*, timeout: float = 15.0) -> int:
+    """Читает остаток кредитов на счету KIE.
+
+    Бесплатный GET: генерации не создаёт, денег не стоит. Контракт сверен
+    с документацией KIE (`common-api/get-account-credits`): в `data` лежит
+    ЧИСЛО, а не объект.
+
+    Args:
+        timeout: предел ожидания ответа, секунды. Короткий: это справка
+            перед прогоном, а не сам прогон.
+
+    Returns:
+        Остаток кредитов.
+
+    Raises:
+        MediaClientError: сеть недоступна, HTTP-ошибка или кривой ответ.
+    """
+    try:
+        async with _client(timeout) as c:
+            r = await c.get(f"{cfg.KIE_BASE_URL}/api/v1/chat/credit")
+            r.raise_for_status()
+            data = (r.json() or {}).get("data")
+    except httpx.HTTPError as exc:
+        raise MediaClientError(f"баланс KIE не прочитан: {exc}") from exc
+    # bool — подкласс int, но балансом быть не может.
+    if isinstance(data, bool) or not isinstance(data, (int, float)):
+        raise MediaClientError(f"баланс KIE не число: {data!r}")
+    return int(data)
+
+
 async def upload_file(path: str, *, base: str = UPLOAD_URL) -> str:
     """Грузит локальный файл, возвращает публичный downloadUrl.
 

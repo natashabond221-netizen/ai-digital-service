@@ -378,3 +378,40 @@ def test_stage_names_unchanged(tmp_path):
 
     for expected in ("storyboard", "frames", "video", "assembly", "delivery"):
         assert expected in stages, f"стадия {expected} пропала"
+
+
+def test_empty_balance_stops_before_paying(tmp_path):
+    """Пустой баланс — ни одного платного вызова, задача в failed.
+
+    Прод 13.08.2026: денег хватило на 5 сцен из 7. Заплатили ~370 кредитов
+    и не получили ничего — недособранный клип бесполезен целиком. Проверка
+    обязана стоять ДО сборки кадров, иначе она бессмысленна.
+    """
+    from backend.agents.content.factory import clip_job as cj
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    draft_id = _draft(fac)
+    jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
+                             photos=_photos(tmp_path, 2), session_factory=fac)
+
+    paid = {"n": 0}
+
+    async def must_not_pay(*a, **k):
+        paid["n"] += 1
+        return []
+
+    p1, _, _, p4, p5 = _patched_run(cj)
+    with p1, patch.object(cj, "build_frames", new=must_not_pay), \
+         patch.object(cj, "render_scenes", new=must_not_pay), p4, p5, \
+         patch("backend.agents.content.factory.clip_pipeline.fetch_credits",
+               new=AsyncMock(return_value=0)):
+        asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
+
+    assert paid["n"] == 0, "на пустом балансе платить нельзя"
+    job = fac().get(ClipJob, _uuid.UUID(jid))
+    assert job.status == "failed"
+    # Причина названа пользователю: сколько есть и сколько нужно.
+    assert "кредит" in (job.error_msg or "")
