@@ -1,6 +1,7 @@
 """Эндпоинты клипа: согласие, валидация фото, идемпотентность, доступ."""
 import io
 import json
+import threading
 import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -152,3 +153,55 @@ def test_unknown_draft_404(client):
                     data={"contact": "@m", "contact_kind": "telegram",
                           "consent": "true", "roles": _hero_role()})
     assert r.status_code == 404
+
+
+def test_concurrent_start_creates_one_job(client):
+    """Два ОДНОВРЕМЕННЫХ запуска дают одну задачу, а не две.
+
+    Прод 13.08.2026: клип запустился дважды и сжёг весь баланс (~1000 кр.)
+    — в логах каждая строка продублирована, три фото загружены дважды,
+    деньги кончились на 6-й сцене из 7. Заплатили за два клипа, не получили
+    ни одного.
+
+    Причина — проверка-до-вставки: между `select` живой задачи и созданием
+    job код пишет фото на диск, и в это окно (сотни мс) оба запроса видят
+    пустоту. Последовательный `test_start_is_idempotent` дефект не ловит:
+    при втором запросе первая задача уже в БД.
+
+    Гонка воспроизводится не потоками (TestClient гонит запросы через один
+    портал и на двух сразу виснет), а тем, что делает её на проде: второй
+    запрос успевает создать задачу, пока первый пишет фото. Барьер —
+    вызов настоящего create_clip_job из подменённой записи фото: к моменту
+    возврата первого запроса в БД уже лежит чужая живая задача.
+    """
+    did = _draft_id()
+    from backend.api import clip as clip_api
+
+    state = {"raced": False, "other": None}
+    real_write = Path.write_bytes
+
+    def racing_write(self, data):
+        """Имитирует второй запрос, вклинившийся в окно записи фото."""
+        out = real_write(self, data)
+        if not state["raced"]:
+            state["raced"] = True
+            # Второй запрос дошёл до создания задачи первым.
+            state["other"] = clip_api.create_clip_job(
+                did, contact="@m", contact_kind="telegram",
+                photos=[(str(self), "hero", 0)])
+        return out
+
+    with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)), \
+            patch.object(Path, "write_bytes", racing_write):
+        r = client.post(f"/clip/{did}/start",
+                        files={"photos": ("h.jpg", _photo(), "image/jpeg")},
+                        data={"contact": "@m", "contact_kind": "telegram",
+                              "consent": "true", "roles": _hero_role()})
+
+    assert r.status_code == 200
+    from backend.db import session as sm
+    s = sm.SessionLocal()
+    # Главное: платная генерация ровно одна. Запрос, проигравший гонку,
+    # обязан подключиться к уже идущей сборке, а не создать вторую.
+    assert s.query(ClipJob).count() == 1
+    assert r.json()["job_id"] == state["other"]

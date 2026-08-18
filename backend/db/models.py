@@ -947,6 +947,22 @@ class ClipJob(Base):
     scenes_done: Mapped[int] = mapped_column(Integer, nullable=False,
                                              server_default="0")
 
+    __table_args__ = (
+        # Одна ЖИВАЯ задача на черновик — защита от двойной оплаты.
+        # Прод 13.08.2026: два одновременных запроса прошли проверку
+        # «нет ли уже задачи» оба (между проверкой и вставкой код пишет
+        # фото на диск — окно в сотни мс), клип сгенерился дважды и сжёг
+        # весь баланс. Проверкой в коде это не лечится: гонку закрывает
+        # только БД. Индекс частичный — failed-задачи не мешают повтору.
+        Index(
+            "uq_clip_jobs_live_draft",
+            "draft_id",
+            unique=True,
+            postgresql_where=text("status in ('running', 'done')"),
+            sqlite_where=text("status in ('running', 'done')"),
+        ),
+    )
+
 
 class ClipPhoto(Base):
     """Одно фото участника клипа: герой, гость или совместный кадр.

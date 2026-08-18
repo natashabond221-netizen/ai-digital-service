@@ -13,6 +13,7 @@ from fastapi import (APIRouter, BackgroundTasks, Depends, File, Form,
 from fastapi.responses import FileResponse, StreamingResponse
 from loguru import logger
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.agents.content.factory import media_config as cfg
@@ -157,6 +158,22 @@ def _parse_roles(raw: str, count: int) -> list[tuple[str, int]]:
     return roles
 
 
+def _live_job(db: Session, did: uuid.UUID) -> ClipJob | None:
+    """Отдаёт живую или уже собранную задачу черновика, если она есть.
+
+    Args:
+        db: сессия БД.
+        did: идентификатор черновика.
+
+    Returns:
+        Последнюю задачу в статусе running/done или None.
+    """
+    return db.execute(
+        select(ClipJob).where(ClipJob.draft_id == did)
+        .where(ClipJob.status.in_(("running", "done")))
+        .order_by(ClipJob.started_at.desc())).scalars().first()
+
+
 @router.post("/{draft_id}/start")
 async def start_clip(draft_id: str, bg: BackgroundTasks,
                      photos: list[UploadFile] = File(...),
@@ -226,11 +243,11 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
             raise HTTPException(status_code=400, detail=str(exc))
         blobs.append((data, EXT_BY_FORMAT[fmt]))
 
-    # Идемпотентность: живой или успешный job — не платим за генерацию дважды.
-    existing = db.execute(
-        select(ClipJob).where(ClipJob.draft_id == did)
-        .where(ClipJob.status.in_(("running", "done")))
-        .order_by(ClipJob.started_at.desc())).scalars().first()
+    # Идемпотентность дешёвой проверкой: живой или успешный job — не платим
+    # дважды. Отсекает обычный повтор (пользователь жмёт кнопку снова), но
+    # НЕ гонку: между этим select и вставкой ниже код пишет фото на диск.
+    # Настоящая защита — уникальный индекс, см. ниже.
+    existing = _live_job(db, did)
     if existing is not None:
         return {"job_id": str(existing.id)}
 
@@ -246,8 +263,25 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
         path.write_bytes(data)
         saved.append((str(path), role, ord_))
 
-    job_id = create_clip_job(draft_id, contact=contact,
-                             contact_kind=contact_kind, photos=saved)
+    # Гонку закрывает БД, а не код: уникальный индекс на живую задачу
+    # черновика. Прод 13.08.2026 — два одновременных запроса прошли
+    # проверку выше оба, клип сгенерился дважды и сжёг весь баланс
+    # (~1000 кр.), готового клипа не получили ни одного.
+    try:
+        job_id = create_clip_job(draft_id, contact=contact,
+                                 contact_kind=contact_kind, photos=saved)
+    except IntegrityError:
+        # Проиграли гонку: задачу успел создать параллельный запрос.
+        # Подключаемся к ней вместо второй оплаченной генерации.
+        db.rollback()
+        existing = _live_job(db, did)
+        if existing is None:
+            # Индекс сработал, а задачи нет — значит дело не в гонке.
+            raise
+        logger.warning("клип: гонка запуска черновика {} — отдаём задачу {}",
+                       did, existing.id)
+        return {"job_id": str(existing.id)}
+
     bg.add_task(run_clip_job, job_id, draft_id)
     return {"job_id": job_id}
 
