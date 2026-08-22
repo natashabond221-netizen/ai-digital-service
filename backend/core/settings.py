@@ -37,6 +37,15 @@ class Settings(BaseSettings):
     # (deploy/cloudflare/openrouter-proxy-worker.js), который ходит к
     # OpenRouter со своих не-РФ IP. Откат = убрать переменную из .env.
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    # Нативный Anthropic-эндпоинт ProxyAPI (Messages API, НЕ OpenAI-формат).
+    # Зачем: с 13.08 прод ходит на ProxyAPI, а тот отдаёт 403 «Models for this
+    # provider are maintained by our service separately» на ВСЕ модели
+    # anthropic/openai/google через OpenAI-совместимый /openrouter/v1 — они
+    # живут на отдельных нативных эндпоинтах. Цепочка молча спасалась
+    # фолбэком на deepseek, то есть весь текст продукта девять дней шёл на
+    # запасной модели. Пусто — маршрут выключен, модели `anthropic-native/*`
+    # в цепочках не используются (откат = убрать переменную из .env).
+    anthropic_native_base_url: str | None = None
     anthropic_api_key: str | None = None
     yandex_api_key: str | None = None
     yandex_folder_id: str | None = None

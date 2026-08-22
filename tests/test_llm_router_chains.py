@@ -11,8 +11,12 @@ from backend.core.llm_router import _build_chains
 def test_content_chain_exists_and_leads_with_sonnet():
     chains = _build_chains()
     assert "content" in chains, "нет цепочки content — режиссёр падает на analyst"
-    assert chains["content"][0] == "openrouter/anthropic/claude-sonnet-5", (
-        "первой моделью content должна быть живая claude-sonnet-5"
+    # Маршрут до Claude зависит от окружения (OpenRouter / нативный ProxyAPI /
+    # прямой Anthropic), поэтому проверяем МОДЕЛЬ, а не строку целиком: раньше
+    # тест был прибит к `openrouter/...` и краснел на смене маршрута, хотя
+    # намерение — «первой идёт Claude» — не нарушалось.
+    assert "claude-sonnet" in chains["content"][0], (
+        "первой моделью content должна быть живая claude-sonnet"
     )
     # fallback другого провайдера обязателен (иначе тихий провал при снятии модели)
     assert len(chains["content"]) >= 2

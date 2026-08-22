@@ -37,20 +37,27 @@ OPENROUTER_HEADERS = {
     "HTTP-Referer": "http://localhost",
     "X-Title": "AI Digital Service",
 }
+# Обязательный заголовок Messages API; дата версии, а не версия SDK.
+ANTHROPIC_VERSION = "2023-06-01"
 # Дефолт для большинства задач (короткие реплики, классификация). Длинные
 # структурированные ответы (SoW-Architect) звать с явным timeout_s=90.
 HTTP_TIMEOUT_S = 30.0
 
 
 def _build_chains() -> dict[str, list[str]]:
-    claude_sonnet = (
-        "anthropic/claude-sonnet-4-6"
-        if settings.has_anthropic_direct
+    if settings.has_anthropic_direct:
+        claude_sonnet = "anthropic/claude-sonnet-4-6"
+    elif settings.anthropic_native_base_url:
+        # ProxyAPI: Anthropic живёт на нативном /anthropic/v1, а через
+        # OpenAI-совместимый /openrouter/v1 отдаёт 403 (проба 2026-08-22).
+        # Имя БЕЗ префикса вендора — с ним ProxyAPI отвечает «Model not
+        # supported».
+        claude_sonnet = "anthropic-native/claude-sonnet-5"
+    else:
         # sonnet-3.5/4.5 сняты с OpenRouter (403 "Access denied by security
         # policy", проверено 2026-07-09 — deprecated). Живая: claude-sonnet-5
         # (200 OK на VPS через прокси 2026-07-09).
-        else "openrouter/anthropic/claude-sonnet-5"
-    )
+        claude_sonnet = "openrouter/anthropic/claude-sonnet-5"
 
     # Замечание (2026-05-08): `google/gemini-flash-1.5` снят с OpenRouter
     # (HTTP 404 «No endpoints found»). Заменён на `gemini-2.0-flash-001`.
@@ -85,20 +92,20 @@ def _build_chains() -> dict[str, list[str]]:
         # слабую модель опаснее, чем явный fail с записью в Inbox для
         # ручной перегенерации. Вызывать через raise_on_exhausted=True.
         "sow_architect": [
-            "openrouter/anthropic/claude-sonnet-5",
+            claude_sonnet,
         ],
         # VLM-судья QA (артефакты видео). Мультимодальные модели, живые на
         # OpenRouter (проверка 2026-06-30): gemini-2.5-flash (быстро/дёшево)
         # → claude-sonnet-5 (fallback). Yandex НЕ добавляем — vision не умеет.
         "vision": [
             "openrouter/google/gemini-2.5-flash",
-            "openrouter/anthropic/claude-sonnet-5",
+            claude_sonnet,
         ],
         # Контент-фабрика B1 (Режиссёр/Промпт-инженер): строгий структурированный
         # JSON раскадровки (hero+cast+6 сцен). Живая claude-sonnet-5 (проверено
         # 2026-07-09: 200 OK) тянет контракт; deepseek — fallback другого провайдера.
         "content": [
-            "openrouter/anthropic/claude-sonnet-5",
+            claude_sonnet,
             "openrouter/deepseek/deepseek-chat",
         ],
     }
@@ -191,6 +198,90 @@ async def _call_openrouter(
         raise RuntimeError(f"OpenRouter: неожиданный формат ответа: {e}; raw={str(data)[:300]}")
 
 
+async def _call_anthropic_native(
+    model_id: str,
+    messages: list[dict[str, Any]],
+    temperature: float,
+    max_tokens: int,
+    timeout_s: float = HTTP_TIMEOUT_S,
+) -> str:
+    """POST /messages на нативный Anthropic-эндпоинт ProxyAPI.
+
+    Отдельный клиент, а не подмена base_url у `_call_openrouter`: Messages API
+    несовместим с OpenAI-форматом по трём пунктам, выверенным живой пробой
+    2026-08-22 (`https://api.proxyapi.ru/anthropic/v1/messages`):
+
+    - `system` — ОТДЕЛЬНОЕ поле верхнего уровня, а не роль в `messages`;
+      системная реплика внутри `messages` даёт 400;
+    - `max_tokens` обязателен (у OpenAI необязателен);
+    - ответ лежит в `content[0].text`, а не в `choices[0].message.content`.
+
+    Авторизация — `Authorization: Bearer`, а НЕ `x-api-key`, как у самой
+    Anthropic: ключ здесь от ProxyAPI. С `x-api-key` соединение просто
+    висит до таймаута, без внятной ошибки.
+
+    `response_format` не поддерживается: у Messages API структурный вывод
+    делается через tools, и городить это ради текущих задач незачем —
+    JSON-ответы агенты и так разбирают вручную.
+
+    Args:
+        model_id: имя модели БЕЗ префикса вендора («claude-sonnet-5»);
+            с префиксом `anthropic/` ProxyAPI отвечает 400 «Model not
+            supported».
+        messages: реплики в OpenAI-форме; роль `system` вынимается в
+            отдельное поле.
+        temperature: температура сэмплирования.
+        max_tokens: предел длины ответа.
+        timeout_s: таймаут запроса.
+
+    Returns:
+        Текст ответа модели.
+
+    Raises:
+        RuntimeError: маршрут не настроен, HTTP-ошибка или чужой формат
+            ответа — ловит цикл fallback'а в `acomplete`.
+    """
+    if not settings.anthropic_native_base_url:
+        raise RuntimeError("ANTHROPIC_NATIVE_BASE_URL не задан в .env")
+    if not settings.openrouter_api_key:
+        raise RuntimeError("OPENROUTER_API_KEY не задан в .env")
+
+    system = " ".join(m["content"] for m in messages if m.get("role") == "system")
+    chat = [m for m in messages if m.get("role") != "system"]
+
+    payload: dict[str, Any] = {
+        "model": model_id,
+        "messages": chat,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    if system:
+        payload["system"] = system
+
+    async with httpx.AsyncClient(timeout=timeout_s) as client:
+        resp = await client.post(
+            f"{settings.anthropic_native_base_url}/messages",
+            headers={
+                "Authorization": f"Bearer {settings.openrouter_api_key}",
+                "Content-Type": "application/json",
+                "anthropic-version": ANTHROPIC_VERSION,
+            },
+            json=payload,
+        )
+
+    if resp.status_code != 200:
+        raise RuntimeError(
+            f"Anthropic native HTTP {resp.status_code}: {resp.text[:300]}")
+
+    data = resp.json()
+    try:
+        return data["content"][0]["text"].strip()
+    except (KeyError, IndexError, TypeError, AttributeError) as e:
+        raise RuntimeError(
+            f"Anthropic native: неожиданный формат ответа: {e}; "
+            f"raw={str(data)[:300]}")
+
+
 async def _call_litellm(
     model: str,
     messages: list[dict[str, Any]],
@@ -236,6 +327,14 @@ async def _call_one(
     `timeout_s` — индивидуальный таймаут на вызов. SoW-Architect зовёт с 90s,
     остальные агенты — с дефолтом 30s.
     """
+    if model.startswith("anthropic-native/"):
+        return await _call_anthropic_native(
+            model_id=model[len("anthropic-native/"):],
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout_s=timeout_s,
+        )
     if model.startswith("openrouter/"):
         return await _call_openrouter(
             model_id=model[len("openrouter/"):],
