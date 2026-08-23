@@ -236,6 +236,29 @@ def test_promt_smeshannogo_kadra_derzhit_oboe():
     assert "Людей в кадре ровно 1" in p
 
 
+def test_smeshannyy_kadr_prosit_odno_izobrazhenie():
+    """Смешанный промпт требует ОДИН кадр, а не набор вариантов.
+
+    Живая проба 23.08: формулировка «референс-фото ДВУХ ВИДОВ» была понята
+    как «отдай два варианта» — модель вернула два кадра, склеенных по
+    вертикали в один файл. Такой кадр уходит в видео как есть и портит
+    сцену. Контрольный кадр старым промптом склейки не дал, то есть виновата
+    была формулировка, а не модель.
+    """
+    p = build_multiface_prompt("герой у моря", ["hero", "place:0"])
+    assert "ОДИН цельный кадр" in p
+    assert "НЕ коллаж" in p
+    assert "двух видов" not in p.lower()
+
+
+def test_negative_prompt_zapreschaet_kollazh():
+    """Второй рубеж против склейки — не зависит от формулировки промпта."""
+    from backend.agents.content.factory.clip_pipeline import (
+        CLIP_NEGATIVE_PROMPT)
+    assert "коллаж" in CLIP_NEGATIVE_PROMPT
+    assert "несколько кадров в одном" in CLIP_NEGATIVE_PROMPT
+
+
 def test_promt_tolko_lyudey_ne_izmenilsya():
     """Кадр без мест собирается ровно как раньше."""
     p = build_multiface_prompt("тост", ["hero", "guest:0"])
