@@ -109,6 +109,60 @@ def test_otvet_beryotsya_iz_content(native_env, monkeypatch):
     assert seen["url"] == f"{BASE}/messages"
 
 
+def test_thinking_blok_propuskaetsya(native_env, monkeypatch):
+    """Ответ берётся из блока `text`, даже если первым идёт `thinking`.
+
+    Прод 22.08: модель возвращает рассуждение отдельным блоком, и он идёт
+    ПЕРВЫМ. Жёсткий `content[0]["text"]` падал на KeyError и выбрасывал уже
+    готовый ответ — после 50 с ожидания, с молчаливым уходом на deepseek.
+    """
+    _capture(monkeypatch, payload={"content": [
+        {"type": "thinking", "thinking": "прикидываю рифмы"},
+        {"type": "text", "text": "  Готовый текст  "},
+    ]})
+    out = asyncio.run(_call_anthropic_native(
+        "claude-sonnet-5", [{"role": "user", "content": "ok"}],
+        temperature=1.0, max_tokens=10))
+
+    assert out == "Готовый текст"
+
+
+def test_otvet_bez_tekstovogo_bloka_ponyatnaya_oshibka(native_env, monkeypatch):
+    """Только thinking, без text — RuntimeError, а не тихая пустая строка."""
+    _capture(monkeypatch, payload={"content": [
+        {"type": "thinking", "thinking": "думаю"}]})
+
+    with pytest.raises(RuntimeError, match="неожиданный формат"):
+        asyncio.run(_call_anthropic_native(
+            "claude-sonnet-5", [{"role": "user", "content": "ok"}],
+            temperature=1.0, max_tokens=10))
+
+
+def test_temperature_ne_uhodit_kogda_ne_1(native_env, monkeypatch):
+    """Нестандартная temperature НЕ шлётся: модель отвечает на неё 400.
+
+    Прод 22.08: `temperature` у claude-sonnet-5 deprecated, дефолт роутера
+    0.7 — и весь task_type=content падал на deepseek с 400 «`temperature` is
+    deprecated for this model». Проверено живьём: 0.7 → 400, 1.0 → 200.
+    """
+    seen = _capture(monkeypatch)
+    asyncio.run(_call_anthropic_native(
+        "claude-sonnet-5", [{"role": "user", "content": "ok"}],
+        temperature=0.7, max_tokens=10))
+
+    assert "temperature" not in seen["json"]
+
+
+def test_temperature_1_prohodit(native_env, monkeypatch):
+    """temperature=1.0 модель принимает — её шлём как есть."""
+    seen = _capture(monkeypatch)
+    asyncio.run(_call_anthropic_native(
+        "claude-sonnet-5", [{"role": "user", "content": "ok"}],
+        temperature=1.0, max_tokens=10))
+
+    assert seen["json"]["temperature"] == 1.0
+
+
 def test_bez_bazy_marshrut_vyklyuchen(monkeypatch):
     """Пустой ANTHROPIC_NATIVE_BASE_URL — понятный отказ, а не запрос в никуда."""
     monkeypatch.setattr(llm_router.settings, "anthropic_native_base_url", None)

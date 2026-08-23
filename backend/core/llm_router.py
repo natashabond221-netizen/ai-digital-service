@@ -252,9 +252,22 @@ async def _call_anthropic_native(
     payload: dict[str, Any] = {
         "model": model_id,
         "messages": chat,
-        "temperature": temperature,
         "max_tokens": max_tokens,
+        # Размышление выключено намеренно. На длинном промпте (песня, ~1000
+        # токенов входа) модель включала его сама и укладывала В НЕГО весь
+        # max_tokens: ответ приходил из одного блока `thinking` без текста —
+        # 53 с ожидания, оплаченные токены и уход на deepseek. Без него та
+        # же генерация идёт 11 с. Наши задачи — генерация текста по чёткой
+        # инструкции, пошаговое рассуждение им ничего не добавляет.
+        "thinking": {"type": "disabled"},
     }
+    # `temperature` у claude-sonnet-5 объявлена deprecated: любое значение
+    # кроме 1.0 даёт 400 «`temperature` is deprecated for this model» (прод
+    # 22.08 — на этом весь content падал на deepseek, проверено живьём:
+    # 0.7 → 400, 1.0 и отсутствие → 200). Дефолт роутера как раз 0.7,
+    # поэтому шлём параметр ТОЛЬКО когда он осмыслен, а не всегда.
+    if abs(temperature - 1.0) < 1e-9:
+        payload["temperature"] = temperature
     if system:
         payload["system"] = system
 
@@ -274,12 +287,20 @@ async def _call_anthropic_native(
             f"Anthropic native HTTP {resp.status_code}: {resp.text[:300]}")
 
     data = resp.json()
+    # Берём первый блок ТИПА text, а не `content[0]`: модель возвращает
+    # рассуждение отдельным блоком `thinking`, и он идёт ПЕРВЫМ. Прод
+    # 22.08 — жёсткий `content[0]["text"]` падал на KeyError('text') и
+    # выбрасывал уже готовый ответ, после 50 с ожидания; в лог это шло как
+    # «неожиданный формат», а песня молча уезжала на deepseek.
     try:
-        return data["content"][0]["text"].strip()
-    except (KeyError, IndexError, TypeError, AttributeError) as e:
+        blocks = data["content"]
+        text = next(b["text"] for b in blocks if b.get("type") == "text")
+    except (KeyError, IndexError, TypeError, AttributeError,
+            StopIteration) as e:
         raise RuntimeError(
-            f"Anthropic native: неожиданный формат ответа: {e}; "
+            f"Anthropic native: неожиданный формат ответа: {e!r}; "
             f"raw={str(data)[:300]}")
+    return text.strip()
 
 
 async def _call_litellm(
