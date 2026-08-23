@@ -25,6 +25,11 @@ function Wizard() {
         const d = await studioApi.getDraft(m[1]);
         setField("draftId", d.draft_id);
         setField("lyrics", d.lyrics ?? undefined);
+        // event обязателен: по нему ClipScreen решает, показывать ли поля
+        // мест и требовать ли фото героя. Без него песня, открытая из
+        // истории, уходила в клип с пустым поводом — режим определялся
+        // неверно, и «что у тебя на душе» вело себя как поздравление.
+        setField("event", d.event);
         // deep-link ведёт на экран generate (последний шаг маршрута), не на жёсткий номер
         setStep(route.indexOf("generate") + 1);
       } catch { /* невалидная ссылка → обычный wizard */ }

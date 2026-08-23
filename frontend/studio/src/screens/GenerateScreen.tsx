@@ -18,7 +18,10 @@ export default function GenerateScreen() {
   const [failed, setFailed] = useState(false);
   const [trackPath, setTrackPath] = useState<string | null>(null);
   const [trackPath2, setTrackPath2] = useState<string | null>(null);
-  const [showClip, setShowClip] = useState(false);
+  // ?clip=1 — вход прямо из «Мои песни»: открыть форму клипа сразу, минуя
+  // экран с плеером. Иначе к готовой песне приходится кликать дважды.
+  const [showClip, setShowClip] = useState(
+    () => new URLSearchParams(window.location.search).get("clip") === "1");
   const started = useRef(false);
   const closeRef = useRef<null | (() => void)>(null);
 
