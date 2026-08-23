@@ -165,8 +165,14 @@ def test_max_form_with_together_is_accepted(client):
 
 
 def test_photo_ceiling_counts_together(client):
-    """Потолок = герой + гости + совместное, а не герой + гости."""
-    assert cfg.CLIP_MAX_PHOTOS == 1 + cfg.CLIP_MAX_GUESTS + 1
+    """Потолок считает ВСЕ роли: героя, гостей, совместное и места.
+
+    Раньше здесь стояло 4 числом, совместное фото в потолок не попало, и
+    заполненная форма отбивалась 400. С фичей «клип из мест» (23.08) в
+    состав добавились фото без людей — формула снова расширена.
+    """
+    assert cfg.CLIP_MAX_PHOTOS == (
+        1 + cfg.CLIP_MAX_GUESTS + 1 + cfg.CLIP_MAX_PLACES)
 
 
 def test_roles_count_must_match_photos(client):

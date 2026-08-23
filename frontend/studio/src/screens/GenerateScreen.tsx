@@ -69,7 +69,7 @@ export default function GenerateScreen() {
   if (trackPath && showClip && data.draftId) return (
     <div className="space-y-4">
       <Button variant="ghost" onClick={() => setShowClip(false)}>← К песне</Button>
-      <ClipScreen draftId={data.draftId} />
+      <ClipScreen draftId={data.draftId} event={data.event} />
     </div>
   );
 

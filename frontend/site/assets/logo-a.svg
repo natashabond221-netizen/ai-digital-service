@@ -1,0 +1,75 @@
+<!-- Логотип AI Digital Service: буква «А» как граф нейросети.
+     Векторная реконструкция растрового оригинала (концовка роликов).
+     Узлы и рёбра — метафора мультиагентной системы; светящееся ядро сидит
+     ВНУТРИ графа под вершиной, как в оригинале, а не парит над буквой.
+
+     Цвета: фиолетовый #a855f7 слева → голубой #60a5fa справа, ядро белое.
+     Свечение — feGaussianBlur; в печати фильтры игнорируются и остаётся
+     чистый контур, поэтому линии самодостаточны без бликов.
+
+     currentColor не работает (заливка градиентная) — размер задавать через
+     width/height, цвет менять в <defs>. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 180" fill="none">
+  <defs>
+    <linearGradient id="adsEdge" x1="10" y1="0" x2="190" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c084fc"/>
+      <stop offset=".45" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#60a5fa"/>
+    </linearGradient>
+    <radialGradient id="adsCore">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".3" stop-color="#dbeafe"/>
+      <stop offset=".6" stop-color="#818cf8" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="adsGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="2.2" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <g filter="url(#adsGlow)">
+    <!-- Рёбра: внешний контур «А» + сеть связей внутри -->
+    <g stroke="url(#adsEdge)" stroke-width="1.6" stroke-linecap="round"
+       stroke-linejoin="round" opacity=".9">
+      <!-- ножки от вершины к основанию -->
+      <path d="M86 22 52 92 22 160M114 22l34 70 30 68"/>
+      <!-- вершина: скос между верхними узлами -->
+      <path d="M86 22h28"/>
+      <!-- поперечины -->
+      <path d="M68 88h64M58 120h84M40 152h120"/>
+      <!-- внутренняя сеть -->
+      <path d="M86 22 68 88 58 120 40 152M114 22l18 66 10 32 18 32"/>
+      <path d="M86 22 100 60 114 22M100 60 68 88M100 60l32 28M100 60v60"/>
+      <path d="M52 92 68 88M148 92l-16-4M68 88 58 120M132 88l10 32"/>
+      <path d="M100 120 78 152M100 120l22 32M78 152h44"/>
+      <path d="M22 160h30M148 160h30M52 92 40 152M148 92l12 60"/>
+    </g>
+
+    <!-- Узлы: крупнее там, где сходится больше рёбер -->
+    <g fill="#c4b5fd">
+      <circle cx="86" cy="22" r="5.5"/>
+      <circle cx="114" cy="22" r="5.5" fill="#a5b4fc"/>
+      <circle cx="100" cy="60" r="4"/>
+      <circle cx="52" cy="92" r="5"/>
+      <circle cx="148" cy="92" r="5" fill="#93c5fd"/>
+      <circle cx="68" cy="88" r="4.5"/>
+      <circle cx="132" cy="88" r="4.5" fill="#93c5fd"/>
+      <circle cx="58" cy="120" r="5"/>
+      <circle cx="142" cy="120" r="5" fill="#93c5fd"/>
+      <circle cx="100" cy="120" r="4.5"/>
+      <circle cx="40" cy="152" r="5"/>
+      <circle cx="160" cy="152" r="5" fill="#93c5fd"/>
+      <circle cx="78" cy="152" r="4"/>
+      <circle cx="122" cy="152" r="4" fill="#93c5fd"/>
+      <circle cx="22" cy="160" r="6.5"/>
+      <circle cx="52" cy="160" r="4.5"/>
+      <circle cx="148" cy="160" r="4.5" fill="#93c5fd"/>
+      <circle cx="178" cy="160" r="6.5" fill="#93c5fd"/>
+    </g>
+
+    <!-- Ядро: внутри графа, чуть ниже вершины -->
+    <circle cx="100" cy="48" r="22" fill="url(#adsCore)"/>
+    <circle cx="100" cy="48" r="7" fill="#fff"/>
+  </g>
+</svg>

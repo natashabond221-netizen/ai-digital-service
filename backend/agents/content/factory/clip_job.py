@@ -129,8 +129,12 @@ def create_clip_job(draft_id: str, *, contact: str, contact_kind: str,
 
 
 def _photo_key(role: str, ord_: int) -> str:
-    """Ключ фото для раскадровки: «hero», «guest:0», «together»."""
-    return f"guest:{ord_}" if role == "guest" else role
+    """Ключ фото для раскадровки: «hero», «guest:0», «place:0», «together».
+
+    Нумеруются роли, которых бывает несколько: без номера три фото мест
+    схлопнулись бы в один ключ `place`, и в клип попало бы только последнее.
+    """
+    return f"{role}:{ord_}" if role in ("guest", "place") else role
 
 
 async def _lyric_timings(task_id: str | None,
@@ -215,6 +219,11 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             raise ValueError("нет ни одного фото участника — клип не о ком собирать")
 
         guests = sum(1 for k in photos if k.startswith("guest:"))
+        places = sum(1 for k in photos if k.startswith("place:"))
+        # Режим определяется фактическим составом фото, а не поводом: API уже
+        # решил, обязателен ли герой, а сюда важно лишь то, есть он или нет —
+        # без него раскадровка ведётся местами, а кадр не ищет лицо.
+        has_hero = "hero" in photos
 
         _set_stage(session_factory, jid, "storyboard")
         # Сцен столько, чтобы клип шёл не короче песни: прод-ревью
@@ -227,7 +236,7 @@ async def run_clip_job(job_id: str, draft_id: str, *,
         storyboard = await build_clip_storyboard(
             lyrics, event=event, title=title, guests=guests,
             has_together="together" in photos, router=default_router,
-            scenes=want_scenes)
+            scenes=want_scenes, has_hero=has_hero, places=places)
         if debug_scenes:
             # Режем ПОСЛЕ раскадровки, а не просьбой к LLM: и модель, и
             # фолбэк всё равно выдают 6-8 сцен, а отладочный прогон обязан

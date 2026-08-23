@@ -76,6 +76,33 @@ _FALLBACK: list[tuple[str, str, list[str]]] = [
 ]
 
 
+# Фолбэк для песни БЕЗ героев («Что у тебя на душе»): застолье и тост там
+# невозможны — поздравлять некого. Сцены нейтральные и держатся на дороге,
+# природе и смене света: годятся и путешествию, и песне о городе, и о
+# настроении. Конкретику даёт LLM, знающая текст.
+_FALLBACK_PLACES: list[tuple[str, str]] = [
+    ("рассвет",
+     "Пустая дорога на рассвете, туман над обочиной, первые лучи солнца, "
+     "широкий кинематографичный кадр"),
+    ("движение",
+     "Вид из окна едущей машины: пейзаж смазан движением, солнце мелькает "
+     "между деревьями"),
+    ("простор",
+     "Панорама открытого пространства до горизонта, высокое небо с облаками, "
+     "глубина кадра"),
+    ("остановка",
+     "Тихое место для привала: следы недавнего присутствия людей, но людей в "
+     "кадре нет, мягкий дневной свет"),
+    ("вода",
+     "Вода вблизи: блики на поверхности, отражение неба, медленное движение"),
+    ("закат",
+     "Тёплый закатный свет заливает пейзаж, длинные тени, спокойствие"),
+    ("ночь",
+     "Ночное небо со звёздами над тёмным силуэтом пейзажа, огни вдалеке, "
+     "глубокий синий тон"),
+]
+
+
 def scenes_for_song(duration_s: float) -> int:
     """Сколько сцен нужно, чтобы клип шёл не короче песни.
 
@@ -97,20 +124,33 @@ def scenes_for_song(duration_s: float) -> int:
     return max(cfg.CLIP_SCENES_MIN, min(need, cfg.CLIP_SCENES_HARD_MAX))
 
 
-def fallback_storyboard(*, guests: int,
-                        has_together: bool) -> list[ClipScene]:
+def fallback_storyboard(*, guests: int, has_together: bool,
+                        has_hero: bool = True,
+                        places: int = 0) -> list[ClipScene]:
     """Фиксированная раскадровка на случай, когда LLM не дал годного ответа.
 
     Args:
         guests: фактическое число гостей (0 — только герой).
         has_together: есть ли совместное фото.
+        has_hero: есть ли фото героя. False — берётся ветка без людей:
+            застолье и тост там невозможны, в кадре только места.
+        places: число фото мест.
 
     Returns:
         6-8 сцен с `cast`, обрезанным под фактических участников.
     """
+    if not has_hero:
+        scenes = [
+            ClipScene(index=i, beat=beat, prompt_ru=prompt,
+                      cast=([f"place:{i % places}"] if places else []))
+            for i, (beat, prompt) in enumerate(_FALLBACK_PLACES)
+        ]
+        return _renumber(scenes[:cfg.CLIP_SCENES_MAX])
+
     scenes: list[ClipScene] = []
     for beat, prompt, cast in _FALLBACK:
-        fixed = _fix_cast(cast, guests=guests, has_together=False)
+        fixed = _fix_cast(cast, guests=guests, has_together=False,
+                          has_hero=has_hero, places=places)
         if not fixed:
             # Сцена держалась только на госте, которого нет: заменяем героем,
             # а не выбрасываем — иначе клип не доберёт до шести сцен.
@@ -131,8 +171,8 @@ def _renumber(scenes: list[ClipScene]) -> list[ClipScene]:
     return scenes
 
 
-def _fix_cast(cast: list[str], *, guests: int,
-              has_together: bool) -> list[str]:
+def _fix_cast(cast: list[str], *, guests: int, has_together: bool,
+              has_hero: bool = True, places: int = 0) -> list[str]:
     """Оставляет в составе сцены только существующих участников.
 
     Ссылка на несуществующего гостя («guest:5» при двух гостях) — брак: за
@@ -142,6 +182,8 @@ def _fix_cast(cast: list[str], *, guests: int,
         cast: состав сцены из ответа LLM.
         guests: фактическое число гостей.
         has_together: есть ли совместное фото.
+        has_hero: есть ли фото героя.
+        places: фактическое число фото мест.
 
     Returns:
         Отфильтрованный состав, не длиннее MAX_CAST_PER_SCENE.
@@ -151,7 +193,7 @@ def _fix_cast(cast: list[str], *, guests: int,
         if not isinstance(role, str):
             continue
         role = role.strip()
-        if role == "hero" and "hero" not in out:
+        if role == "hero" and has_hero and "hero" not in out:
             out.append(role)
         elif role == "together" and has_together:
             # Совместное фото идёт в кадр целиком: мешать его с портретами
@@ -160,11 +202,20 @@ def _fix_cast(cast: list[str], *, guests: int,
         elif re.fullmatch(r"guest:\d+", role):
             if int(role.split(":")[1]) < guests and role not in out:
                 out.append(role)
-    return out[:MAX_CAST_PER_SCENE]
+        elif re.fullmatch(r"place:\d+", role):
+            # Место не человек: в лимит MAX_CAST_PER_SCENE (он про лица) не
+            # входит, но и ссылка на несуществующее фото — тот же брак.
+            if int(role.split(":")[1]) < places and role not in out:
+                out.append(role)
+    faces = [r for r in out if not r.startswith("place:")]
+    spots = [r for r in out if r.startswith("place:")]
+    # Одно место на сцену: два разных вида в одном кадре собрать нечем.
+    return faces[:MAX_CAST_PER_SCENE] + spots[:1]
 
 
 def _parse(raw: str, *, guests: int, has_together: bool,
-           want: int | None = None) -> list[ClipScene]:
+           want: int | None = None, has_hero: bool = True,
+           places: int = 0) -> list[ClipScene]:
     """Разбирает ответ LLM в сцены, отбраковывая всё сомнительное.
 
     Args:
@@ -198,7 +249,8 @@ def _parse(raw: str, *, guests: int, has_together: bool,
         if not prompt:
             continue
         cast = _fix_cast(item.get("cast") or [], guests=guests,
-                         has_together=has_together)
+                         has_together=has_together, has_hero=has_hero,
+                         places=places)
         if not cast:
             # Сцена без единого узнаваемого участника — не поздравление.
             cast = ["hero"]
@@ -247,7 +299,8 @@ def _parse(raw: str, *, guests: int, has_together: bool,
 
 
 def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
-                  has_together: bool, scenes: int) -> str:
+                  has_together: bool, scenes: int, has_hero: bool = True,
+                  places: int = 0) -> str:
     """Собирает промпт раскадровки для LLM.
 
     Args:
@@ -257,35 +310,58 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
         guests: число гостей.
         has_together: есть ли совместное фото.
         scenes: сколько сцен просить.
+        has_hero: есть ли фото героя (False — песня без героев).
+        places: число фото мест.
 
     Returns:
         Готовый user-промпт.
     """
-    cast_lines = ['"hero" — главный герой']
+    cast_lines = []
+    if has_hero:
+        cast_lines.append('"hero" — главный герой')
     for i in range(guests):
         cast_lines.append(f'"guest:{i}" — гость №{i + 1}')
     if has_together:
         cast_lines.append('"together" — совместное фото участников; сцена с '
                           'ним идёт ОДНА и только с ним')
+    for i in range(places):
+        cast_lines.append(
+            f'"place:{i}" — МЕСТО №{i + 1} (вид, стоянка, дорога) — там нет '
+            f'людей; сцена может состоять из одного места, а может быть '
+            f'человеком НА ФОНЕ этого места')
 
+    # Клип без людей — законный режим («Что у тебя на душе»): песня о
+    # настроении, городе или природе героев не имеет вовсе. Слово
+    # «поздравление» там всё ломает: модель начинает сочинять праздник,
+    # которого в песне нет.
+    role = ("режиссёр клипа-поздравления" if has_hero
+            else "режиссёр музыкального клипа")
+    arc = (" поздравления: от подготовки к кульминации и тёплому финалу"
+           if has_hero else ": от завязки к кульминации и финалу")
+    hero_rule = ("- герой обязан быть минимум в половине сцен;\n" if has_hero
+                 else "- в клипе нет людей-героев: веди его местами, природой "
+                      "и предметами из текста песни;\n")
+    place_rule = ("- место можно снять и без людей, и как фон для человека — "
+                  "выбирай по смыслу строки;\n" if places else "")
+    cast_block = "\n".join(cast_lines)
     return (
-        f"Ты — режиссёр клипа-поздравления. Повод: {event}. "
+        f"Ты — {role}. Повод: {event}. "
         f"Песня «{title}»:\n\n{lyrics}\n\n"
         f"Разложи песню на {scenes} СМЫСЛОВЫХ сцен по 15 секунд — это "
         f"драматургия события, а не иллюстрация каждой строки. Сцены должны "
-        f"складываться в связный сюжет поздравления: от подготовки к "
-        f"кульминации и тёплому финалу.\n\n"
+        f"складываться в связный сюжет{arc}.\n\n"
         f"Веди сюжет песни: каждая сцена продолжает ту историю, о которой "
         f"поётся в тексте выше — её образы, время года, места и чувства. "
         f"Снимай кинематографично: продуманный свет, глубина кадра, "
         f"осмысленная крупность плана, живое действие в кадре.\n\n"
-        f"Участники (гостей — {guests}):\n" + "\n".join(cast_lines) + "\n\n"
+        f"Участники (гостей — {guests}):\n{cast_block}\n\n"
         f"Правила:\n"
         f"- в кадре не больше {MAX_CAST_PER_SCENE} человек: чем больше людей, "
         f"тем хуже видно каждое лицо;\n"
         f"- предпочитай средний и крупный план общему — лица должны быть "
         f"хорошо видны;\n"
-        f"- герой обязан быть минимум в половине сцен;\n"
+        f"{hero_rule}"
+        f"{place_rule}"
         f"- сцены НЕ должны повторять друг друга: разные места, время суток "
         f"и действия, иначе клип выглядит одним кадром на всю песню;\n"
         f"- prompt_ru — описание того, что ВИДНО в кадре (люди, действие, "
@@ -298,7 +374,8 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
 
 async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
                                 guests: int, has_together: bool,
-                                router, scenes: int | None = None
+                                router, scenes: int | None = None,
+                                has_hero: bool = True, places: int = 0
                                 ) -> list[ClipScene]:
     """Раскладывает песню на 6-8 смысловых сцен через LLM.
 
@@ -313,17 +390,23 @@ async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
         has_together: есть ли совместное фото.
         router: LLM-роутер фабрики (метод `acomplete`).
         scenes: желаемое число сцен; None — середина допустимого диапазона.
+        has_hero: есть ли фото героя (False — песня без героев, режиссура
+            ведётся местами и образами текста, а не поздравлением).
+        places: число фото мест.
 
     Returns:
         6-8 сцен с проверенным составом участников.
     """
     want = scenes or (cfg.CLIP_SCENES_MIN + cfg.CLIP_SCENES_MAX) // 2
     prompt = _build_prompt(lyrics, event=event, title=title, guests=guests,
-                           has_together=has_together, scenes=want)
+                           has_together=has_together, scenes=want,
+                           has_hero=has_hero, places=places)
     try:
         raw = await router.acomplete(
             prompt=prompt,
-            system_prompt="Ты — режиссёр коротких клипов-поздравлений.",
+            system_prompt=("Ты — режиссёр коротких клипов-поздравлений."
+                           if has_hero else
+                           "Ты — режиссёр коротких музыкальных клипов."),
             task_type="content", max_tokens=2000)
     except Exception as exc:
         # Любой сбой роутера, не только сетевой: раскадровка — не тот шаг,
@@ -332,8 +415,9 @@ async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
         raw = ""
 
     parsed = _parse(raw or "", guests=guests, has_together=has_together,
-                    want=want)
+                    want=want, has_hero=has_hero, places=places)
     if parsed:
         logger.info("clip storyboard: {} сцен от LLM", len(parsed))
         return parsed
-    return fallback_storyboard(guests=guests, has_together=has_together)
+    return fallback_storyboard(guests=guests, has_together=has_together,
+                               has_hero=has_hero, places=places)

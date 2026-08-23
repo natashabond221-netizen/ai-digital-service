@@ -125,13 +125,18 @@ test("галка согласия по-прежнему обязательна",
   expect(screen.getByRole("button", { name: /сделать клип/i })).toBeEnabled();
 });
 
-test("поля фото снимают камерой телефона", () => {
+test("поля фото дают выбрать снимок из галереи", () => {
+  // Раньше здесь стоял `capture` — он заставлял телефон открывать
+  // ФРОНТАЛЬНУЮ камеру сразу и не давал дойти до галереи (жалоба Михаила
+  // 23.08). Готовое фото — основной сценарий: клип делают дома по снимкам
+  // из отпуска, а не снимая гостей на месте. Селфи-камерой к тому же
+  // нельзя снять человека напротив.
   render(<ClipScreen draftId="d1" />);
   fireEvent.click(screen.getByRole("button", { name: /добавить гостя/i }));
 
   for (const field of [screen.getByLabelText("Фото героя"),
                        ...screen.getAllByLabelText(/Фото гостя/)]) {
     expect(field).toHaveAttribute("accept", "image/*");
-    expect(field).toHaveAttribute("capture");
+    expect(field).not.toHaveAttribute("capture");
   }
 });

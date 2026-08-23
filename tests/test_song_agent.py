@@ -265,16 +265,56 @@ def test_song_lyrics_node_retry_prompt_names_bad_lines():
     assert "слог" in retry_prompt.lower()
 
 
-def test_song_lyrics_node_retries_only_once():
-    # Второй ответ тоже кривой — сдаёмся и отдаём что есть, третьего вызова нет.
+def test_song_lyrics_node_stops_when_retry_stops_helping():
+    # Второй ответ не лучше первого — смысла звать дальше нет, останавливаемся
+    # (раньше переспрос был ровно один; лимит METER_RETRIES не исчерпывается,
+    # если модель перестала улучшать размер — это экономит вызов и время).
     bad = "TITLE: T\n---\nкоротко\nа тут уже совершенно другая длина строки вышла"
     fake_router = AsyncMock()
-    fake_router.acomplete = AsyncMock(side_effect=[bad, bad])
+    fake_router.acomplete = AsyncMock(side_effect=[bad, bad, bad, bad])
     out = asyncio.run(song_lyrics_node(
         {"event": "e", "genre": "pop", "guests": [], "heroes": [{"name": "Аня"}]},
         router=fake_router))
     assert fake_router.acomplete.await_count == 2
     assert out["lyrics"]                  # текст всё равно отдан, не пустой
+
+
+def test_song_lyrics_node_retries_until_meter_holds():
+    """Переспрашивает НЕСКОЛЬКО раз, пока размер не сойдётся.
+
+    Проба 23.08 на живом Suno: у Claude 5 строк из 8 вне каркаса (до 14
+    слогов при норме 10). Одного переспроса не хватало, и такая строка
+    уезжала пользователю — движок утрамбовывает её в музыкальную фразу,
+    сдвигая ударения. Это и есть жалоба «поёт не с тем ударением».
+    """
+    bad1 = ("TITLE: T\n---\nкоротко\nещё короче\n"
+            "а тут уже совершенно другая длина строки вышла")
+    bad2 = "TITLE: T\n---\nкоротко\n" + "ла" * 10   # стало на строку лучше
+    fake_router = AsyncMock()
+    fake_router.acomplete = AsyncMock(side_effect=[bad1, bad2, _ok_lyrics("pop")])
+    out = asyncio.run(song_lyrics_node(
+        {"event": "e", "genre": "pop", "guests": [], "heroes": [{"name": "Аня"}]},
+        router=fake_router))
+
+    assert fake_router.acomplete.await_count == 3   # 1 генерация + 2 переспроса
+    assert "ла" in out["lyrics"]
+
+
+def test_song_lyrics_node_keeps_best_when_retry_worsens():
+    """Ухудшивший переспрос НЕ затирает лучший текст.
+
+    Модель вправе ответить хуже предыдущего; отдать надо тот вариант, где
+    строк вне размера меньше, а не последний по времени.
+    """
+    good = "TITLE: T\n---\n" + "\n".join(["ла" * 10] * 3) + "\nкоротко"
+    worse = "TITLE: T\n---\nкоротко\nещё\nсовсем никуда не годная по длине строка"
+    fake_router = AsyncMock()
+    fake_router.acomplete = AsyncMock(side_effect=[good, worse, worse])
+    out = asyncio.run(song_lyrics_node(
+        {"event": "e", "genre": "pop", "guests": [], "heroes": [{"name": "Аня"}]},
+        router=fake_router))
+
+    assert "ла" in out["lyrics"], "отдан ухудшенный вариант вместо лучшего"
 
 
 def test_song_lyrics_node_keeps_title_from_first_answer():

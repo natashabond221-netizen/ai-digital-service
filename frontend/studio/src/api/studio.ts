@@ -85,7 +85,9 @@ export interface ClipStatus {
 /** Фото участника клипа: файл и его роль в сюжете. */
 export interface ClipPhotoUpload {
   file: File;
-  role: "hero" | "guest" | "together";
+  /** `place` — фото БЕЗ людей (вид, стоянка, дорога): в кадре сохраняется
+   *  узнаваемость обстановки, а не лицо. */
+  role: "hero" | "guest" | "together" | "place";
   ord: number;
 }
 

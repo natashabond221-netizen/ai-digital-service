@@ -14,18 +14,33 @@ const STAGE_ORDER = ["queued", "storyboard", "frames", "video", "assembly", "del
 // Потолок держится и на бэке (CLIP_MAX_GUESTS): каждое лишнее лицо в кадре
 // seedream отрабатывает хуже, и каждая сцена — живые деньги.
 const MAX_GUESTS = 3;
+// Столько же, сколько гостей (CLIP_MAX_PLACES на бэке): сцен в клипе 6-8,
+// при трёх местах каждое попадёт в кадр дважды.
+const MAX_PLACES = 3;
 
 /**
  * Экран клипа: форма запуска, прогресс по SSE, ссылка на готовый файл.
  *
  * Живёт под готовой песней — клип строится из её текста и трека.
  */
-export default function ClipScreen({ draftId }: { draftId: string }) {
+export default function ClipScreen(
+  { draftId, event = "" }: { draftId: string; event?: string },
+) {
+  // Песня «Что у тебя на душе» героев не имеет вовсе — мастер песни для неё
+  // пропускает экраны героев и гостей, взять фото людей неоткуда. Клип к ней
+  // строится из мест: видов, стоянок, дорог. Режим определяется поводом, как
+  // и на бэкенде (`_needs_hero`), — второй источник правды нам не нужен.
+  const freeform = event.includes("💜") || event.includes("на душе");
+  // Одна подпись на видимый текст и на aria-label: разойдись они — поле
+  // не найдёт ни скринридер, ни тест по видимой надписи.
+  const heroLabel = freeform ? "Фото человека (необязательно)" : "Фото героя";
   const [photo, setPhoto] = useState<File | null>(null);
   // Пустой слот гостя допустим: человек жмёт «добавить», потом выбирает файл.
   // Пустые отсеиваются при отправке, а не мешают заполнять форму.
   const [guests, setGuests] = useState<(File | null)[]>([]);
   const [together, setTogether] = useState<File | null>(null);
+  // Места — как гости: пустой слот допустим, отсеивается при отправке.
+  const [places, setPlaces] = useState<(File | null)[]>([]);
   const [consent, setConsent] = useState(false);
   const [contact, setContact] = useState("");
   const [invite, setInvite] = useState("");
@@ -42,15 +57,16 @@ export default function ClipScreen({ draftId }: { draftId: string }) {
 
   /** Собирает фото с ролями в том порядке, в каком их ждёт бэк. */
   function collectPhotos(): studioApi.ClipPhotoUpload[] {
-    const out: studioApi.ClipPhotoUpload[] = [
-      { file: photo!, role: "hero", ord: 0 },
-    ];
+    const out: studioApi.ClipPhotoUpload[] = [];
+    if (photo) out.push({ file: photo, role: "hero", ord: 0 });
     // ord считается по ФАКТИЧЕСКИ выбранным фото: если гость добавлен, но
     // файл не выбран, нумерация не должна разрываться — раскадровка
     // ссылается на гостей по порядковому номеру.
     guests.filter((g): g is File => g !== null)
       .forEach((file, i) => out.push({ file, role: "guest", ord: i }));
     if (together) out.push({ file: together, role: "together", ord: 0 });
+    places.filter((p): p is File => p !== null)
+      .forEach((file, i) => out.push({ file, role: "place", ord: i }));
     return out;
   }
 
@@ -126,10 +142,12 @@ export default function ClipScreen({ draftId }: { draftId: string }) {
       </p>
 
       <div className="space-y-1">
-        <span className="text-sm">Фото героя</span>
-        {/* capture="user" — телефон открывает камеру сразу, без похода в
-            галерею: сценарий «снимаем гостей прямо на празднике». */}
-        <Input type="file" accept="image/*" capture="user" aria-label="Фото героя"
+        <span className="text-sm">{heroLabel}</span>
+        {/* Без capture: атрибут заставлял телефон открывать ФРОНТАЛЬНУЮ
+            камеру сразу и не давал выбрать снимок из галереи — жалоба
+            Михаила 23.08. Готовое фото из галереи здесь основной сценарий,
+            а селфи-камерой гостя напротив снять и вовсе нельзя. */}
+        <Input type="file" accept="image/*" aria-label={heroLabel}
                onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
       </div>
 
@@ -137,7 +155,7 @@ export default function ClipScreen({ draftId }: { draftId: string }) {
         <div className="space-y-1" key={i}>
           <span className="text-sm">Фото гостя {i + 1}</span>
           <div className="flex gap-2 items-center">
-            <Input type="file" accept="image/*" capture="user"
+            <Input type="file" accept="image/*"
                    aria-label={`Фото гостя ${i + 1}`}
                    onChange={(e) => setGuests(
                      guests.map((x, j) => j === i ? (e.target.files?.[0] ?? null) : x))} />
@@ -158,13 +176,40 @@ export default function ClipScreen({ draftId }: { draftId: string }) {
 
       <div className="space-y-1">
         <span className="text-sm">Совместное фото (необязательно)</span>
-        <Input type="file" accept="image/*" capture="user"
+        <Input type="file" accept="image/*"
                aria-label="Совместное фото"
                onChange={(e) => setTogether(e.target.files?.[0] ?? null)} />
         <p className="text-muted text-xs">
           Если есть общее фото — оно попадёт в клип как есть, лица не перерисуются.
         </p>
       </div>
+
+      {places.map((_, i) => (
+        <div className="space-y-1" key={`place-${i}`}>
+          <span className="text-sm">Фото места {i + 1}</span>
+          <div className="flex gap-2 items-center">
+            <Input type="file" accept="image/*"
+                   aria-label={`Фото места ${i + 1}`}
+                   onChange={(e) => setPlaces(
+                     places.map((x, j) => j === i ? (e.target.files?.[0] ?? null) : x))} />
+            <Button type="button" aria-label={`Убрать место ${i + 1}`}
+                    onClick={() => setPlaces(places.filter((_, j) => j !== i))}>
+              ✕
+            </Button>
+          </div>
+        </div>
+      ))}
+
+      {places.length < MAX_PLACES && (
+        <Button type="button" className="w-full"
+                onClick={() => setPlaces([...places, null])}>
+          + Добавить место
+        </Button>
+      )}
+      <p className="text-muted text-xs">
+        Место — фото без людей: вид, стоянка, дорога. Попадёт в клип как
+        обстановка сцены; человека можно снять на его фоне.
+      </p>
 
       <div className="space-y-1">
         <span className="text-sm">Куда прислать ссылку</span>
@@ -191,7 +236,8 @@ export default function ClipScreen({ draftId }: { draftId: string }) {
       {error && <p className="text-red-300 text-sm">{error}</p>}
 
       <Button className="w-full" onClick={start}
-              disabled={!photo || !consent || !contact.trim()}>
+              disabled={(freeform ? collectPhotos().length === 0 : !photo)
+                        || !consent || !contact.trim()}>
         🎬 Сделать клип
       </Button>
     </div>

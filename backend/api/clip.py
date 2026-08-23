@@ -29,6 +29,13 @@ router = APIRouter(prefix="/clip", tags=["clip"])
 UPLOAD_DIR = cfg.MEDIA_DIR / "clip" / "upload"
 DAILY_LIMIT = int(os.environ.get("CLIP_DAILY_LIMIT", "5"))
 
+# Приметы «свободного» повода — песни без героев («Что у тебя на душе»).
+# Сверяемся по подписи плитки с фронта (`EventScreen.tsx`), а не по id: до
+# клипа доезжает именно подпись, id в черновик не пишется. Держим и эмодзи,
+# и слово: подпись правят в UI чаще, чем думают, а совпадения хватает по
+# любой из двух примет.
+FREEFORM_EVENT_MARKS = ("💜", "на душе")
+
 
 def _check_invite(invite: str) -> None:
     """Пускает только по коду доступа, если код задан.
@@ -90,7 +97,29 @@ def _uuid_or_404(value: str, what: str) -> uuid.UUID:
         raise HTTPException(status_code=404, detail=what)
 
 
-def _parse_roles(raw: str, count: int) -> list[tuple[str, int]]:
+def _needs_hero(event: str) -> bool:
+    """Обязательно ли фото героя для этого повода.
+
+    Клип-поздравление без героя бессмыслен — поздравлять некого. А песня «Что
+    у тебя на душе» пишется про настроение, город или природу и героев не
+    имеет вовсе: мастер песни для неё пропускает экраны героев и гостей
+    (`SongWizardContext.routeFor`), так что фото людей взять просто неоткуда.
+    Требовать героя там — значит запретить клип к целому режиму продукта.
+
+    Режим определяется поводом, а не отдельным флагом: повод уже едет в клип
+    и уже хранится в черновике, лишнее поле было бы вторым источником правды.
+
+    Args:
+        event: повод из черновика песни (подпись плитки экрана «Событие»).
+
+    Returns:
+        True — фото героя обязательно (поздравление).
+    """
+    return not any(mark in event for mark in FREEFORM_EVENT_MARKS)
+
+
+def _parse_roles(raw: str, count: int, *, needs_hero: bool = True,
+                 ) -> list[tuple[str, int]]:
     """Разбирает JSON-описание ролей и проверяет состав участников.
 
     Проверяется ДО записи файлов на диск: отказ не должен оставлять после
@@ -142,12 +171,16 @@ def _parse_roles(raw: str, count: int) -> list[tuple[str, int]]:
             detail="Каждый участник должен быть указан один раз")
 
     heroes = sum(1 for r, _ in roles if r == "hero")
-    if heroes == 0:
+    if heroes == 0 and needs_hero:
         raise HTTPException(status_code=400,
                             detail="Нужно фото героя — клип поздравляет его")
     if heroes > 1:
         raise HTTPException(status_code=400,
                             detail="Герой в клипе один: оставьте одно фото героя")
+    if sum(1 for r, _ in roles if r == "place") > cfg.CLIP_MAX_PLACES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Фото мест не больше {cfg.CLIP_MAX_PLACES}")
     if sum(1 for r, _ in roles if r == "guest") > cfg.CLIP_MAX_GUESTS:
         raise HTTPException(
             status_code=400,
@@ -210,7 +243,8 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
     _check_invite(invite)
     _check_rate(db)
     did = _uuid_or_404(draft_id, "Черновик не найден")
-    if db.get(SongDraft, did) is None:
+    draft = db.get(SongDraft, did)
+    if draft is None:
         raise HTTPException(status_code=404, detail="Черновик не найден")
     if consent.strip().lower() != "true":
         raise HTTPException(
@@ -223,9 +257,11 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
         raise HTTPException(
             status_code=400,
             detail=f"Фото не больше {cfg.CLIP_MAX_PHOTOS}: герой, "
-                   f"до {cfg.CLIP_MAX_GUESTS} гостей и одно совместное")
+                   f"до {cfg.CLIP_MAX_GUESTS} гостей, одно совместное и "
+                   f"до {cfg.CLIP_MAX_PLACES} мест")
 
-    parsed_roles = _parse_roles(roles, len(photos))
+    parsed_roles = _parse_roles(roles, len(photos),
+                                needs_hero=_needs_hero(draft.event or ""))
 
     # КАЖДОЕ фото проверяется по содержимому, и всё — ДО записи на диск:
     # одно битое фото роняет запрос целиком, не оставляя мусора и не

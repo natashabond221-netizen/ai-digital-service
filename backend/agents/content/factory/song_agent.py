@@ -9,6 +9,14 @@ from backend.agents.content.factory.song_meter import (
     METER_TOLERANCE, meter_for, off_meter_lines, scan_lyrics)
 from backend.agents.content.factory.song_prompts import build_song_prompt
 
+# Сколько раз просить переписать выбившиеся строки. Один заход мало: проба
+# 23.08 на живом Suno — у Claude 5 строк из 8 вне каркаса (до 14 слогов при
+# норме 10), и такую строку движок утрамбовывает в музыкальную фразу, сдвигая
+# ударения. На слух это и есть жалоба «поёт не с тем ударением»: причина не в
+# ударении, а в длине строки. Цикл прерывается сам, как только размер сошёлся
+# или очередной переспрос перестал улучшать.
+METER_RETRIES = 3
+
 _STRUCTURAL = re.compile(
     r"^\s*(\[.*\]|куплет|припев|verse|chorus|intro|outro|bridge)", re.I)
 
@@ -139,25 +147,38 @@ async def song_lyrics_node(payload: dict, *, router) -> dict:
     # Ритм — то, из-за чего текст звучит «суховато». Меряем результат и один
     # раз просим переписать выбившиеся строки. Ровно один переспрос: второй
     # почти не улучшает размер, а стоит ещё ~60с и вызова LLM.
-    bad = find_off_meter(lyrics, genre)
-    if bad:
-        logger.info("song_agent: {} строк(и) не в размере, переспрашиваю", len(bad))
+    # Лучший вариант держим отдельно: переспрос может УХУДШИТЬ размер, и
+    # тогда отдать надо предыдущий текст, а не последний.
+    best_lyrics, best_bad = lyrics, find_off_meter(lyrics, genre)
+
+    for attempt in range(1, METER_RETRIES + 1):
+        if not best_bad:
+            break
+        logger.info("song_agent: {} строк(и) не в размере, переспрос {}/{}",
+                    len(best_bad), attempt, METER_RETRIES)
         retry = await router.acomplete(
-            prompt=build_meter_retry_prompt(lyrics, genre, bad),
+            prompt=build_meter_retry_prompt(best_lyrics, genre, best_bad),
             system_prompt="Ты — профессиональный автор песен.",
             task_type="content", raise_on_exhausted=True, max_tokens=4000,
             timeout_s=90.0,
         )
         retry_title, retry_lyrics = _split_title(retry or "")
-        if retry_lyrics:
-            lyrics = retry_lyrics
-            # Название держим от первой попытки: переспрос про ритм, и модель
-            # часто отвечает голым текстом без строки TITLE.
-            title = title or retry_title
-            still_bad = find_off_meter(lyrics, genre)
-            if still_bad:
-                logger.info(
-                    "song_agent: после переспроса {} строк(и) вне размера — "
-                    "отдаю как есть", len(still_bad))
+        if not retry_lyrics:
+            break
+        # Название держим от первой попытки: переспрос про ритм, и модель
+        # часто отвечает голым текстом без строки TITLE.
+        title = title or retry_title
+        retry_bad = find_off_meter(retry_lyrics, genre)
+        if len(retry_bad) >= len(best_bad):
+            logger.info("song_agent: переспрос {} не улучшил размер "
+                        "({} против {}) — останавливаюсь",
+                        attempt, len(retry_bad), len(best_bad))
+            break
+        best_lyrics, best_bad = retry_lyrics, retry_bad
 
-    return {"lyrics": lyrics, "title": title}
+    if best_bad:
+        logger.warning("song_agent: {} строк(и) вне размера после {} "
+                       "переспросов — отдаю лучшее из полученного",
+                       len(best_bad), METER_RETRIES)
+
+    return {"lyrics": best_lyrics, "title": title}
