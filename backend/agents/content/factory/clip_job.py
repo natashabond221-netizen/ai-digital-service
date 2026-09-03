@@ -99,6 +99,7 @@ def _drop_photos(session_factory, jid: _uuid.UUID,
 
 def create_clip_job(draft_id: str, *, contact: str, contact_kind: str,
                     photos: list[tuple[str, str, int]],
+                    subscriber_id: str | None = None,
                     session_factory=get_session) -> str:
     """Создаёт запись задачи в статусе running с фото всех участников.
 
@@ -109,6 +110,7 @@ def create_clip_job(draft_id: str, *, contact: str, contact_kind: str,
         photos: список `(путь, роль, порядок)`; роль — hero/guest/together.
             Оригиналы не изменяются — в задачу ложатся копии внутри папки
             прогона.
+        subscriber_id: чья квота расходуется; None — вход по общему коду.
         session_factory: фабрика сессий (подменяется в тестах).
 
     Returns:
@@ -121,6 +123,8 @@ def create_clip_job(draft_id: str, *, contact: str, contact_kind: str,
         s.add(ClipJob(id=jid, status="running", stage="queued",
                       draft_id=_uuid.UUID(draft_id), contact=contact,
                       contact_kind=contact_kind,
+                      subscriber_id=(_uuid.UUID(subscriber_id)
+                                     if subscriber_id else None),
                       consent_at=datetime.now(timezone.utc)))
         s.add_all([ClipPhoto(job_id=jid, path=p, role=role, ord=ord_)
                    for p, role, ord_ in copies])

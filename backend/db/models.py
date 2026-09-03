@@ -851,6 +851,65 @@ class ContentScript(Base):
         String(32), nullable=False, server_default="wan-2.6")
 
 
+class Subscriber(Base):
+    """Подписчик Studio — персональный код доступа с личной квотой.
+
+    Полноценной авторизации в проекте нет: ни `users`, ни сессий, вход в
+    Studio закрыт basic-auth, а клип — общим инвайт-кодом. Пока лимит был
+    ОДИН НА ВЕСЬ СЕРВИС, любой пришедший тратил чужую квоту: пять клипов
+    в сутки на всех означало, что один тамада в субботу оставлял остальных
+    без генераций. Тарифы (docs/product/CLAUDE_CODE_HANDOFF.md, раздел 5)
+    без учёта на человека не существуют.
+
+    Код доступа здесь — и есть личность: одна строка = один подписчик =
+    одна квота. Коды выдаются вручную, ровно как обещает лендинг («после
+    регистрации активируем доступ вручную»), поэтому регистрация, пароли
+    и восстановление доступа не нужны. Когда появится настоящая авторизация,
+    эта таблица станет её основой: добавятся поля входа, а связи
+    `clip_jobs.subscriber_id` и `song_drafts.subscriber_id` останутся.
+
+    Расход НЕ хранится счётчиком в колонке: он считается запросом по
+    `clip_jobs`/`song_drafts` за текущий период. Счётчик рано или поздно
+    разъезжается с фактом (упавшая задача, откат, ручная правка в БД), а
+    пересчёт по фактическим записям врать не умеет.
+    """
+
+    __tablename__ = "subscribers"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        default=uuid.uuid4, server_default=func.gen_random_uuid())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # Код чувствителен к регистру и пробелам — нормализуется при сверке.
+    invite_code: Mapped[str] = mapped_column(String(64), nullable=False,
+                                             unique=True, index=True)
+    # Человеческое имя: кому выдан код. Нужно, чтобы понимать, кого
+    # отключать и кому продлевать; в API наружу не отдаётся.
+    name: Mapped[str] = mapped_column(String(128), nullable=False,
+                                      server_default="")
+    tariff: Mapped[str] = mapped_column(String(16), nullable=False,
+                                        server_default="start")
+    # Лимиты в ШТУКАХ за период. Держим на подписчике, а не берём из
+    # константы тарифа: цена ошибки — деньги, а разовые исключения
+    # («докупил два клипа») должны решаться правкой строки, не кода.
+    clips_limit: Mapped[int] = mapped_column(Integer, nullable=False,
+                                             server_default="0")
+    songs_limit: Mapped[int] = mapped_column(Integer, nullable=False,
+                                             server_default="0")
+    # Начало отсчёта периода. Квота обновляется через месяц ОТ ЭТОЙ ДАТЫ,
+    # а не 1-го числа: иначе купивший 28-го получает месячную квоту на два
+    # дня и сразу следующую.
+    activated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # Конец подписки. NULL — бессрочно (для своих и тестовых кодов).
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False,
+                                            server_default=text("true"))
+    note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+
+
 class SongDraft(Base):
     """Черновик песни Studio — источник истины для дашборда клипа."""
 
@@ -883,6 +942,11 @@ class SongDraft(Base):
     special: Mapped[str | None] = mapped_column(Text)           # ветка «души»: что особенного
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default="draft")
+    # Кто заказал. NULL — записи, созданные до ввода подписчиков, и общий
+    # код доступа: их квота не считается, они живут под глобальным потолком.
+    subscriber_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subscribers.id", ondelete="SET NULL"),
+        nullable=True, index=True)
 
 
 class SongJob(Base):
@@ -951,6 +1015,10 @@ class ClipJob(Base):
                                               server_default="0")
     scenes_done: Mapped[int] = mapped_column(Integer, nullable=False,
                                              server_default="0")
+    # Кто заказал — по нему считается личная квота клипов за период.
+    subscriber_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subscribers.id", ondelete="SET NULL"),
+        nullable=True, index=True)
 
     __table_args__ = (
         # Одна ЖИВАЯ задача на черновик — защита от двойной оплаты.
