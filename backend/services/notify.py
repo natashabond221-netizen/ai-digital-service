@@ -11,9 +11,24 @@ from backend.channels.base import ChannelRecipient
 from backend.channels.email_unisender import EmailUnisenderChannel
 
 
+def studio_bot_token() -> str | None:
+    """Токен бота, которым пишем КЛИЕНТУ.
+
+    Бот Студии (@Tamstdi_bot) отделён от бота служебных алертов: аудитории
+    разные, и клиент не должен получать сообщения из админского бота. Если
+    отдельный токен не задан — падаем на алертовый, чтобы доставка works
+    как раньше, а не отваливалась молча.
+
+    Returns:
+        Токен или None, если не настроен ни один.
+    """
+    return settings.studio_telegram_bot_token or settings.alerts_telegram_bot_token
+
+
 async def send_telegram_message(
     chat_id: str | int, message: str,
     *, buttons: list[list[dict]] | None = None,
+    token: str | None = None,
 ) -> bool:
     """Шлёт сообщение в КОНКРЕТНЫЙ чат. False если не настроен/упал.
 
@@ -27,18 +42,20 @@ async def send_telegram_message(
         message: текст сообщения.
         buttons: необязательная клавиатура — список рядов кнопок вида
             `{"text": ..., "url": ...}`.
+        token: бот, от имени которого пишем. По умолчанию — бот Студии.
 
     Returns:
         True если Telegram принял сообщение.
     """
-    if not settings.alerts_telegram_bot_token:
+    bot = token or studio_bot_token()
+    if not bot:
         logger.info("Telegram-токен не настроен — сообщение только в лог: {}",
                     message[:80])
         return False
     # base — settings.telegram_base_url: прямой api.telegram.org или
     # Cloudflare-Worker-прокси (на VPS Telegram режется ТСПУ). См. settings.py.
     base = settings.telegram_base_url.rstrip("/")
-    url = f"{base}/bot{settings.alerts_telegram_bot_token}/sendMessage"
+    url = f"{base}/bot{bot}/sendMessage"
     payload: dict = {
         "chat_id": chat_id,
         "text": message,
@@ -67,7 +84,9 @@ async def send_telegram_alert(message: str) -> bool:
     if not (settings.alerts_telegram_bot_token and settings.alerts_telegram_chat_id):
         logger.info("Telegram-токены не настроены — алерт только в лог: {}", message[:80])
         return False
-    return await send_telegram_message(settings.alerts_telegram_chat_id, message)
+    return await send_telegram_message(
+        settings.alerts_telegram_chat_id, message,
+        token=settings.alerts_telegram_bot_token)
 
 
 async def notify_operator(subject: str, body: str) -> None:

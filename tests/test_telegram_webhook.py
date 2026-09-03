@@ -180,3 +180,51 @@ def test_non_start_message_ignored(client):
         r = _hook(client, "привет")
     assert r.status_code == 200
     spy.assert_not_awaited()
+
+
+def test_studio_bot_used_for_customer_not_alert_bot(monkeypatch):
+    """Клиенту пишем ботом СТУДИИ, а алерт админу — старым ботом.
+
+    Клиентов и служебные алерты нельзя вести одним ботом: аудитории разные,
+    и клиент не должен видеть внутреннюю кухню.
+    """
+    from backend.core.settings import settings
+    from backend.services import notify
+
+    monkeypatch.setattr(settings, "studio_telegram_bot_token", "STUDIO")
+    monkeypatch.setattr(settings, "alerts_telegram_bot_token", "ALERTS")
+    monkeypatch.setattr(settings, "alerts_telegram_chat_id", "1")
+    monkeypatch.setattr(settings, "telegram_base_url", "https://tg.test")
+
+    seen = []
+
+    class _Resp:
+        status_code = 200
+        text = "{}"
+
+    class _Client:
+        def __init__(self, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, url, json=None):
+            seen.append(url)
+            return _Resp()
+
+    monkeypatch.setattr(notify.httpx, "AsyncClient", _Client)
+
+    import asyncio
+    asyncio.run(notify.send_telegram_message(555, "клиенту"))
+    asyncio.run(notify.send_telegram_alert("админу"))
+
+    assert "/botSTUDIO/" in seen[0], "клиенту написал не студийный бот"
+    assert "/botALERTS/" in seen[1], "алерт ушёл не с бота алертов"
+
+
+def test_studio_token_falls_back_to_alerts(monkeypatch):
+    """Отдельного токена нет — доставка не отваливается, идёт старым ботом."""
+    from backend.core.settings import settings
+    from backend.services.notify import studio_bot_token
+
+    monkeypatch.setattr(settings, "studio_telegram_bot_token", None)
+    monkeypatch.setattr(settings, "alerts_telegram_bot_token", "ALERTS")
+    assert studio_bot_token() == "ALERTS"
