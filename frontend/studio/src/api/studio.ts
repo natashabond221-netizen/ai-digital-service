@@ -120,7 +120,7 @@ export interface ClipPhotoUpload {
  */
 export async function startClip(draftId: string, opts: {
   photos: ClipPhotoUpload[]; contact: string; contactKind: string; invite?: string;
-}): Promise<{ job_id: string }> {
+}): Promise<{ job_id: string; tg_deeplink?: string | null }> {
   const fd = new FormData();
   for (const p of opts.photos) fd.append("photos", p.file);
   fd.append("roles", JSON.stringify(
@@ -134,7 +134,7 @@ export async function startClip(draftId: string, opts: {
     const detail = await r.json().catch(() => ({}));
     throw new ApiError(r.status, (detail as { detail?: string }).detail ?? `HTTP ${r.status}`);
   }
-  return r.json() as Promise<{ job_id: string }>;
+  return r.json() as Promise<{ job_id: string; tg_deeplink?: string | null }>;
 }
 
 export async function getClip(jobId: string): Promise<ClipStatus> {

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory.clip_job import create_clip_job, run_clip_job
 from backend.core import clip_signing
+from backend.core.settings import settings
 from backend.core.image_validation import (EXT_BY_FORMAT, PhotoRejected,
                                            validate_photo)
 from backend.db import session as _session_module
@@ -191,6 +192,23 @@ def _parse_roles(raw: str, count: int, *, needs_hero: bool = True,
     return roles
 
 
+def _tg_deeplink(job_id: str) -> str | None:
+    """Ссылка «Получить клип в Telegram» или None, если бот не настроен.
+
+    Нажатие открывает бота и шлёт ему `/start <job_id>` — только так мы
+    узнаём chat_id заказчика: адресовать сообщение по @username Telegram
+    не позволяет, а chat_id человек отдаёт, лишь написав боту первым.
+
+    Args:
+        job_id: идентификатор задачи сборки.
+
+    Returns:
+        URL вида `https://t.me/<бот>?start=<job_id>` либо None.
+    """
+    bot = settings.telegram_bot_username
+    return f"https://t.me/{bot.lstrip('@')}?start={job_id}" if bot else None
+
+
 def _live_job(db: Session, did: uuid.UUID) -> ClipJob | None:
     """Отдаёт живую или уже собранную задачу черновика, если она есть.
 
@@ -316,10 +334,10 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
             raise
         logger.warning("клип: гонка запуска черновика {} — отдаём задачу {}",
                        did, existing.id)
-        return {"job_id": str(existing.id)}
+        return {"job_id": str(existing.id), "tg_deeplink": _tg_deeplink(str(existing.id))}
 
     bg.add_task(run_clip_job, job_id, draft_id)
-    return {"job_id": job_id}
+    return {"job_id": job_id, "tg_deeplink": _tg_deeplink(job_id)}
 
 
 @router.get("/by-drafts")

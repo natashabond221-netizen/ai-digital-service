@@ -937,6 +937,11 @@ class ClipJob(Base):
     clip_path: Mapped[str | None] = mapped_column(String(512))
     contact: Mapped[str | None] = mapped_column(String(255))
     contact_kind: Mapped[str | None] = mapped_column(String(16))
+    # Чат заказчика в Telegram. Заполняется, когда человек нажал deep link
+    # `t.me/<бот>?start=<job_id>` и бот получил его chat_id: адресовать
+    # сообщение по @username Telegram не даёт, нужен именно chat_id, а
+    # отдать его может только сам человек, написав боту первым.
+    tg_chat_id: Mapped[str | None] = mapped_column(String(32))
     consent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True)
     # legacy: одно фото героя. Оставлено ради существующих записей прода;

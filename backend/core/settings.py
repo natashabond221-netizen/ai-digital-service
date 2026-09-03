@@ -200,6 +200,17 @@ class Settings(BaseSettings):
     # .env прописывается URL Cloudflare-Worker-прокси (deploy/cloudflare/
     # telegram-proxy-worker.js). Откат = убрать переменную из .env.
     telegram_base_url: str = "https://api.telegram.org"
+    # Секрет вебхука: задаётся при setWebhook, приходит в заголовке каждого
+    # апдейта. Без него `/telegram/webhook` отвечает 503 — принимать
+    # непроверенные апдейты нельзя, иначе чужой запрос с известным job_id
+    # выманит ссылку на клип.
+    telegram_webhook_secret: str | None = None
+    # Имя бота без @ — из него собирается deep link
+    # `t.me/<бот>?start=<job_id>`. Пусто — кнопка «Получить в Telegram» на
+    # форме не показывается (доставка остаётся почтой и «Мои клипы»).
+    telegram_bot_username: str | None = None
+    # Канал для кнопки подписки под готовым клипом. Пусто — кнопки нет.
+    telegram_channel_url: str | None = None
 
     # --- Sprint 4: email-канал и приём ответов ---
     # UniSender Go — провайдер исходящей массовой рассылки.

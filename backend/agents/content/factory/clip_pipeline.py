@@ -22,7 +22,8 @@ from backend.channels.email_unisender import get_email_channel
 from backend.channels.base import ChannelRecipient
 from backend.core import clip_signing
 from backend.core.settings import settings
-from backend.services.notify import send_telegram_alert as send_telegram
+from backend.services.notify import (send_telegram_alert as send_telegram,
+                                     send_telegram_message)
 
 from . import assembler as asm
 from . import media_config as cfg
@@ -850,6 +851,31 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
     return final
 
 
+def _tg_chat_of(job_id: str) -> str | None:
+    """Возвращает чат заказчика, если он нажимал deep link бота.
+
+    Отдельной функцией — чтобы `deliver_clip` не тащил сессию БД в свои
+    тесты: подменяется одной строкой.
+
+    Args:
+        job_id: идентификатор ClipJob.
+
+    Returns:
+        chat_id строкой или None, если чат неизвестен или запрос не удался.
+    """
+    import uuid
+
+    from backend.db.models import ClipJob
+    from backend.db.session import SessionLocal
+    try:
+        with SessionLocal() as db:
+            job = db.get(ClipJob, uuid.UUID(job_id))
+            return job.tg_chat_id if job else None
+    except Exception as exc:  # noqa: BLE001 — доставка важнее справки
+        logger.warning("clip {}: чат не прочитан ({})", job_id, exc)
+        return None
+
+
 async def deliver_clip(job_id: str, *, contact: str, kind: str) -> None:
     """Отправляет подписанную ссылку на клип в Telegram или почтой.
 
@@ -865,19 +891,26 @@ async def deliver_clip(job_id: str, *, contact: str, kind: str) -> None:
             await get_email_channel().send(
                 ChannelRecipient(email=contact), "Ваш клип готов", text)
             logger.info("clip {}: ссылка отправлена на {}", job_id, contact)
-        else:
-            # ⚠ Telegram-ветка НЕ пишет пользователю: `send_telegram` — это
-            # служебный алерт админу, `chat_id` берётся из настроек, а
-            # `contact` игнорируется. Иначе и нельзя: бот не может писать по
-            # @username, ему нужен chat_id, который человек отдаёт, только
-            # написав боту первым. Пока адресной доставки нет, шлём админу и
-            # честно говорим об этом в лог, а пользователь забирает клип из
-            # «Мои клипы» — там ссылка всегда свежая.
-            await send_telegram(f"{text}\nЗаказчик: {contact}")
-            logger.warning(
-                "clip {}: телеграм-ссылка ушла АДМИНУ, не пользователю {} — "
-                "адресной доставки нет, клип забирать из «Мои клипы»",
-                job_id, contact)
+            return
+
+        # Telegram: пишем ЗАКАЗЧИКУ, если он нажал deep link и бот узнал его
+        # chat_id. По @username адресовать нельзя — Telegram не позволяет.
+        chat_id = _tg_chat_of(job_id)
+        if chat_id:
+            buttons = None
+            if settings.telegram_channel_url:
+                buttons = [[{"text": "📣 Новости и продукты",
+                             "url": settings.telegram_channel_url}]]
+            await send_telegram_message(chat_id, text, buttons=buttons)
+            logger.info("clip {}: ссылка отправлена в чат {}", job_id, chat_id)
+            return
+
+        # Чата нет — заказчик не нажимал кнопку. Клип не теряем: он лежит в
+        # «Мои клипы», а админу шлём алерт, чтобы можно было передать руками.
+        await send_telegram(f"{text}\nЗаказчик: {contact} (чат неизвестен)")
+        logger.warning(
+            "clip {}: чат заказчика {} неизвестен — ссылка ушла админу, "
+            "клип забирать из «Мои клипы»", job_id, contact)
     except Exception as exc:
         # Клип уже собран и лежит на диске — провал доставки не должен
         # ронять задачу: ссылку пользователь заберёт из Studio.

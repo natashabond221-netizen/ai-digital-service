@@ -192,3 +192,51 @@ def test_deliver_failure_does_not_raise():
          patch.object(cp.clip_signing, "sign_clip_url",
                       new=lambda cid, **kw: f"/clip/{cid}/file?exp=1&sig=Z"):
         asyncio.run(cp.deliver_clip("job-1", contact="@m", kind="telegram"))
+
+
+def test_deliver_writes_to_customer_chat_when_known():
+    """Чат заказчика известен — пишем ЕМУ, а не админу.
+
+    Ради этого и делался deep link: `send_telegram_alert` всегда уходит в
+    служебный чат из настроек, и заказчик оставался без клипа.
+    """
+    sent, admin = {}, {}
+
+    async def fake_direct(chat_id, text, **kw):
+        sent.update(chat_id=chat_id, text=text)
+        return True
+
+    async def fake_admin(text, **kw):
+        admin["text"] = text
+        return True
+
+    with patch.object(cp, "send_telegram_message", new=fake_direct), \
+         patch.object(cp, "send_telegram", new=fake_admin), \
+         patch.object(cp, "_tg_chat_of", new=lambda jid: "777"), \
+         patch.object(cp.clip_signing, "sign_clip_url",
+                      new=lambda cid, **kw: f"/clip/{cid}/file?exp=1&sig=Z"):
+        asyncio.run(cp.deliver_clip("job-1", contact="@m", kind="telegram"))
+
+    assert sent["chat_id"] == "777"
+    assert "sig=Z" in sent["text"]
+    assert not admin, "при известном чате админа дёргать незачем"
+
+
+def test_deliver_falls_back_to_admin_without_chat():
+    """Чат неизвестен — клип не теряем: алерт админу с указанием заказчика."""
+    admin = {}
+
+    async def fake_admin(text, **kw):
+        admin["text"] = text
+        return True
+
+    with patch.object(cp, "send_telegram_message",
+                      new=AsyncMock(return_value=True)) as direct, \
+         patch.object(cp, "send_telegram", new=fake_admin), \
+         patch.object(cp, "_tg_chat_of", new=lambda jid: None), \
+         patch.object(cp.clip_signing, "sign_clip_url",
+                      new=lambda cid, **kw: f"/clip/{cid}/file?exp=1&sig=Z"):
+        asyncio.run(cp.deliver_clip("job-1", contact="@vasya", kind="telegram"))
+
+    direct.assert_not_awaited()
+    assert "@vasya" in admin["text"]

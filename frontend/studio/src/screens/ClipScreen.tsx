@@ -45,6 +45,7 @@ export default function ClipScreen(
   const [contact, setContact] = useState("");
   const [invite, setInvite] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
+  const [tgLink, setTgLink] = useState<string | null>(null);
   const [stage, setStage] = useState("queued");
   const [done, setDone] = useState<number | null>(null);
   const [total, setTotal] = useState<number | null>(null);
@@ -73,12 +74,13 @@ export default function ClipScreen(
   async function start() {
     setError(null);
     try {
-      const { job_id } = await studioApi.startClip(draftId, {
+      const { job_id, tg_deeplink } = await studioApi.startClip(draftId, {
         photos: collectPhotos(), contact,
         contactKind: contact.includes("@") && !contact.startsWith("@")
           ? "email" : "telegram", invite: invite || undefined,
       });
       setJobId(job_id);
+      setTgLink(tg_deeplink ?? null);
       closeRef.current = studioApi.streamClipEvents(job_id, async (e: ClipSseEvent) => {
         setStage(e.stage);
         setDone(e.scenes_done);
@@ -96,7 +98,7 @@ export default function ClipScreen(
 
   function retry() {
     closeRef.current?.();
-    setJobId(null); setFailed(false); setStage("queued");
+    setJobId(null); setTgLink(null); setFailed(false); setStage("queued");
     setDone(null); setTotal(null); setUrl(null);
   }
 
@@ -129,6 +131,14 @@ export default function ClipScreen(
         <p className="text-muted text-sm">
           Клип дольше песни — 10–20 минут. Можно закрыть, ссылка придёт на контакт.
         </p>
+        {/* Deep link — единственный способ узнать chat_id: по @username
+            Telegram писать не даёт. Кнопка стоит на экране ожидания, пока
+            человек всё равно ждёт: нажмёт — получит клип прямо в чат. */}
+        {tgLink && (
+          <a href={tgLink} target="_blank" rel="noreferrer" className="block">
+            <Button className="w-full">✈️ Получить клип в Telegram</Button>
+          </a>
+        )}
       </div>
     );
   }
