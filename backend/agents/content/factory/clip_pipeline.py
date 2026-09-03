@@ -276,20 +276,33 @@ def _cache_put(cache_dir: str | None, index: int, result: dict) -> None:
 # Цены выверены живыми прогонами (память clip-grok-probe-facts, KIE-кабинет):
 # кадр Qwen 2K ~8 кр., оживление Grok 15 с — 45 кр. Держим здесь, а не в
 # media_config: это стоимость СЦЕНЫ КЛИПА, у контент-фабрики свой расчёт.
-CREDITS_PER_FRAME = 8
-CREDITS_PER_VIDEO = 45
+CREDITS_PER_FRAME = 13
+CREDITS_PER_VIDEO = 68
+# Оценка обязана быть ПЕССИМИСТИЧНОЙ. Смысл ensure_budget — не пустить
+# прогон, которому не хватит денег: недособранный клип бесполезен целиком,
+# а деньги за него уже списаны. Ошибка «отказали зря» стоит одного
+# пополнения баланса, ошибка «пустили и не доехали» — всей суммы прогона.
+# Запас покрывает повтор упавшей сцены (retries=2 в render_scenes) и рост
+# цен у KIE между выкатами.
+COST_SAFETY_MARGIN = 1.15
 
 
 def scene_cost(scenes: int) -> int:
-    """Считает стоимость прогона в кредитах.
+    """Считает стоимость прогона в кредитах, с запасом на сбои.
+
+    Цены сверены с кабинетом KIE 2026-09-03 по живому прогону на 10 сцен:
+    `qwen3/pro-image-to-image` — 13 кр., `grok-imagine-video-1-5-preview`
+    (15 с, 9:16) — 67.5 кр. Прежние 8 и 45 остались с июльской выверки и
+    занижали смету в полтора раза: обещали 530 кр., списалось 791.
 
     Args:
         scenes: число сцен раскадровки.
 
     Returns:
-        Ожидаемый расход в кредитах.
+        Ожидаемый расход в кредитах, округлённый вверх.
     """
-    return scenes * (CREDITS_PER_FRAME + CREDITS_PER_VIDEO)
+    raw = scenes * (CREDITS_PER_FRAME + CREDITS_PER_VIDEO)
+    return math.ceil(raw * COST_SAFETY_MARGIN)
 
 
 async def ensure_budget(*, scenes: int) -> None:
