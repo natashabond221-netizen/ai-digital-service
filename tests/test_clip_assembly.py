@@ -154,3 +154,41 @@ def test_deliver_sends_signed_link():
         asyncio.run(cp.deliver_clip("job-1", contact="@m", kind="telegram"))
 
     assert "sig=Z" in sent["text"]
+
+
+def test_deliver_telegram_names_recipient_in_admin_message():
+    """Телеграм-ветка кладёт заказчика в текст — иначе админ не знает, чей клип.
+
+    ⚠ Фиксирует ОГРАНИЧЕНИЕ, а не желаемое поведение: `send_telegram` шлёт
+    служебный алерт в чат админа (chat_id из настроек), `contact`
+    пользователя туда не адресуется. Бот не может писать по @username —
+    нужен chat_id, который человек отдаёт, только написав боту первым.
+    Пока адресной доставки нет, пользователь забирает клип из «Мои клипы».
+    """
+    sent = {}
+
+    async def fake_tg(text, **kw):
+        sent["text"] = text
+        return True
+
+    with patch.object(cp, "send_telegram", new=fake_tg), \
+         patch.object(cp.clip_signing, "sign_clip_url",
+                      new=lambda cid, **kw: f"/clip/{cid}/file?exp=1&sig=Z"):
+        asyncio.run(cp.deliver_clip("job-1", contact="@vasya", kind="telegram"))
+
+    assert "@vasya" in sent["text"], "админ не поймёт, кому предназначен клип"
+
+
+def test_deliver_failure_does_not_raise():
+    """Провал доставки НЕ роняет задачу: клип уже собран и оплачен.
+
+    Ссылку пользователь заберёт из «Мои клипы» — терять готовый клип из-за
+    недоступного канала нельзя.
+    """
+    async def boom(text, **kw):
+        raise RuntimeError("телеграм недоступен")
+
+    with patch.object(cp, "send_telegram", new=boom), \
+         patch.object(cp.clip_signing, "sign_clip_url",
+                      new=lambda cid, **kw: f"/clip/{cid}/file?exp=1&sig=Z"):
+        asyncio.run(cp.deliver_clip("job-1", contact="@m", kind="telegram"))

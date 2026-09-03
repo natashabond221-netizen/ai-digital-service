@@ -864,8 +864,20 @@ async def deliver_clip(job_id: str, *, contact: str, kind: str) -> None:
         if kind == "email":
             await get_email_channel().send(
                 ChannelRecipient(email=contact), "Ваш клип готов", text)
+            logger.info("clip {}: ссылка отправлена на {}", job_id, contact)
         else:
-            await send_telegram(text)
+            # ⚠ Telegram-ветка НЕ пишет пользователю: `send_telegram` — это
+            # служебный алерт админу, `chat_id` берётся из настроек, а
+            # `contact` игнорируется. Иначе и нельзя: бот не может писать по
+            # @username, ему нужен chat_id, который человек отдаёт, только
+            # написав боту первым. Пока адресной доставки нет, шлём админу и
+            # честно говорим об этом в лог, а пользователь забирает клип из
+            # «Мои клипы» — там ссылка всегда свежая.
+            await send_telegram(f"{text}\nЗаказчик: {contact}")
+            logger.warning(
+                "clip {}: телеграм-ссылка ушла АДМИНУ, не пользователю {} — "
+                "адресной доставки нет, клип забирать из «Мои клипы»",
+                job_id, contact)
     except Exception as exc:
         # Клип уже собран и лежит на диске — провал доставки не должен
         # ронять задачу: ссылку пользователь заберёт из Studio.

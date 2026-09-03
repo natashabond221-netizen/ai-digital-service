@@ -60,6 +60,26 @@ export async function listSongs(ids: string[]): Promise<SongCard[]> {
   return r.json() as Promise<SongCard[]>;
 }
 
+export interface ClipCard {
+  job_id: string;
+  draft_id: string;
+  finished_at: string | null;
+  url: string;
+}
+
+/** Готовые клипы по черновикам песен — для «Мои клипы».
+ *
+ * Прод 03.09: клип собрался, 791 кр. списан, а найти его было негде.
+ * Ссылка живёт 72 часа, поэтому список берём с сервера при каждом
+ * открытии — сохранять её в браузере бессмысленно, протухнет.
+ */
+export async function listClips(draftIds: string[]): Promise<ClipCard[]> {
+  if (!draftIds.length) return [];
+  const r = await fetch(`/clip/by-drafts?ids=${draftIds.join(",")}`);
+  if (!r.ok) throw new ApiError(r.status, `HTTP ${r.status}`);
+  return r.json() as Promise<ClipCard[]>;
+}
+
 export async function transcribeVoice(blob: Blob): Promise<{ audio_path: string; transcript: string | null }> {
   const fd = new FormData();
   fd.append("file", blob, "voice.webm");

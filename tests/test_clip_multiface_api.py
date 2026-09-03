@@ -322,3 +322,86 @@ def test_too_many_guests_rejected(client):
                        + [{"role": "hero", "ord": 0}])
     r = _post(client, did, files=_files(n + 1), roles=roles)
     assert r.status_code == 400
+
+
+# --- «Мои клипы»: список по черновикам ---
+
+
+def _done_clip(draft_id: str, path: str = "/m/clip.mp4") -> str:
+    """Кладёт в БД готовый клип на указанный черновик."""
+    from backend.db import session as sm
+    import uuid as _uuid
+    s = sm.SessionLocal()
+    j = ClipJob(status="done", stage="delivery", draft_id=_uuid.UUID(draft_id),
+                clip_path=path)
+    s.add(j)
+    s.commit()
+    return str(j.id)
+
+
+def test_clips_by_drafts_returns_signed_link(client):
+    """Готовый клип находится по черновику песни и несёт подписанную ссылку.
+
+    Прод 03.09.2026: клип собрался, 791 кр. списан, а найти его было негде —
+    история существовала только для песен, ссылка живёт 72 часа.
+    """
+    did = _draft_id()
+    jid = _done_clip(did)
+    r = client.get("/clip/by-drafts", params={"ids": did})
+    assert r.status_code == 200
+    rows = r.json()
+    assert len(rows) == 1
+    assert rows[0]["job_id"] == jid
+    assert rows[0]["draft_id"] == did
+    # Ссылка подписана — иначе файл не отдастся (403 в get_clip_file).
+    assert "sig=" in rows[0]["url"] and "exp=" in rows[0]["url"]
+
+
+def test_clips_by_drafts_hides_foreign_clips(client):
+    """Чужие клипы НЕ отдаются: только по черновикам, что принёс сам клиент.
+
+    Граница приватности та же, что у /studio/songs: сервер не показывает
+    список всех клипов, ID песен лежат в браузере пользователя.
+    """
+    mine, foreign = _draft_id(), _draft_id()
+    _done_clip(mine)
+    _done_clip(foreign)
+    rows = client.get("/clip/by-drafts", params={"ids": mine}).json()
+    assert [r["draft_id"] for r in rows] == [mine]
+
+
+def test_clips_by_drafts_skips_unfinished(client):
+    """Незавершённый клип в историю не попадает — отдавать нечего."""
+    from backend.db import session as sm
+    import uuid as _uuid
+    did = _draft_id()
+    s = sm.SessionLocal()
+    s.add(ClipJob(status="running", stage="video",
+                  draft_id=_uuid.UUID(did)))
+    s.commit()
+    assert client.get("/clip/by-drafts", params={"ids": did}).json() == []
+
+
+def test_clips_by_drafts_tolerates_garbage_ids(client):
+    """Битый ID не роняет ответ — как в /studio/songs, молча отбрасывается."""
+    did = _draft_id()
+    _done_clip(did)
+    rows = client.get("/clip/by-drafts",
+                      params={"ids": f"не-uuid,{did},,,мусор"}).json()
+    assert len(rows) == 1
+
+
+def test_clips_by_drafts_caps_id_count(client):
+    """Больше 50 ID — 400: защита от выкачивания базы одним запросом."""
+    ids = ",".join(str(__import__("uuid").uuid4()) for _ in range(51))
+    assert client.get("/clip/by-drafts", params={"ids": ids}).status_code == 400
+
+
+def test_clips_route_not_shadowed_by_job_id(client):
+    """`by-drafts` не перехватывается маршрутом `/{job_id}`.
+
+    Оба висят на GET /clip/…; объяви by-drafts позже — FastAPI примет его за
+    UUID задачи и вернёт 404 «Задача не найдена».
+    """
+    r = client.get("/clip/by-drafts", params={"ids": ""})
+    assert r.status_code == 200 and r.json() == []

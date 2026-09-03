@@ -322,6 +322,53 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
     return {"job_id": job_id}
 
 
+@router.get("/by-drafts")
+async def list_clips_by_drafts(ids: str = "",
+                               db: Session = Depends(get_db)) -> list[dict]:
+    """Готовые клипы по списку черновиков песен — для экрана «Мои клипы».
+
+    Зачем. Прод 03.09.2026: клип собрался, 791 кр. списан, а найти его
+    негде — история была только у песен. Ссылка на файл живёт 72 часа
+    (`sign_clip_url`), после чего клип терялся навсегда.
+
+    Приватность как у `/studio/songs`: сервер НЕ отдаёт чужие клипы —
+    только те, чьи черновики пользователь принёс сам (ID хранятся у него в
+    браузере). Перебор чужих ID бесполезен: они UUID.
+
+    Маршрут объявлен ДО `/{job_id}`, иначе FastAPI примет «by-drafts» за
+    идентификатор задачи и вернёт 404.
+
+    Args:
+        ids: CSV из UUID черновиков песен (максимум 50).
+        db: сессия БД.
+
+    Returns:
+        Список готовых клипов, свежие первыми: job_id, draft_id, дата и
+        подписанная ссылка.
+
+    Raises:
+        HTTPException: 400, если ID больше 50.
+    """
+    raw = [x for x in ids.split(",") if x.strip()]
+    if len(raw) > 50:
+        raise HTTPException(status_code=400, detail="слишком много ID (макс. 50)")
+    valid: list[uuid.UUID] = []
+    for x in raw:
+        try:
+            valid.append(uuid.UUID(x.strip()))
+        except ValueError:
+            continue          # битый ID молча отбрасываем, как в /studio/songs
+    if not valid:
+        return []
+    rows = db.execute(
+        select(ClipJob)
+        .where(ClipJob.draft_id.in_(valid), ClipJob.status == "done")
+        .order_by(ClipJob.started_at.desc())).scalars().all()
+    return [{"job_id": str(j.id), "draft_id": str(j.draft_id),
+             "finished_at": j.finished_at.isoformat() if j.finished_at else None,
+             "url": clip_signing.sign_clip_url(str(j.id))} for j in rows]
+
+
 @router.get("/{job_id}")
 async def get_clip_status(job_id: str, db: Session = Depends(get_db)) -> dict:
     """Отдаёт статус сборки и подписанную ссылку на готовый клип.

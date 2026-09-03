@@ -52,3 +52,45 @@ test("песня без трека кнопку клипа НЕ показыва
   await waitFor(() => expect(screen.getByText(/Черновик/)).toBeInTheDocument());
   expect(screen.queryByRole("link", { name: /Сделать клип/ })).toBeNull();
 });
+
+test("вкладка «Клипы» показывает готовый клип со ссылкой", async () => {
+  // Прод 03.09: клип собрался, 791 кр. списан, а найти его было негде —
+  // история существовала только для песен, ссылка живёт 72 часа.
+  rememberSong("d1");
+  vi.spyOn(api, "listSongs").mockResolvedValue([]);
+  const spy = vi.spyOn(api, "listClips").mockResolvedValue([{
+    job_id: "j1", draft_id: "d1", finished_at: "2026-09-03T05:43:13Z",
+    url: "/clip/j1/file?exp=1&sig=Z",
+  }]);
+
+  render(<HistoryScreen />);
+  screen.getByText(/🎬 Клипы/).click();
+
+  await waitFor(() => expect(spy).toHaveBeenCalledWith(["d1"]));
+  await waitFor(() =>
+    expect(screen.getByText(/Открыть клип/).closest("a"))
+      .toHaveAttribute("href", "/clip/j1/file?exp=1&sig=Z"));
+});
+
+test("клипов нет — вкладка не пустая молча, а объясняет", async () => {
+  vi.spyOn(api, "listSongs").mockResolvedValue([]);
+  vi.spyOn(api, "listClips").mockResolvedValue([]);
+
+  render(<HistoryScreen />);
+  screen.getByText(/🎬 Клипы/).click();
+
+  await waitFor(() =>
+    expect(screen.getByText(/Клипов пока нет/)).toBeInTheDocument());
+});
+
+test("клипы не грузятся, пока вкладка не открыта", async () => {
+  // У большинства песен клипа нет — лишний запрос на каждый вход в
+  // историю не нужен.
+  rememberSong("d1");
+  vi.spyOn(api, "listSongs").mockResolvedValue([]);
+  const spy = vi.spyOn(api, "listClips").mockResolvedValue([]);
+
+  render(<HistoryScreen />);
+  await waitFor(() => expect(screen.getByText(/Пока нет песен/)).toBeInTheDocument());
+  expect(spy).not.toHaveBeenCalled();
+});
