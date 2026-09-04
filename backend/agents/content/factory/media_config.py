@@ -46,8 +46,23 @@ KIE_SCENE_FRAME_QUALITY = "basic"
 # `image_size` есть у двух моделей и значит РАЗНОЕ. Поэтому у клипа свои
 # константы: подмена seedream-констант выше тихо сломала бы контент-фабрику
 # (media_nodes.py), где контракт остался seedream'овский.
-CLIP_FRAME_MODEL = "qwen3/pro-image-to-image"
-CLIP_FRAME_SIZE = "2K"
+# Прод-ревью 2026-09-04: qwen3 дорисовала герою волосы, а дочери сменила
+# причёску — тот же дефект «лицо не удержано», четвёртый подряд. Она же
+# отбила прогон по рейт-лимиту Alibaba Model Studio: 11 сцен ушли залпом,
+# ответ «Requests rate limit exceeded», 0 из 11 кадров, клип мёртв за 40 с.
+# Перешли на Seedream 5 Lite — другой провайдер (ByteDance), значит и
+# лимиты чужие, а `quality="basic"` даёт те же 2K, что просили у Qwen.
+#   seedream/5-lite  prompt + image_urls + aspect_ratio + quality — ВСЕ
+#                    четыре обязательные; ни prompt_extend, ни
+#                    negative_prompt эта модель не знает, поэтому запреты
+#                    (текст в кадре, диспропорция головы, коллаж) живут
+#                    внутри основного промпта — см. build_multiface_prompt.
+CLIP_FRAME_MODEL = "seedream/5-lite-image-to-image"
+# "basic" = 2K, "high" = 3K, "ultra" = 4K.
+CLIP_FRAME_QUALITY = "basic"
+# Ограничитель залпа: рейт-лимит ловится любым провайдером, если бросить
+# ему 11 запросов разом. Зеркалит concurrency=4 у render_scenes.
+CLIP_FRAME_CONCURRENCY = 4
 KIE_AVATAR_MODEL = "kling/ai-avatar-standard"   # говорящая сцена (image_url+audio_url)
 
 # Немые (b-roll) сцены: Kling v2.5 Turbo image→video (контракт выверен smoke

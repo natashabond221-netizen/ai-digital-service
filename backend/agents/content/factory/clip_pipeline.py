@@ -563,18 +563,32 @@ def build_multiface_prompt(scene_prompt: str, cast: list[str]) -> str:
                    "Кинематографичный общий или средний план: место видно "
                    "целиком, с глубиной и воздухом. ")
 
+    # Запреты идут ПОСЛЕДНИМИ и в самом промпте: у Seedream 5 Lite нет
+    # штатного negative_prompt, где они жили при Qwen. Потеряй мы их при
+    # переезде — вернулись бы разом три прод-дефекта: текст в кадре,
+    # раздутая голова и склейка двух кадров в один файл (проба 23.08).
     return (
         f"{head}"
         f"{roster} "
         f"Кадр: {scene_prompt}. "
         f"{framing}"
+        f"ЗАПРЕЩЕНО: коллаж, сетка изображений, несколько кадров в одном, "
+        f"раскадровка, разделительная полоса, склейка двух фотографий — "
+        f"результат ровно ОДНО цельное изображение. "
+        f"ЗАПРЕЩЕНО: непропорционально большая голова, крошечное тело, "
+        f"деформированная анатомия, лишние конечности, искажённые черты "
+        f"лица, мультяшность, рисунок, размытые лица. "
+        # Запрет текста держим ПОСЛЕДНИМ: мягкую формулировку seedream
+        # игнорирует — пойман кадр с надписью (проба 2026-07-20).
         f"ЗАПРЕЩЕНО: любой текст, надписи, титры, субтитры, слова, буквы, "
         f"логотипы в кадре. Кадр БЕЗ ЕДИНОЙ БУКВЫ."
     )
 
 
 async def build_frames(storyboard: list, *,
-                       photos: dict[str, str]) -> list[dict]:
+                       photos: dict[str, str],
+                       retries: int = 3,
+                       backoff_sec: float = 4.0) -> list[dict]:
     """Готовит старт-кадры сцен с лицами всех участников.
 
     Кадр идёт image→image от фото участников сцены: без референсов модель
@@ -585,10 +599,20 @@ async def build_frames(storyboard: list, *,
     Grok принимает только публичные URL, поэтому локальные файлы
     выкладываются через upload_file.
 
+    Запросы идут пачками по `cfg.CLIP_FRAME_CONCURRENCY` и переживают
+    отказ: сцена повторяется `retries` раз с нарастающей паузой, а
+    исчерпав попытки — отдаётся с исходным фото участника вместо
+    собранного кадра. Прод 04.09.2026: 11 сцен ушли в модель залпом,
+    провайдер отбил по рейт-лимиту, и одна ошибка в `asyncio.gather`
+    уронила ВЕСЬ прогон — 0 из 11 сцен, ни одной видеогенерации. Клип
+    важнее отдельного кадра, поэтому сбой стоит сцене вида, а не жизни.
+
     Args:
         storyboard: смысловые сцены (ClipScene) с составом участников.
         photos: пути к фото по ролям, например
             `{"hero": "/m/h.jpg", "guest:0": "/m/g.jpg"}`.
+        retries: число попыток сборки одного кадра.
+        backoff_sec: базовая пауза между попытками, растёт линейно.
 
     Returns:
         Список `{"index", "prompt", "frame_url"}` по порядку сцен.
@@ -599,6 +623,8 @@ async def build_frames(storyboard: list, *,
     # ровно раз, иначе платим хостингу за одно фото по разу на сцену.
     uploaded: dict[str, str] = {}
     lock = asyncio.Lock()
+    # Залп из 11 сцен ловит рейт-лимит провайдера — держим пачками.
+    sem = asyncio.Semaphore(cfg.CLIP_FRAME_CONCURRENCY)
 
     async def _url_for(path: str) -> str:
         async with lock:
@@ -621,22 +647,37 @@ async def build_frames(storyboard: list, *,
 
         prompt = build_multiface_prompt(scene.prompt_ru, cast)
         refs = [await _url_for(photos[r]) for r in cast]
-        # Контракт qwen3/pro-image-to-image сверен с её документацией и
-        # живым запросом из логов KIE (2026-08-13): референсы — массив
-        # image_urls, ПРОПОРЦИИ — image_size, разрешение — resolution.
-        # У nano-banana те же по имени поля значили другое (image_size —
-        # разрешение), поэтому переносить их между моделями нельзя.
-        # prompt_extend выключен: по умолчанию он true и модель переписывает
-        # промпт по-своему, размывая запрет текста и требование лица.
-        url, _ = await client.create_and_wait(
-            model=cfg.CLIP_FRAME_MODEL,
-            input={"prompt": prompt, "image_urls": refs,
-                   "image_size": "9:16",
-                   "resolution": cfg.CLIP_FRAME_SIZE,
-                   "prompt_extend": False,
-                   "negative_prompt": CLIP_NEGATIVE_PROMPT},
-            max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
-        return {"index": scene.index, "prompt": prompt, "frame_url": url}
+        # Контракт seedream/5-lite-image-to-image по её документации:
+        # референсы — массив image_urls, ПРОПОРЦИИ — aspect_ratio,
+        # разрешение — quality ("basic" = 2K). Поля Qwen (image_size,
+        # resolution, prompt_extend, negative_prompt) эта модель не знает:
+        # имена у моделей совпадают обманчиво, перенос вслепую даёт 4xx.
+        for attempt in range(1, retries + 1):
+            async with sem:
+                try:
+                    url, _ = await client.create_and_wait(
+                        model=cfg.CLIP_FRAME_MODEL,
+                        input={"prompt": prompt, "image_urls": refs,
+                               "aspect_ratio": "9:16",
+                               "quality": cfg.CLIP_FRAME_QUALITY},
+                        max_wait=cfg.FRAME_MAX_WAIT,
+                        poll_interval=cfg.FRAME_POLL)
+                    return {"index": scene.index, "prompt": prompt,
+                            "frame_url": url}
+                except Exception as exc:
+                    logger.warning("кадр сцены {} попытка {}/{}: {}",
+                                   scene.index, attempt, retries, exc)
+            if attempt < retries:
+                # Пауза вне семафора: слот держать незачем, а рейт-лимит
+                # лечится именно ожиданием — мгновенный повтор отобьётся.
+                await asyncio.sleep(backoff_sec * attempt)
+
+        # Кадр не собрался. Отдаём исходное фото участника: сцена потеряет
+        # задуманный вид, но клип останется целым, а лицо — подлинным.
+        logger.error("кадр сцены {} не собрался — идём с исходным фото",
+                     scene.index)
+        return {"index": scene.index, "prompt": prompt,
+                "frame_url": refs[0]}
 
     frames = await asyncio.gather(*(one(s) for s in storyboard))
     return sorted(frames, key=lambda f: f["index"])

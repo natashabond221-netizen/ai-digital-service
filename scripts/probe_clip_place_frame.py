@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT))
 
 from backend.agents.content.factory import media_config as cfg  # noqa: E402
 from backend.agents.content.factory.clip_pipeline import (  # noqa: E402
-    CLIP_NEGATIVE_PROMPT, build_multiface_prompt)
+    build_multiface_prompt)
 from backend.agents.content.factory.media_clients import (  # noqa: E402
     upload_file)
 from backend.services.kie_client import KieClient  # noqa: E402
@@ -54,9 +54,8 @@ async def one(client: KieClient, name: str, prompt_ru: str, cast: list[str],
     refs = [urls[r] for r in cast]
     url, _ = await client.create_and_wait(
         model=cfg.CLIP_FRAME_MODEL,
-        input={"prompt": prompt, "image_urls": refs, "image_size": "9:16",
-               "resolution": cfg.CLIP_FRAME_SIZE, "prompt_extend": False,
-               "negative_prompt": CLIP_NEGATIVE_PROMPT},
+        input={"prompt": prompt, "image_urls": refs,
+               "aspect_ratio": "9:16", "quality": cfg.CLIP_FRAME_QUALITY},
         max_wait=cfg.FRAME_MAX_WAIT, poll_interval=cfg.FRAME_POLL)
     print(f"[{name}] кадр: {url}")
 
