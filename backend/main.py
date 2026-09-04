@@ -38,6 +38,35 @@ async def _sanate_hunter_jobs_on_startup() -> None:
         from loguru import logger
         logger.exception("Hunter sanation on startup failed, продолжаю")
 
+
+@app.on_event("startup")
+async def _start_telegram_polling() -> None:
+    """Поднимает long polling бота Студии, если он включён.
+
+    Вебхук на прод-VPS не работает: Telegram не может достучаться до
+    российского IP («Connection timed out»). Исходящее направление живо,
+    поэтому апдейты забираем сами. Флаг выключен по умолчанию — два
+    процесса с одним ботом конфликтуют, апдейт достаётся только одному.
+    """
+    import asyncio
+
+    from loguru import logger
+
+    from backend.api.telegram import poll_updates
+    from backend.core.settings import settings
+    if not settings.telegram_polling_enabled:
+        return
+    logger.info("telegram: запускаю long polling бота Студии")
+    app.state.tg_poll_task = asyncio.create_task(poll_updates())
+
+
+@app.on_event("shutdown")
+async def _stop_telegram_polling() -> None:
+    """Гасит опрос при остановке, чтобы не висел лишний коннект."""
+    task = getattr(app.state, "tg_poll_task", None)
+    if task:
+        task.cancel()
+
 # CORS: allowlist из Settings + regex для всех *.tilda.ws / *.tilda.cc
 # (Tilda публикует страницы на поддоменах вида project-xxx.tilda.ws).
 # Никогда не выставлять "*" вместе с allow_credentials=True — браузер
