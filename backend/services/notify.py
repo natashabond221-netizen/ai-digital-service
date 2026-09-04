@@ -11,6 +11,26 @@ from backend.channels.base import ChannelRecipient
 from backend.channels.email_unisender import EmailUnisenderChannel
 
 
+def telegram_client(timeout: float) -> httpx.AsyncClient:
+    """httpx-клиент для Telegram, прибитый к IPv4.
+
+    Прод 03.09.2026: из контейнера api.telegram.org недоступен —
+    `[Errno 101] Network is unreachable`, хотя С ХОСТА тот же адрес отдаёт
+    302. Причина не в блокировке: у Telegram есть AAAA-запись
+    (`2001:67c:4e8:f004::9`), Python предпочитает IPv6, а docker наружу его
+    не выпускает. По IPv4 (`149.154.166.110`) всё работает.
+
+    Args:
+        timeout: таймаут запроса в секундах.
+
+    Returns:
+        Клиент, который резолвит только в IPv4.
+    """
+    return httpx.AsyncClient(
+        timeout=timeout,
+        transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"))
+
+
 def studio_bot_token() -> str | None:
     """Токен бота, которым пишем КЛИЕНТУ.
 
@@ -64,7 +84,7 @@ async def send_telegram_message(
     if buttons:
         payload["reply_markup"] = {"inline_keyboard": buttons}
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with telegram_client(10.0) as client:
             r = await client.post(url, json=payload)
         if r.status_code != 200:
             logger.warning("Telegram HTTP {}: {}", r.status_code, r.text[:200])
