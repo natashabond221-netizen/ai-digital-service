@@ -26,7 +26,7 @@ from backend.core.settings import settings
 from backend.db.models import ClipJob
 from backend.db.session import SessionLocal
 from backend.services.notify import (send_telegram_message,
-                                     studio_bot_token)
+                                     studio_bot_token, telegram_client)
 
 router = APIRouter(prefix="/telegram", tags=["telegram"])
 
@@ -183,7 +183,7 @@ async def poll_updates(*, stop: "asyncio.Event | None" = None) -> None:
     # рвём каждый пустой цикл и молотим API вхолостую.
     while stop is None or not stop.is_set():
         try:
-            async with httpx.AsyncClient(timeout=35.0) as client:
+            async with telegram_client(35.0) as client:
                 r = await client.get(
                     f"{base}/bot{token}/getUpdates",
                     params={"offset": offset, "timeout": 25,

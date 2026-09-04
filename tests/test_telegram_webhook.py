@@ -346,3 +346,21 @@ def test_bad_update_does_not_block_queue(monkeypatch):
     with pytest.raises(aio.CancelledError):
         aio.run(tg.poll_updates())
     assert calls[1]["offset"] == 4
+
+
+def test_telegram_client_bound_to_ipv4():
+    """Клиент Telegram ходит по IPv4, а не IPv6.
+
+    Прод 03.09.2026: из контейнера `api.telegram.org` давал
+    `[Errno 101] Network is unreachable`, хотя С ХОСТА тот же адрес отдавал
+    302. Причина не в блокировке: у Telegram есть AAAA-запись, Python
+    предпочитает IPv6, а docker наружу его не выпускает. Привязка к
+    `0.0.0.0` принуждает к IPv4-сокету.
+    """
+    from backend.services.notify import telegram_client
+
+    client = telegram_client(5.0)
+    transport = client._transport_for_url(client.build_request("GET", "https://x/").url)
+    # local_address лежит в конфиге пула соединений transport'а.
+    assert transport._pool._local_address == "0.0.0.0", (
+        "клиент не привязан к IPv4 — в docker получим Network is unreachable")
