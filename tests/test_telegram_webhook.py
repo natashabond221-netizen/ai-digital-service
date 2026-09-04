@@ -5,6 +5,7 @@
 не позволяет: нужен chat_id, и отдать его может только сам человек, нажав
 deep link. Тесты держат обе границы: секрет вебхука и запоминание чата.
 """
+import asyncio
 import uuid
 from unittest.mock import AsyncMock, patch
 
@@ -228,3 +229,120 @@ def test_studio_token_falls_back_to_alerts(monkeypatch):
     monkeypatch.setattr(settings, "studio_telegram_bot_token", None)
     monkeypatch.setattr(settings, "alerts_telegram_bot_token", "ALERTS")
     assert studio_bot_token() == "ALERTS"
+
+
+# --- Long polling (вебхук на прод-VPS недоступен) ---
+
+
+def _poll_client(monkeypatch, responses):
+    """Подменяет httpx для poll_updates, отдавая заготовленные ответы."""
+    from backend.api import telegram as tg
+    calls = []
+
+    class _Resp:
+        def __init__(self, payload, status=200):
+            self.status_code = status
+            self._p = payload
+            self.text = str(payload)
+
+        def json(self):
+            return self._p
+
+    class _Client:
+        def __init__(self, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+
+        async def get(self, url, params=None):
+            calls.append(params)
+            if not responses:
+                raise asyncio.CancelledError
+            item = responses.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return _Resp(item)
+
+    monkeypatch.setattr(tg.httpx, "AsyncClient", _Client)
+    return calls
+
+
+def test_polling_handles_update_and_moves_offset(monkeypatch):
+    """Апдейт обрабатывается, offset двигается — повторов не будет."""
+    import asyncio as aio
+
+    from backend.api import telegram as tg
+    from backend.core.settings import settings
+    monkeypatch.setattr(settings, "studio_telegram_bot_token", "T")
+    monkeypatch.setattr(settings, "telegram_base_url", "https://tg.test")
+
+    seen = []
+    calls = _poll_client(monkeypatch, [
+        {"result": [{"update_id": 7,
+                     "message": {"chat": {"id": 1}, "text": "/start"}}]},
+    ])
+    monkeypatch.setattr(tg, "handle_update",
+                        lambda upd: seen.append(upd) or aio.sleep(0))
+
+    with pytest.raises(aio.CancelledError):
+        aio.run(tg.poll_updates())
+
+    assert seen and seen[0]["update_id"] == 7
+    assert calls[1]["offset"] == 8, "offset не сдвинулся — апдейт повторится"
+
+
+def test_polling_survives_network_error(monkeypatch):
+    """Сбой сети не убивает цикл: опрос обязан пережить обрыв."""
+    import asyncio as aio
+
+    from backend.api import telegram as tg
+    from backend.core.settings import settings
+    monkeypatch.setattr(settings, "studio_telegram_bot_token", "T")
+    monkeypatch.setattr(settings, "telegram_base_url", "https://tg.test")
+    # Пауза после сбоя не нужна в тесте, но подменять её ЧЕРЕЗ aio.sleep
+    # нельзя — это тот же объект, получается бесконечная рекурсия.
+    async def _no_sleep(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(tg.asyncio, "sleep", _no_sleep)
+
+    calls = _poll_client(monkeypatch, [
+        RuntimeError("сеть отвалилась"),
+        {"result": []},
+    ])
+    with pytest.raises(aio.CancelledError):
+        aio.run(tg.poll_updates())
+    assert len(calls) >= 2, "после сбоя цикл не продолжился"
+
+
+def test_polling_skips_without_token(monkeypatch):
+    """Без токена молча не стартуем, а не падаем."""
+    import asyncio as aio
+
+    from backend.api import telegram as tg
+    from backend.core.settings import settings
+    monkeypatch.setattr(settings, "studio_telegram_bot_token", None)
+    monkeypatch.setattr(settings, "alerts_telegram_bot_token", None)
+    aio.run(tg.poll_updates())      # не должно бросить
+
+
+def test_bad_update_does_not_block_queue(monkeypatch):
+    """Упавший апдейт не застревает: offset уже сдвинут, идём дальше."""
+    import asyncio as aio
+
+    from backend.api import telegram as tg
+    from backend.core.settings import settings
+    monkeypatch.setattr(settings, "studio_telegram_bot_token", "T")
+    monkeypatch.setattr(settings, "telegram_base_url", "https://tg.test")
+
+    async def boom(upd):
+        raise RuntimeError("кривой апдейт")
+
+    calls = _poll_client(monkeypatch, [
+        {"result": [{"update_id": 3, "message": {"chat": {"id": 1},
+                                                 "text": "/start"}}]},
+    ])
+    monkeypatch.setattr(tg, "handle_update", boom)
+
+    with pytest.raises(aio.CancelledError):
+        aio.run(tg.poll_updates())
+    assert calls[1]["offset"] == 4

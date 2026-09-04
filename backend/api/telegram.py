@@ -12,7 +12,10 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
+
+import httpx
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from loguru import logger
@@ -22,7 +25,8 @@ from backend.core import clip_signing
 from backend.core.settings import settings
 from backend.db.models import ClipJob
 from backend.db.session import SessionLocal
-from backend.services.notify import send_telegram_message
+from backend.services.notify import (send_telegram_message,
+                                     studio_bot_token)
 
 router = APIRouter(prefix="/telegram", tags=["telegram"])
 
@@ -114,12 +118,25 @@ async def telegram_webhook(
         update = await request.json()
     except Exception:  # noqa: BLE001 — чужое тело не наша забота
         return {"ok": True}
+    await handle_update(update)
+    return {"ok": True}
 
+
+async def handle_update(update: dict) -> None:
+    """Обрабатывает один апдейт: `/start` с параметром и без.
+
+    Вынесено из вебхука, чтобы тем же кодом работал long polling — на
+    прод-VPS вебхук недоступен (Telegram не может достучаться до
+    российского IP, «Connection timed out» в getWebhookInfo 03.09.2026).
+
+    Args:
+        update: тело апдейта Telegram.
+    """
     msg = update.get("message") or {}
     text = (msg.get("text") or "").strip()
     chat_id = (msg.get("chat") or {}).get("id")
     if not chat_id or not text.startswith("/start"):
-        return {"ok": True}
+        return
 
     payload = text[len("/start"):].strip()
     if payload:
@@ -137,4 +154,55 @@ async def telegram_webhook(
         await send_telegram_message(chat_id, answer, buttons=buttons)
     except Exception as exc:  # noqa: BLE001 — ответ уже не спасти
         logger.warning("telegram: не ответили в чат {}: {}", chat_id, exc)
-    return {"ok": True}
+
+
+async def poll_updates(*, stop: "asyncio.Event | None" = None) -> None:
+    """Опрашивает Telegram в цикле (long polling) вместо вебхука.
+
+    Зачем. Прод 03.09.2026: вебхук зарегистрирован, но Telegram не может
+    достучаться до российского VPS — `getWebhookInfo` показывает
+    «Connection timed out», апдейты копятся в очереди. Тот же сетевой
+    фильтр, из-за которого LLM ходят через ProxyAPI. Исходящее направление
+    при этом работает (алерты уходят), поэтому инициативу берём на себя:
+    не Telegram стучится к нам, а мы спрашиваем его.
+
+    Это штатный режим Bot API, не обходной путь. Вебхук-эндпоинт оставлен
+    рабочим — пригодится, если сетевую доступность восстановят.
+
+    Args:
+        stop: событие остановки; без него цикл живёт до отмены задачи.
+    """
+    token = studio_bot_token()
+    if not token:
+        logger.info("telegram: токен не задан — polling не запускаю")
+        return
+    base = settings.telegram_base_url.rstrip("/")
+    offset = 0
+    # timeout=25 при HTTP-таймауте 35: соединение держит САМ Telegram и
+    # отпускает по своему таймауту, поэтому наш обязан быть больше — иначе
+    # рвём каждый пустой цикл и молотим API вхолостую.
+    while stop is None or not stop.is_set():
+        try:
+            async with httpx.AsyncClient(timeout=35.0) as client:
+                r = await client.get(
+                    f"{base}/bot{token}/getUpdates",
+                    params={"offset": offset, "timeout": 25,
+                            "allowed_updates": '["message"]'})
+            if r.status_code != 200:
+                logger.warning("telegram polling HTTP {}: {}",
+                               r.status_code, r.text[:200])
+                await asyncio.sleep(15)
+                continue
+            for upd in (r.json().get("result") or []):
+                # offset двигаем ДО обработки: упавший апдейт не должен
+                # повторяться вечно и блокировать очередь за собой.
+                offset = max(offset, upd.get("update_id", 0) + 1)
+                try:
+                    await handle_update(upd)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("telegram: апдейт не обработан: {}", exc)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — цикл обязан пережить сбой
+            logger.warning("telegram polling упал ({}), повтор через 15 с", exc)
+            await asyncio.sleep(15)
