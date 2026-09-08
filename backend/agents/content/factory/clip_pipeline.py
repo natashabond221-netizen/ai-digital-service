@@ -702,6 +702,50 @@ def build_still_scene_cmd(png: str, dur: float, dest: str) -> list[str]:
             "-vf", zoom, "-c:v", "libx264", "-pix_fmt", "yuv420p", dest]
 
 
+def build_last_frame_cmd(src: str, dest: str) -> list[str]:
+    """Вынимает последний кадр сцены в PNG.
+
+    Args:
+        src: путь к видеофайлу сцены.
+        dest: путь PNG-результата.
+
+    Returns:
+        Команда ffmpeg списком аргументов.
+    """
+    # sseof=-0.2 — отступ от конца: ровно последний кадр ffmpeg иногда не
+    # отдаёт (усечённый пакет в конце файла), и на выходе получается пусто.
+    return ["ffmpeg", "-y", "-sseof", "-0.2", "-i", src,
+            "-update", "1", "-frames:v", "1", dest]
+
+
+def build_tail_scene_cmd(png: str, dur: float, dest: str) -> list[str]:
+    """Достраивает хвост клипа медленным наездом по готовому кадру.
+
+    Число сцен ограничено потолком (`CLIP_SCENES_HARD_MAX`), поэтому на
+    длинной песне видео кончается раньше музыки. Купить ещё сцену — 57
+    кредитов за то, что зритель воспримет как продолжение той же сцены;
+    вместо этого берётся последний кадр УЖЕ ОПЛАЧЕННОЙ сцены и медленно
+    наезжает камера. Кредитов это не стоит.
+
+    Наезд медленнее, чем у `build_still_scene_cmd` (0.0004 против 0.0006 за
+    кадр): тот закрывает 15 секунд вместо упавшей сцены, а этот тянет хвост
+    произвольной длины — на длинном отрезке быстрый зум упёрся бы в потолок
+    масштаба и картинка встала бы совсем.
+
+    Args:
+        png: путь к кадру (из `build_last_frame_cmd`).
+        dur: длительность хвоста, секунды.
+        dest: путь результата.
+
+    Returns:
+        Команда ffmpeg списком аргументов.
+    """
+    zoom = (f"zoompan=z='min(zoom+0.0004,1.12)':d={int(dur * 25)}"
+            f":s=720x1280:fps=25")
+    return ["ffmpeg", "-y", "-loop", "1", "-i", png, "-t", f"{dur}",
+            "-vf", zoom, "-c:v", "libx264", "-pix_fmt", "yuv420p", dest]
+
+
 def _run_ffmpeg(cmd: list[str]) -> None:
     """Запускает ffmpeg-команду (подменяется в тестах)."""
     subprocess.run(cmd, check=True, capture_output=True, timeout=600)
@@ -767,7 +811,8 @@ def _fit_timings(timings: list[dict], total: float) -> list[dict]:
 
 
 def subtitle_lines(lyrics: str, *, scenes: int,
-                   timings: list[dict] | None = None) -> list[dict]:
+                   timings: list[dict] | None = None,
+                   video_sec: float = 0.0) -> list[dict]:
     """Раскладывает строки песни субтитрами по хронометражу клипа.
 
     Есть таймкоды Suno — субтитры идут по ФАКТИЧЕСКОМУ пению: первая строка
@@ -780,14 +825,18 @@ def subtitle_lines(lyrics: str, *, scenes: int,
 
     Args:
         lyrics: текст песни, возможно с разметкой Suno.
-        scenes: число сцен клипа — задаёт общий хронометраж.
+        scenes: число сцен клипа — запасной способ задать хронометраж,
+            когда фактическая длина не передана.
         timings: строки `{"start", "end", "text"}` из `timings_to_lines`
             или None.
+        video_sec: фактическая длина склеенного видео. Задавать её обязательно,
+            когда клип достроен хвостом-наездом: «сцены × 15» его не учитывает,
+            и на песне 135 с строки уехали бы на полминуты вперёд.
 
     Returns:
         Список `{"start", "end", "text"}` в пределах длины клипа.
     """
-    total = float(scenes * cfg.CLIP_SCENE_SEC)
+    total = video_sec or float(scenes * cfg.CLIP_SCENE_SEC)
     if timings:
         fitted = _fit_timings(timings, total)
         if fitted:
@@ -807,7 +856,8 @@ def subtitle_lines(lyrics: str, *, scenes: int,
 
 async def assemble_clip(videos: list[dict], *, music_path: str | None,
                         lyrics: str, job_id: str,
-                        timings: list[dict] | None = None) -> str:
+                        timings: list[dict] | None = None,
+                        song_sec: float = 0.0) -> str:
     """Склеивает сцены в клип, кладёт трек и прожигает субтитры.
 
     Статичные сцены (`status="still"`) — это PNG, а не видео: они сперва
@@ -821,6 +871,9 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
         job_id: идентификатор задачи — имя файла, чтобы прогоны не затирались.
         timings: строки по таймкодам пения из `timings_to_lines`; None —
             равномерная раскладка (старая песня или отказ эндпоинта).
+        song_sec: длительность трека. Если сцены её не покрывают, хвост
+            достраивается наездом по последнему кадру — без покупки сцены.
+            0.0 — длина неизвестна, хвост не достраивается.
 
     Returns:
         Путь к готовому mp4.
@@ -853,6 +906,36 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
         norm_paths.append(dest)
         durations.append(scene_sec)
 
+    # Хвост: песня длиннее, чем покрывают сцены (их число ограничено
+    # потолком). Достраиваем наездом по последнему кадру уже оплаченной
+    # сцены — 0 кредитов вместо 57 за сцену, которую зритель всё равно
+    # воспримет как продолжение предыдущей.
+    #
+    # Порядок важен: хвост идёт ДО аутро, иначе эмблема окажется в
+    # середине клипа. И считается ДО музыки — `total` ниже должен уже
+    # включать хвост, иначе трек обрежется по старому хронометражу.
+    if song_sec and norm_paths:
+        covered = sum(durations) - (len(durations) - 1) * asm.XF
+        gap = song_sec - covered
+        if gap >= cfg.CLIP_TAIL_MIN_SEC:
+            frame = str(workdir / "tail_frame.png")
+            _run_ffmpeg(build_last_frame_cmd(norm_paths[-1], frame))
+            tail = str(workdir / "tail.mp4")
+            # +XF: хвост склеивается с предыдущей сценой через xfade, и
+            # переход съедает полсекунды перекрытием. Без добавки клип
+            # снова оказался бы короче песни — ровно на длину перехода.
+            _run_ffmpeg(build_tail_scene_cmd(frame, gap + asm.XF, tail))
+            dest = str(workdir / "norm_tail.mp4")
+            _run_ffmpeg(asm.build_norm_cmd(tail, dest, muted=True))
+            norm_paths.append(dest)
+            durations.append(gap + asm.XF)
+            logger.info("clip: хвост {:.1f} с наездом по кадру — сцену не "
+                        "покупаем", gap)
+
+    # Длина картинки без аутро — по ней раскладываются субтитры: эмблема
+    # идёт уже после песни, и растягивать на неё строки нельзя.
+    body_sec = round(sum(durations) - (len(durations) - 1) * asm.XF, 3)
+
     # Аутро — последней немой сценой в concat (как в assembly_nodes), не
     # пост-проходом: иначе хронометраж музыки его не учтёт.
     if cfg.CLIP_OUTRO_ENABLED and cfg.OUTRO_EMBLEM_PATH.exists():
@@ -877,15 +960,17 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
         current = with_music
 
     ass_path = workdir / "subs.ass"
-    # Субтитры считаются по ФАКТИЧЕСКОМУ числу сцен, а не по раскадровке:
-    # упавшая сцена всё равно занимает свои 15 секунд заглушкой, а аутро в
-    # videos не входит — иначе строки уехали бы относительно музыки.
+    # Субтитры считаются по ФАКТИЧЕСКОЙ длине картинки (`body_sec`), а не
+    # по раскадровке: упавшая сцена занимает свои 15 секунд заглушкой, хвост
+    # добавляет произвольный кусок, а аутро идёт уже после песни — иначе
+    # строки уехали бы относительно музыки.
     # Караоке-версия: слово подсвечивается в момент, когда его поют
     # (ревью 2026-08-13). Строки без пословных таймингов — старые песни без
     # alignedWords — она отдаёт обычными титрами, клип собирается всё равно.
     ass_path.write_text(asm.build_karaoke_ass(subtitle_lines(lyrics,
                                                              scenes=len(videos),
-                                                             timings=timings)),
+                                                             timings=timings,
+                                                             video_sec=body_sec)),
                         encoding="utf-8")
     final = str(cfg.MEDIA_DIR / "clip" / f"{job_id}.mp4")
     _run_ffmpeg(asm.build_subtitles_cmd(current, str(ass_path), final))

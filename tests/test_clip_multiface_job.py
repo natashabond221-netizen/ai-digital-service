@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.pool import StaticPool
 
+from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory.clip_storyboard import ClipScene
 from backend.db.models import Base, ClipJob, ClipPhoto, SongDraft
 
@@ -248,11 +249,14 @@ def test_storyboard_gets_actual_guest_count(tmp_path):
 
 
 def test_scene_count_comes_from_song_duration(tmp_path):
-    """Число сцен считается по длине трека, а не берётся фиксированным.
+    """Число сцен считается по длине трека, но не выше потолка.
 
     Прод-ревью 2026-08-13: «песня ещё не закончилась, а клип уже
-    закончился». При песне 3:00 и сцене 15 с нужно 12 сцен, а раскадровка
-    всегда просила 7.
+    закончился». Раскадровка всегда просила 7 сцен независимо от трека.
+
+    Правка 2026-09-08: счёт от длины остался, но сверху появился потолок —
+    хвост длинной песни закрывает наезд по оплаченному кадру, а не покупка
+    сцен по 57 кредитов.
     """
     from backend.agents.content.factory import clip_job as cj
     Session_ = _factory()
@@ -277,7 +281,8 @@ def test_scene_count_comes_from_song_duration(tmp_path):
          p2, p3, p4, p5:
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
-    assert seen["scenes"] == 12, "3 минуты песни — это 12 сцен по 15 с"
+    assert seen["scenes"] == cfg.CLIP_SCENES_HARD_MAX, \
+        "3 минуты песни упираются в потолок; хвост добирается наездом"
 
 
 def test_debug_scenes_really_caps_paid_scenes(tmp_path):
