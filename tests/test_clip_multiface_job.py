@@ -55,9 +55,6 @@ def _patched_run(cj):
     return (
         patch.object(cj, "build_clip_storyboard",
                      new=AsyncMock(return_value=storyboard)),
-        patch.object(cj, "build_frames", new=AsyncMock(return_value=[
-            {"index": i, "prompt": "p", "frame_url": f"http://x/{i}.png"}
-            for i in range(6)])),
         patch.object(cj, "render_scenes", new=AsyncMock(return_value=[
             {"index": i, "path": f"http://v/{i}.mp4", "status": "done"}
             for i in range(6)])),
@@ -125,8 +122,8 @@ def test_all_copies_removed_after_success(tmp_path):
                              photos=originals, session_factory=fac)
     copies = [r.path for r in fac().execute(select(ClipPhoto)).scalars().all()]
 
-    p1, p2, p3, p4, p5 = _patched_run(cj)
-    with p1, p2, p3, p4, p5:
+    p1, p2, p3, p4 = _patched_run(cj)
+    with p1, p2, p3, p4:
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
     assert fac().get(ClipJob, _uuid.UUID(jid)).status == "done"
@@ -173,8 +170,8 @@ def test_photo_outside_clip_dir_is_not_deleted(tmp_path):
     assert outsider.exists(), "файл вне CLIP_DIR удалять нельзя"
 
 
-def test_run_uses_grok_15_and_storyboard(tmp_path):
-    """Прогон идёт по новой схеме: смысловая раскадровка + Grok 1.5."""
+def test_run_passes_scenes_and_photos_to_render(tmp_path):
+    """Прогон идёт по новой схеме: раскадровка + фото прямо в видеомодель."""
     from backend.agents.content.factory import clip_job as cj
     Session_ = _factory()
 
@@ -183,16 +180,11 @@ def test_run_uses_grok_15_and_storyboard(tmp_path):
 
     seen = {}
 
-    async def fake_render(scenes, *, video_fn, **kw):
-        seen["video_fn"] = video_fn
+    async def fake_render(scenes, *, photos, **kw):
+        seen["photos"] = photos
+        seen["cast"] = [s.cast for s in scenes]
         return [{"index": i, "path": f"http://v/{i}.mp4", "status": "done"}
                 for i in range(len(scenes))]
-
-    async def fake_frames(storyboard, *, photos):
-        seen["photos"] = photos
-        seen["cast"] = [s.cast for s in storyboard]
-        return [{"index": s.index, "prompt": "p",
-                 "frame_url": f"http://x/{s.index}.png"} for s in storyboard]
 
     draft_id = _draft(fac)
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
@@ -202,17 +194,15 @@ def test_run_uses_grok_15_and_storyboard(tmp_path):
                             cast=["hero", "guest:0"]) for i in range(6)]
     with patch.object(cj, "build_clip_storyboard",
                       new=AsyncMock(return_value=storyboard)), \
-         patch.object(cj, "build_frames", new=fake_frames), \
          patch.object(cj, "render_scenes", new=fake_render), \
          patch.object(cj, "assemble_clip",
                       new=AsyncMock(return_value="/media/clip/final.mp4")), \
          patch.object(cj, "deliver_clip", new=AsyncMock(return_value=None)):
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
-    assert seen["video_fn"] is cj.generate_video_grok_15, \
-        "клип с несколькими лицами обязан идти через Grok 1.5"
     assert set(seen["photos"]) == {"hero", "guest:0", "guest:1"}, \
-        "в кадры уходят фото по ролям"
+        "в сцены уходят фото по ролям"
+    assert seen["cast"][0] == ["hero", "guest:0"], "состав сцены доезжает"
 
 
 def test_storyboard_gets_actual_guest_count(tmp_path):
@@ -239,8 +229,8 @@ def test_storyboard_gets_actual_guest_count(tmp_path):
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
                              photos=photos, session_factory=fac)
 
-    _, p2, p3, p4, p5 = _patched_run(cj)
-    with patch.object(cj, "build_clip_storyboard", new=fake_sb), p2, p3, p4, p5:
+    _, p2, p3, p4 = _patched_run(cj)
+    with patch.object(cj, "build_clip_storyboard", new=fake_sb), p2, p3, p4:
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
     assert seen["guests"] == 2
@@ -271,10 +261,10 @@ def test_scene_count_comes_from_song_duration(tmp_path):
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
                              photos=_photos(tmp_path, 1), session_factory=fac)
 
-    _, p2, p3, p4, p5 = _patched_run(cj)
+    _, p2, p3, p4 = _patched_run(cj)
     with patch.object(cj, "build_clip_storyboard", new=fake_sb), \
          patch.object(cj, "_probe_duration", new=lambda p: 180.0), \
-         p2, p3, p4, p5:
+         p2, p3, p4:
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
     assert seen["scenes"] == 12, "3 минуты песни — это 12 сцен по 15 с"
@@ -296,17 +286,17 @@ def test_debug_scenes_really_caps_paid_scenes(tmp_path):
 
     seen = {}
 
-    async def fake_frames(storyboard, *, photos):
-        seen["n"] = len(storyboard)
-        return [{"index": s.index, "prompt": "p", "frame_url": "http://x/0.png"}
-                for s in storyboard]
+    async def fake_render(scenes, *, photos, **kw):
+        seen["n"] = len(scenes)
+        return [{"index": s.index, "path": "http://v/0.mp4", "status": "done"}
+                for s in scenes]
 
     draft_id = _draft(fac)
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
                              photos=_photos(tmp_path, 2), session_factory=fac)
 
-    p1, _, p3, p4, p5 = _patched_run(cj)
-    with p1, patch.object(cj, "build_frames", new=fake_frames), p3, p4, p5:
+    p1, _, p3, p4 = _patched_run(cj)
+    with p1, patch.object(cj, "render_scenes", new=fake_render), p3, p4:
         asyncio.run(cj.run_clip_job(jid, draft_id, debug_scenes=2,
                                     session_factory=fac))
 
@@ -343,8 +333,7 @@ def test_job_without_photos_fails_before_paying(tmp_path):
         paid["n"] += 1
         return []
 
-    with patch.object(cj, "build_frames", new=must_not_pay), \
-         patch.object(cj, "render_scenes", new=must_not_pay):
+    with patch.object(cj, "render_scenes", new=must_not_pay):
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
     assert paid["n"] == 0, "без фото платить нельзя"
@@ -372,8 +361,8 @@ def test_stage_names_unchanged(tmp_path):
     jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
                              photos=_photos(tmp_path, 2), session_factory=fac)
 
-    p1, p2, p3, p4, p5 = _patched_run(cj)
-    with patch.object(cj, "_set_stage", new=spy), p1, p2, p3, p4, p5:
+    p1, p2, p3, p4 = _patched_run(cj)
+    with patch.object(cj, "_set_stage", new=spy), p1, p2, p3, p4:
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
     for expected in ("storyboard", "frames", "video", "assembly", "delivery"):
@@ -403,9 +392,8 @@ def test_empty_balance_stops_before_paying(tmp_path):
         paid["n"] += 1
         return []
 
-    p1, _, _, p4, p5 = _patched_run(cj)
-    with p1, patch.object(cj, "build_frames", new=must_not_pay), \
-         patch.object(cj, "render_scenes", new=must_not_pay), p4, p5, \
+    p1, _, p3, p4 = _patched_run(cj)
+    with p1, patch.object(cj, "render_scenes", new=must_not_pay), p3, p4, \
          patch("backend.agents.content.factory.clip_pipeline.fetch_credits",
                new=AsyncMock(return_value=0)):
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))

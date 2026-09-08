@@ -37,38 +37,6 @@ class _FakeKie:
         self.api_key = api_key
 
 
-def test_build_frames_builds_kie_client_with_required_args():
-    """KieClient создаётся с обязательными base_url и api_key.
-
-    Заглушка вида `lambda: object()` когда-то приняла вызов без них, и
-    TypeError всплыл уже на проде, посреди оплаченного прогона. Двойник
-    повторяет настоящую сигнатуру, поэтому пропуск аргумента упадёт здесь.
-    """
-    from backend.agents.content.factory.clip_storyboard import ClipScene
-
-    built = {}
-
-    class _Kie(_FakeKie):
-        def __init__(self, *, base_url, api_key):
-            super().__init__(base_url=base_url, api_key=api_key)
-            built["ok"] = True
-
-        async def create_and_wait(self, *, model, input, **kw):
-            return "http://kie/f.png", "t1"
-
-    scenes = [ClipScene(index=0, beat="b", prompt_ru="кадр", cast=["hero"])]
-    with patch.object(cp, "KieClient", _Kie), \
-         patch.object(cp, "upload_file",
-                      new=AsyncMock(side_effect=lambda p: f"http://x/{p}")), \
-         patch.dict(os.environ, {"KIE_API_KEY": "test-key"}):
-        frames = asyncio.run(cp.build_frames(scenes,
-                                             photos={"hero": "/m/hero.jpg"}))
-
-    assert built.get("ok"), "клиент KIE должен быть создан"
-    assert frames[0]["frame_url"] == "http://kie/f.png"
-
-
-
 def test_assemble_clip_runs_ffmpeg_and_returns_path():
     """Счастливый путь: ffmpeg вызван, вернулся путь к mp4."""
     ran = []

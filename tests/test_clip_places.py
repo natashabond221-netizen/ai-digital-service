@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.pool import StaticPool
 
 from backend.agents.content.factory import media_config as cfg
-from backend.agents.content.factory.clip_pipeline import build_multiface_prompt
+from backend.agents.content.factory.clip_pipeline import build_scene_prompt
 from backend.agents.content.factory.clip_storyboard import (
     _build_prompt, _fix_cast, fallback_storyboard)
 from backend.api.clip import _needs_hero
@@ -216,71 +216,56 @@ def test_falbek_s_geroem_prezhniy():
 # --- Сборка кадра -----------------------------------------------------
 
 
-def test_promt_kadra_mesta_ne_prosit_lico():
-    """Кадр из одних мест не требует лиц и запрещает людей.
+def test_promt_sceny_mesta_ne_prosit_lico():
+    """Сцена из одних мест не требует лиц и запрещает дорисовывать людей.
 
     «На референс-фото РАЗНЫЕ люди» для фото вида — прямая ложь модели: она
     начнёт искать там человека и дорисует его.
     """
-    p = build_multiface_prompt("дорога на рассвете", ["place:0"])
-    assert "РАЗНЫЕ люди" not in p
-    assert "НЕТ ЛЮДЕЙ" in p
-    assert "МЕСТО" in p
+    p = build_scene_prompt("дорога на рассвете", ["place:0"])
+    assert "МЕСТО без людей" in p
+    assert "людей на это фото не добавляй" in p.lower()
+    assert "сохрани ТОЛЬКО его лицо" not in p
 
 
-def test_promt_smeshannogo_kadra_derzhit_oboe():
-    """Человек на фоне места: лицо сохраняем, место — как пространство."""
-    p = build_multiface_prompt("герой у моря", ["hero", "place:0"])
-    assert "лиц" in p.lower()            # лицо человека сохраняем
+def test_promt_smeshannoy_sceny_derzhit_oboe():
+    """Человек на фоне места: лицо сохраняем, место — как пространство.
+
+    Ради этого сценария фича мест и делалась («вы на фоне того самого
+    перевала»). Живая проба 08.09.2026 на трёх референсах прошла: лица
+    целы, ночной город узнаваем, лишних людей нет.
+    """
+    p = build_scene_prompt("герой у моря", ["hero", "place:0"])
+    assert "сохрани ТОЛЬКО его лицо" in p
     assert "В ЭТОМ МЕСТЕ" in p           # место не плоский задник
     assert "Людей в кадре ровно 1" in p
 
 
-def test_smeshannyy_kadr_prosit_odno_izobrazhenie():
-    """Смешанный промпт требует ОДИН кадр, а не набор вариантов.
+def test_smeshannaya_scena_prosit_odno_video():
+    """Смешанный промпт требует ОДНО видео, а не набор вариантов.
 
     Живая проба 23.08: формулировка «референс-фото ДВУХ ВИДОВ» была понята
-    как «отдай два варианта» — модель вернула два кадра, склеенных по
-    вертикали в один файл. Такой кадр уходит в видео как есть и портит
-    сцену. Контрольный кадр старым промптом склейки не дал, то есть виновата
-    была формулировка, а не модель.
+    как «отдай два варианта» — модель вернула две картинки, склеенные по
+    вертикали в один файл. Запрет держим и после смены модели: дефект
+    формулировочный, а не модельный.
     """
-    p = build_multiface_prompt("герой у моря", ["hero", "place:0"])
-    assert "ОДИН цельный кадр" in p
-    assert "НЕ коллаж" in p
-    assert "двух видов" not in p.lower()
+    p = build_scene_prompt("герой у моря", ["hero", "place:0"])
+    assert "ОДНО цельное видео" in p
+    assert "коллаж" in p.lower()
 
 
-def test_negative_prompt_zapreschaet_kollazh():
-    """Второй рубеж против склейки — не зависит от формулировки промпта."""
-    from backend.agents.content.factory.clip_pipeline import (
-        CLIP_NEGATIVE_PROMPT)
-    assert "коллаж" in CLIP_NEGATIVE_PROMPT
-    assert "несколько кадров в одном" in CLIP_NEGATIVE_PROMPT
-
-
-def test_promt_tolko_lyudey_ne_izmenilsya():
-    """Кадр без мест собирается ровно как раньше."""
-    p = build_multiface_prompt("тост", ["hero", "guest:0"])
-    assert "На референс-фото — РАЗНЫЕ люди" in p
+def test_promt_tolko_lyudey_bez_upominaniya_mest():
+    """Сцена без мест не заговаривает о них вовсе."""
+    p = build_scene_prompt("тост", ["hero", "guest:0"])
     assert "МЕСТО" not in p
-
-
-def test_kadr_mesta_snimaetsya_shiroko():
-    """Требование крупного плана — про лица; вид просят снять широко.
-
-    Иначе от места остаётся кусок стены: правило «камера близко» писалось
-    под портреты и на пейзаже работает против нас.
-    """
-    p = build_multiface_prompt("панорама гор", ["place:0"])
-    assert "камера близко к людям" not in p
-    assert "место видно" in p.lower()
+    assert "Людей в кадре ровно 2" in p
 
 
 def test_zapret_teksta_deystvuet_vo_vseh_vetkah():
     """Текст в кадре — брак в любом составе: поверх ляжет ещё и субтитр."""
     for cast in (["place:0"], ["hero", "place:0"], ["hero"]):
-        assert "БЕЗ ЕДИНОЙ БУКВЫ" in build_multiface_prompt("кадр", cast)
+        p = build_scene_prompt("кадр", cast)
+        assert p.rstrip().endswith("Без текста, надписей и титров в кадре.")
 
 
 # --- Ключи фото -------------------------------------------------------

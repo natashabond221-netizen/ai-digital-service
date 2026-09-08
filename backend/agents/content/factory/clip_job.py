@@ -16,12 +16,12 @@ from backend.core.llm_router import router as default_router
 from backend.db.models import ClipJob, ClipPhoto, SongDraft
 from backend.db.session import get_session
 
-from .clip_pipeline import (assemble_clip, build_frames, deliver_clip,
+from .clip_pipeline import (assemble_clip, deliver_clip,
                             ensure_budget, render_scenes)
 from .clip_pipeline import timings_to_lines
 from .assembler import _probe_duration
 from .clip_storyboard import build_clip_storyboard, scenes_for_song
-from .media_clients import fetch_lyric_timings, generate_video_grok_15
+from .media_clients import fetch_lyric_timings
 from .media_config import MEDIA_DIR
 
 CLIP_DIR = MEDIA_DIR / "clip"
@@ -251,14 +251,15 @@ async def run_clip_job(job_id: str, draft_id: str, *,
         # кредитов ушло впустую (недособранный клип бесполезен целиком).
         await ensure_budget(scenes=len(storyboard))
 
-        frames = await build_frames(storyboard, photos=photos)
-
         _set_stage(session_factory, jid, "video")
 
         def _progress(done: int, total: int) -> None:
             _set_stage(session_factory, jid, "video", done=done, total=total)
 
-        videos = await render_scenes(frames, video_fn=generate_video_grok_15,
+        # Сборщика кадра между фото и видео больше нет: фото участников
+        # уходят прямо в видеомодель. Стадия «frames» осталась в БД ради
+        # старых задач, но прогон её больше не проходит.
+        videos = await render_scenes(storyboard, photos=photos,
                                      on_progress=_progress,
                                      cache_dir=str(CLIP_DIR / job_id / "cache"))
 

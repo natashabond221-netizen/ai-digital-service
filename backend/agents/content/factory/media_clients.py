@@ -461,6 +461,89 @@ async def generate_video_grok(
                                        poll_interval=poll_interval)
 
 
+async def generate_video_seedance(
+    prompt: str, *, image_urls: list[str],
+    duration: int = cfg.CLIP_SCENE_SEC,
+    max_wait: int = 900, poll_interval: int = 5,
+) -> str:
+    """Снимает сцену клипа по ФОТО УЧАСТНИКОВ, без сборщика кадра.
+
+    Фото лиц уходят прямо в видеомодель полем `reference_image_urls`.
+    Промежуточное звено «фото → кадр → видео» убрано: на нём подряд
+    сломались пять моделей сборки кадра, дорисовывая героям волосы и меняя
+    причёски (прод 04-08.09.2026). Разведка на живом API 08.09 (4 пробы,
+    228 кр.) показала, что seedance держит лица и на двух людях, и на
+    смешанном составе с фото места.
+
+    ⚠ Контракт этой модели: `reference_image_urls` — МАССИВ (до 9);
+    одноимённого смысла у `first_frame_url` нет — там один стартовый кадр,
+    то есть возврат к пересборке. `generate_audio` по умолчанию true и
+    удорожает генерацию: у клипа своя песня, звук модели не нужен.
+
+    Args:
+        prompt: описание сцены с ролями референсов и запретами.
+        image_urls: публичные URL фото участников и мест, по порядку.
+        duration: длительность сцены, секунды (4-15).
+        max_wait: предельное ожидание готовности, секунды.
+        poll_interval: пауза между опросами, секунды.
+
+    Returns:
+        URL готового mp4.
+
+    Raises:
+        MediaClientError: задача упала, истёк таймаут или сеть недоступна.
+    """
+    body = {
+        "model": cfg.CLIP_VIDEO_MODEL,
+        "input": {
+            "prompt": prompt,
+            "reference_image_urls": image_urls,
+            "duration": duration,
+            "resolution": cfg.CLIP_VIDEO_RESOLUTION,
+            "aspect_ratio": "9:16",
+            "generate_audio": False,
+        },
+    }
+    return await _grok_submit_and_wait(body, max_wait=max_wait,
+                                       poll_interval=poll_interval)
+
+
+async def generate_video_text(
+    prompt: str, *, duration: int = cfg.CLIP_SCENE_SEC,
+    max_wait: int = 900, poll_interval: int = 5,
+) -> str:
+    """Снимает сцену БЕЗ фото — модель придумывает картинку сама.
+
+    Клип про город, страну или путешествие фото участников не имеет вовсе.
+    Подать пустой список референсов нельзя: модель нарисует случайных
+    людей. Grok text-to-video вдвое дешевле seedance на этой задаче
+    (2.4 кр/с против 3.8), а провайдер у нас уже подключён.
+
+    Args:
+        prompt: описание сцены из раскадровки.
+        duration: длительность сцены, секунды.
+        max_wait: предельное ожидание готовности, секунды.
+        poll_interval: пауза между опросами, секунды.
+
+    Returns:
+        URL готового mp4.
+
+    Raises:
+        MediaClientError: задача упала, истёк таймаут или сеть недоступна.
+    """
+    body = {
+        "model": cfg.CLIP_TEXT_VIDEO_MODEL,
+        "input": {
+            "prompt": prompt,
+            "duration": duration,
+            "resolution": cfg.CLIP_VIDEO_RESOLUTION,
+            "aspect_ratio": "9:16",
+        },
+    }
+    return await _grok_submit_and_wait(body, max_wait=max_wait,
+                                       poll_interval=poll_interval)
+
+
 async def generate_video_grok_15(
     prompt: str, *, image_url: str, duration: int = cfg.GROK_CLIP_DURATION,
     max_wait: int = 600, poll_interval: int = 5,
