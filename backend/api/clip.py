@@ -18,12 +18,12 @@ from sqlalchemy.orm import Session
 
 from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory.clip_job import create_clip_job, run_clip_job
-from backend.core import clip_signing
+from backend.core import clip_signing, quotas
 from backend.core.settings import settings
 from backend.core.image_validation import (EXT_BY_FORMAT, PhotoRejected,
                                            validate_photo)
 from backend.db import session as _session_module
-from backend.db.models import ClipJob, ClipPhoto, SongDraft
+from backend.db.models import ClipJob, ClipPhoto, SongDraft, Subscriber
 
 router = APIRouter(prefix="/clip", tags=["clip"])
 
@@ -38,21 +38,66 @@ DAILY_LIMIT = int(os.environ.get("CLIP_DAILY_LIMIT", "5"))
 FREEFORM_EVENT_MARKS = ("💜", "на душе")
 
 
-def _check_invite(invite: str) -> None:
-    """Пускает только по коду доступа, если код задан.
+def _check_invite(invite: str, db: Session) -> Subscriber | None:
+    """Пускает по персональному коду подписчика либо по общему коду.
 
-    Переменная читается на каждый запрос, а не на импорте: иначе смена
-    кода потребует перезапуска сервиса.
+    Два пути намеренно: персональные коды (таблица `subscribers`) несут
+    личную квоту, общий `CLIP_INVITE_CODE` остаётся для своих и демо —
+    у них квоты нет, их держит только глобальный суточный потолок.
+
+    Персональный код проверяется ПЕРВЫМ: иначе выданный подписчику код,
+    случайно совпавший с общим, молча потерял бы свою квоту.
+
+    Переменная окружения читается на каждый запрос, а не на импорте: иначе
+    смена кода потребует перезапуска сервиса.
 
     Args:
         invite: код, присланный формой.
+        db: сессия БД.
+
+    Returns:
+        Подписчик, если вошли по персональному коду; иначе None.
 
     Raises:
-        HTTPException: код задан и не совпал (403).
+        HTTPException: код не подошёл ни под один путь (403).
     """
+    sub = quotas.find_subscriber(db, invite)
+    if sub is not None:
+        return sub
     expected = os.environ.get("CLIP_INVITE_CODE", "")
     if expected and invite != expected:
         raise HTTPException(status_code=403, detail="нужен код доступа")
+    return None
+
+
+def _check_quota(db: Session, sub: Subscriber | None) -> None:
+    """Не пускает подписчика за пределы оплаченной квоты клипов.
+
+    Отказ обязан случиться ДО первой платной сцены: недособранный клип
+    бесполезен целиком, а деньги за него уже списаны (та же логика, что у
+    `ensure_budget` в clip_pipeline).
+
+    Вход по общему коду (`sub is None`) квоты не имеет — его ограничивает
+    только глобальный суточный потолок.
+
+    Args:
+        db: сессия БД.
+        sub: подписчик или None.
+
+    Raises:
+        HTTPException: личная квота на период исчерпана (429).
+    """
+    if sub is None:
+        return
+    used = quotas.clips_used(db, sub)
+    if used >= sub.clips_limit:
+        logger.info("квоты: {} исчерпал клипы {}/{}",
+                    sub.name or sub.id, used, sub.clips_limit)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Клипы на этот месяц закончились ({used} из "
+                   f"{sub.clips_limit}). Квота обновится в следующем "
+                   f"периоде — или напишите нам, чтобы докупить клип")
 
 
 def _check_rate(db: Session) -> None:
@@ -63,8 +108,10 @@ def _check_rate(db: Session) -> None:
     клип стоит ~450 кредитов реальных денег, поэтому счётчик обязан
     переживать перезапуск.
 
-    Глобальный счётчик, а не по пользователю: пока фича закрыта
-    инвайт-кодом, задача лимита — не справедливость, а потолок трат.
+    Предохранитель поверх личных квот (`_check_quota`), а не замена им:
+    личные квоты делят деньги справедливо, а этот потолок ловит то, чего
+    они поймать не могут, — ошибку в самих квотах и одновременный приход
+    всех подписчиков разом. За ночь такой залп выносит баланс KIE целиком.
 
     Args:
         db: сессия БД.
@@ -252,13 +299,17 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
         {"job_id": str}.
 
     Raises:
-        HTTPException: 403 — неверный код; 429 — суточный лимит; 404 —
+        HTTPException: 403 — неверный код; 429 — личная квота или
+            суточный лимит; 404 —
             черновик не найден; 400 — нет согласия, негодный состав
             участников или фото не прошло проверку.
     """
     # Порядок намеренный: сперва то, что защищает баланс, — отказ не должен
-    # зависеть от валидности остальной формы.
-    _check_invite(invite)
+    # зависеть от валидности остальной формы. Личная квота идёт перед
+    # глобальным потолком: подписчику важнее внятное «клипы кончились»,
+    # чем «сервис занят».
+    sub = _check_invite(invite, db)
+    _check_quota(db, sub)
     _check_rate(db)
     did = _uuid_or_404(draft_id, "Черновик не найден")
     draft = db.get(SongDraft, did)
@@ -323,7 +374,8 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
     # (~1000 кр.), готового клипа не получили ни одного.
     try:
         job_id = create_clip_job(draft_id, contact=contact,
-                                 contact_kind=contact_kind, photos=saved)
+                                 contact_kind=contact_kind, photos=saved,
+                                 subscriber_id=str(sub.id) if sub else None)
     except IntegrityError:
         # Проиграли гонку: задачу успел создать параллельный запрос.
         # Подключаемся к ней вместо второй оплаченной генерации.
