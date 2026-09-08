@@ -94,9 +94,6 @@ def test_clip_job_lifecycle_done(tmp_path):
 
     with patch.object(cj, "build_clip_storyboard",
                       new=AsyncMock(return_value=_STORYBOARD)), \
-         patch.object(cj, "build_frames",
-                      new=AsyncMock(return_value=[
-                          {"index": 0, "prompt": "p", "frame_url": "http://x/0.png"}])), \
          patch.object(cj, "render_scenes",
                       new=AsyncMock(return_value=[
                           {"index": 0, "path": "http://v/0.mp4", "status": "done"}])), \
@@ -165,9 +162,6 @@ def test_original_photo_is_never_deleted(tmp_path):
 
     with patch.object(cj, "build_clip_storyboard",
                       new=AsyncMock(return_value=_STORYBOARD)), \
-         patch.object(cj, "build_frames",
-                      new=AsyncMock(return_value=[
-                          {"index": 0, "prompt": "p", "frame_url": "http://x/0.png"}])), \
          patch.object(cj, "render_scenes",
                       new=AsyncMock(return_value=[
                           {"index": 0, "path": "http://v/0.mp4", "status": "done"}])), \
@@ -208,12 +202,14 @@ def test_clip_job_failure_keeps_song(tmp_path):
     assert draft.track_path == "/media/song/a.mp3"
 
 
-def test_render_scenes_called_with_video_fn(tmp_path):
-    """render_scenes получает генератор видео.
+def test_render_scenes_called_with_scenes_and_photos(tmp_path):
+    """render_scenes получает сцены раскадровки и фото участников.
 
-    Остальные тесты подменяют render_scenes целиком, поэтому пропущенный
-    обязательный video_fn всплыл бы только на проде — TypeError посреди
-    оплаченного прогона.
+    Сборщика кадра между ними больше нет (08.09.2026): фото уходят прямо в
+    видеомодель, а какую именно звать — решает render_scenes по составу
+    сцены. Остальные тесты подменяют её целиком, поэтому разъехавшийся
+    контракт всплыл бы только на проде — TypeError посреди оплаченного
+    прогона.
     """
     from backend.agents.content.factory import clip_job as cj
     Session_ = _factory()
@@ -223,8 +219,9 @@ def test_render_scenes_called_with_video_fn(tmp_path):
 
     seen = {}
 
-    async def fake_render(scenes, *, video_fn, **kw):
-        seen["video_fn"] = video_fn
+    async def fake_render(scenes, *, photos, **kw):
+        seen["scenes"] = scenes
+        seen["photos"] = photos
         return [{"index": 0, "path": "http://v/0.mp4", "status": "done"}]
 
     photo = tmp_path / "hero4.jpg"
@@ -236,16 +233,14 @@ def test_render_scenes_called_with_video_fn(tmp_path):
 
     with patch.object(cj, "build_clip_storyboard",
                       new=AsyncMock(return_value=_STORYBOARD)), \
-         patch.object(cj, "build_frames",
-                      new=AsyncMock(return_value=[
-                          {"index": 0, "prompt": "p", "frame_url": "http://x/0.png"}])), \
          patch.object(cj, "render_scenes", new=fake_render), \
          patch.object(cj, "assemble_clip",
                       new=AsyncMock(return_value="/media/clip/final.mp4")), \
          patch.object(cj, "deliver_clip", new=AsyncMock(return_value=None)):
         asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
 
-    assert seen["video_fn"] is cj.generate_video_grok_15
+    assert seen["scenes"] == _STORYBOARD, "сцены едут как есть, без кадров"
+    assert "hero" in seen["photos"], "фото участников доезжают до сцен"
 
 
 def _run_clip_with_timings(cj, fac, tmp_path, *, draft_id, jid,
@@ -269,9 +264,6 @@ def _run_clip_with_timings(cj, fac, tmp_path, *, draft_id, jid,
                          else {"return_value": fetch_result}))
     with patch.object(cj, "build_clip_storyboard",
                       new=AsyncMock(return_value=_STORYBOARD)), \
-         patch.object(cj, "build_frames",
-                      new=AsyncMock(return_value=[
-                          {"index": 0, "prompt": "p", "frame_url": "http://x/0.png"}])), \
          patch.object(cj, "render_scenes",
                       new=AsyncMock(return_value=[
                           {"index": 0, "path": "http://v/0.mp4", "status": "done"}])), \
