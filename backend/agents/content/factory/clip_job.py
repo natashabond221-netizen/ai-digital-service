@@ -265,7 +265,8 @@ async def run_clip_job(job_id: str, draft_id: str, *,
         _set_stage(session_factory, jid, "assembly")
         timings = await _lyric_timings(suno_task_id, suno_audio_id)
         path = await assemble_clip(videos, music_path=track, lyrics=lyrics,
-                                   job_id=job_id, timings=timings)
+                                   job_id=job_id, timings=timings,
+                                   song_sec=song_s)
 
         _drop_photos(session_factory, jid, photos)
         with session_factory() as s:
