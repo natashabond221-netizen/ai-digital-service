@@ -1,9 +1,17 @@
+import { useEffect } from "react";
 import { useSongWizard } from "@/state/SongWizardContext";
 import { Textarea } from "@/components/ui/textarea";
 import { MoodTiles } from "@/components/MoodTiles";
+import { HeroCard } from "@/components/HeroCard";
 
 export default function FeelingScreen() {
-  const { data, setField } = useSongWizard();
+  const { data, setField, addHero, updateHero, clipFacesLeft } = useSongWizard();
+  // Карточка одна и заводится сразу: у песни о настроении героев нет, но
+  // клип к ней бывает с лицом — человек на фоне тех самых мест. Имя и
+  // фото здесь необязательны, `canProceed('feeling')` их не требует.
+  useEffect(() => { if (data.heroes.length === 0) addHero(); },
+            [data.heroes.length, addHero]);
+  const clipFull = clipFacesLeft() === 0;
   return (
     <div className="space-y-5">
       <div>
@@ -30,6 +38,18 @@ export default function FeelingScreen() {
         <Textarea placeholder="сегодня шёл первый снег…" maxLength={500}
           value={data.special} onChange={(e) => setField("special", e.target.value)} />
       </label>
+      <div>
+        <span className="text-sm">Кто в кадре <span className="text-muted">(необязательно)</span></span>
+        <p className="text-muted text-sm mb-2">
+          Клип к такой песне строится из мест. Хотите попасть в кадр —
+          загрузите фото и отметьте «в клип».
+        </p>
+        {data.heroes.map((h, i) => (
+          // Ключ — card_id, а не индекс: см. GuestsScreen.
+          <HeroCard key={h.card_id ?? i} hero={h} index={i} mood={data.mood}
+            clipFull={clipFull} onChange={(p) => updateHero(i, p)} />
+        ))}
+      </div>
     </div>
   );
 }

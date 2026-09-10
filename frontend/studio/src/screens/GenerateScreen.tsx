@@ -13,7 +13,7 @@ const STAGE_LABEL: Record<string, string> = {
 const STAGE_ORDER = ["queued", "tagging", "suno", "download"];
 
 export default function GenerateScreen() {
-  const { data, setField, reset } = useSongWizard();
+  const { data, setField, reset, clipPeople } = useSongWizard();
   const [stage, setStage] = useState("queued");
   const [failed, setFailed] = useState(false);
   const [trackPath, setTrackPath] = useState<string | null>(null);
@@ -72,7 +72,8 @@ export default function GenerateScreen() {
   if (trackPath && showClip && data.draftId) return (
     <div className="space-y-4">
       <Button variant="ghost" onClick={() => setShowClip(false)}>← К песне</Button>
-      <ClipScreen draftId={data.draftId} event={data.event} />
+      <ClipScreen draftId={data.draftId} event={data.event}
+                  people={clipPeople()} />
     </div>
   );
 

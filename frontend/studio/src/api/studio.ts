@@ -1,5 +1,23 @@
-export interface Hero { name: string; surname?: string; bio?: string; traits?: string; habits?: string; phrase?: string; }
-export interface Guest { name: string; role?: string; wish?: string; audio_path?: string | null; transcript?: string | null; }
+/** Фото человека в карточке: путь на сервере и подпись владения.
+ *
+ * Подпись — единственное доказательство, что снимок наш: черновика песни
+ * в момент загрузки ещё нет, привязать файл к владельцу нечем. Без неё
+ * клип фото не примет. */
+export interface PhotoRef { photo_path: string; photo_sig: string; }
+
+/** Общее у карточек героя и гостя: свой id, фото и участие в клипе.
+ *
+ * `card_id` заводится при создании карточки (crypto.randomUUID) и больше
+ * не меняется: он и связывает снимок с человеком, когда карточку из
+ * середины списка удаляют, а порядковые номера съезжают. */
+export interface PhotoCard {
+  card_id?: string;
+  photo_path?: string | null;
+  photo_sig?: string | null;
+  in_clip?: boolean;
+}
+export interface Hero extends PhotoCard { name: string; surname?: string; bio?: string; traits?: string; habits?: string; phrase?: string; }
+export interface Guest extends PhotoCard { name: string; role?: string; wish?: string; audio_path?: string | null; transcript?: string | null; }
 export interface LyricsPayload {
   event: string; heroes: Hero[]; guests: Guest[];
   theme: string; theme_audio_path?: string | null; genre: string;
@@ -88,6 +106,33 @@ export async function transcribeVoice(blob: Blob): Promise<{ audio_path: string;
   return r.json() as Promise<{ audio_path: string; transcript: string | null }>;
 }
 
+/** Грузит фото человека в карточке героя или гостя.
+ *
+ * Отдельно от запуска клипа: снимок нужен на экране героев, когда
+ * черновика песни ещё нет. Ответ несёт подпись пути — её карточка хранит
+ * рядом с путём и отдаёт клипу при запуске.
+ */
+export async function uploadPhoto(file: File): Promise<PhotoRef & { width: number; height: number }> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const r = await fetch("/studio/photo", { method: "POST", body: fd });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({}));
+    throw new ApiError(r.status, (detail as { detail?: string }).detail ?? `HTTP ${r.status}`);
+  }
+  return r.json() as Promise<PhotoRef & { width: number; height: number }>;
+}
+
+/** Просит впечатление о характере человека по его фото — в поле «биография».
+ *
+ * Пустая строка — законный ответ: vision мог не сработать, и песня тогда
+ * пишется без портрета.
+ */
+export async function describePhoto(ref: PhotoRef, mood: string): Promise<string> {
+  const r = await post<{ bio: string }>("/studio/photo/portrait", { ...ref, mood });
+  return r.bio;
+}
+
 export function streamEvents(draftId: string, onEvent: (e: SseEvent) => void): () => void {
   const es = new EventSource(`/studio/song/${draftId}/events`);
   es.onmessage = (ev) => {
@@ -111,6 +156,29 @@ export interface ClipPhotoUpload {
   ord: number;
 }
 
+/** Человек, чьё лицо едет в клип: снимок уже на сервере, с подписью.
+ *
+ * Собирается из карточек мастера песни, отмеченных «в клип». `card_id`
+ * держит связь «фото ↔ карточка»: `ord` ненадёжен, карточку из середины
+ * списка можно удалить. */
+export interface ClipPerson {
+  card_id: string;
+  name: string;
+  role: "hero" | "guest";
+  ord: number;
+  photo_path: string;
+  photo_sig: string;
+}
+
+/** Уже загруженное фото в форме запуска клипа. */
+export interface ClipPhotoPath {
+  photo_path: string;
+  photo_sig: string;
+  role: "hero" | "guest" | "together" | "place";
+  ord: number;
+  card_id?: string;
+}
+
 /**
  * Запускает сборку клипа. Фото уходят multipart — как голос гостя в /stt.
  *
@@ -119,12 +187,16 @@ export interface ClipPhotoUpload {
  * каталога. Порядок в `roles` обязан совпадать с порядком файлов.
  */
 export async function startClip(draftId: string, opts: {
-  photos: ClipPhotoUpload[]; contact: string; contactKind: string; invite?: string;
+  photos: ClipPhotoUpload[]; photoPaths?: ClipPhotoPath[];
+  contact: string; contactKind: string; invite?: string;
 }): Promise<{ job_id: string; tg_deeplink?: string | null }> {
   const fd = new FormData();
   for (const p of opts.photos) fd.append("photos", p.file);
   fd.append("roles", JSON.stringify(
     opts.photos.map((p) => ({ role: p.role, ord: p.ord }))));
+  // Люди приезжают путями: их снимки загрузила ещё карточка героя, и
+  // грузить второй раз человека заставлять незачем.
+  if (opts.photoPaths?.length) fd.append("photo_paths", JSON.stringify(opts.photoPaths));
   fd.append("contact", opts.contact);
   fd.append("contact_kind", opts.contactKind);
   fd.append("consent", "true");       // форма шлётся только с отмеченной галкой

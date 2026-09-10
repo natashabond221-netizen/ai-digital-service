@@ -28,6 +28,10 @@ from backend.db.models import ClipJob, ClipPhoto, SongDraft, Subscriber
 router = APIRouter(prefix="/clip", tags=["clip"])
 
 UPLOAD_DIR = cfg.MEDIA_DIR / "clip" / "upload"
+# Фото людей, загруженные ещё в карточках мастера песни (`/studio/photo`).
+# Сюда клип ходит только читать: оригиналы стирает санация по возрасту,
+# а конвейер удаляет лишь свои копии внутри папки прогона.
+SONG_PHOTO_DIR = cfg.MEDIA_DIR / "song_photo"
 DAILY_LIMIT = int(os.environ.get("CLIP_DAILY_LIMIT", "5"))
 
 # Приметы «свободного» повода — песни без героев («Что у тебя на душе»).
@@ -166,12 +170,36 @@ def _needs_hero(event: str) -> bool:
     return not any(mark in event for mark in FREEFORM_EVENT_MARKS)
 
 
-def _parse_roles(raw: str, count: int, *, needs_hero: bool = True,
-                 ) -> list[tuple[str, int]]:
-    """Разбирает JSON-описание ролей и проверяет состав участников.
+def _role_of(item: dict) -> tuple[str, int]:
+    """Достаёт роль и порядок из одного описания фото.
 
-    Проверяется ДО записи файлов на диск: отказ не должен оставлять после
-    себя чужие лица в папке загрузок.
+    Args:
+        item: словарь с ключами `role` и `ord` (из формы или из JSON).
+
+    Returns:
+        Пара `(роль, порядок)`; порядок не бывает отрицательным.
+
+    Raises:
+        HTTPException: 400 — роль вне словаря или порядок не число.
+    """
+    role = str(item.get("role") or "")
+    if role not in ClipPhoto.ROLES:
+        raise HTTPException(status_code=400,
+                            detail=f"Неизвестная роль фото: {role}")
+    try:
+        ord_ = int(item.get("ord") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Порядок фото не число")
+    return role, max(ord_, 0)
+
+
+def _parse_roles(raw: str, count: int) -> list[tuple[str, int]]:
+    """Разбирает JSON-описание ролей загруженных файлов.
+
+    Состав участников здесь НЕ проверяется: фото приезжают из двух
+    источников — файлами и путями с этапа песни, — а инварианты состава
+    (один герой, потолки, отсутствие дублей) обязаны считаться по
+    объединённому списку. Их держит `_check_composition`.
 
     Args:
         raw: JSON-массив вида `[{"role":"hero","ord":0}, ...]`, по индексу
@@ -182,10 +210,12 @@ def _parse_roles(raw: str, count: int, *, needs_hero: bool = True,
         Список `(роль, порядок)` в порядке файлов.
 
     Raises:
-        HTTPException: 400 — состав не годится для сборки клипа.
+        HTTPException: 400 — JSON не разобран или роль не годится.
     """
     try:
-        items = json.loads(raw or "")
+        # Пустое поле — законный случай: все фото приехали путями, файлов в
+        # запросе нет вовсе.
+        items = json.loads(raw or "[]")
     except ValueError:
         raise HTTPException(status_code=400, detail="Роли фото не разобраны")
     if not isinstance(items, list) or len(items) != count:
@@ -197,16 +227,26 @@ def _parse_roles(raw: str, count: int, *, needs_hero: bool = True,
     for item in items:
         if not isinstance(item, dict):
             raise HTTPException(status_code=400, detail="Роль фото не разобрана")
-        role = str(item.get("role") or "")
-        if role not in ClipPhoto.ROLES:
-            raise HTTPException(status_code=400,
-                                detail=f"Неизвестная роль фото: {role}")
-        try:
-            ord_ = int(item.get("ord") or 0)
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=400, detail="Порядок фото не число")
-        roles.append((role, max(ord_, 0)))
+        roles.append(_role_of(item))
+    return roles
 
+
+def _check_composition(roles: list[tuple[str, int]], *,
+                       needs_hero: bool = True) -> None:
+    """Проверяет состав участников клипа по ОБЪЕДИНЁННОМУ списку фото.
+
+    Проверяется ДО записи файлов на диск: отказ не должен оставлять после
+    себя чужие лица в папке загрузок. Список объединяет оба источника —
+    файлы формы и пути с этапа песни: иначе потолок гостей обходился бы
+    простым разделением фото между полями.
+
+    Args:
+        roles: пары `(роль, порядок)` всех фото запуска.
+        needs_hero: обязательно ли фото героя (см. `_needs_hero`).
+
+    Raises:
+        HTTPException: 400 — состав не годится для сборки клипа.
+    """
     # Пара (роль, порядок) — идентификатор участника: по ней строится имя
     # копии фото и ключ в словаре кадров. Дубликат тихо ломает три вещи
     # сразу: вторая копия затирает первую на диске, оба фото схлопываются
@@ -236,7 +276,62 @@ def _parse_roles(raw: str, count: int, *, needs_hero: bool = True,
     if sum(1 for r, _ in roles if r == "together") > 1:
         raise HTTPException(status_code=400,
                             detail="Совместное фото может быть только одно")
-    return roles
+
+
+def _parse_photo_paths(raw: str) -> list[tuple[str, str, int, str | None]]:
+    """Разбирает фото, уже лежащие на сервере с этапа песни.
+
+    Второй раз человек снимок не грузит: карточка героя отправила его в
+    `/studio/photo` и держит путь с подписью. Подпись здесь и есть
+    доказательство владения — черновика песни в момент загрузки ещё не
+    было, привязать файл к владельцу было нечем. Без верной подписи путь
+    перебираем, а за ним лицо живого человека.
+
+    Проверок две, и обе обязательны: подпись доказывает, что путь выдали
+    мы, а сверка каталога — что подписан именно файл из папки фото песни
+    (иначе подписанный путь открыл бы любой файл на диске).
+
+    Args:
+        raw: JSON-массив `[{"photo_path", "photo_sig", "role", "ord",
+            "card_id"}, ...]`.
+
+    Returns:
+        Список `(путь, роль, порядок, card_id)`.
+
+    Raises:
+        HTTPException: 400 — JSON не разобран, подпись не сошлась, файла
+            нет или он лежит вне папки фото песни.
+    """
+    try:
+        items = json.loads(raw or "[]")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Фото не разобраны")
+    if not isinstance(items, list):
+        raise HTTPException(status_code=400, detail="Фото не разобраны")
+
+    root = Path(SONG_PHOTO_DIR).resolve()
+    out: list[tuple[str, str, int, str | None]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=400, detail="Фото не разобрано")
+        path = str(item.get("photo_path") or "")
+        sig = str(item.get("photo_sig") or "")
+        if not path or not clip_signing.verify_song_photo_sig(path, sig):
+            logger.warning("клип: фото {} без верной подписи", path)
+            raise HTTPException(
+                status_code=400,
+                detail="Это фото сюда не подходит — загрузите его заново")
+        resolved = Path(path).resolve()
+        if resolved.parent != root or not resolved.is_file():
+            logger.warning("клип: фото {} вне папки песни или пропало", path)
+            raise HTTPException(
+                status_code=400,
+                detail="Это фото сюда не подходит — загрузите его заново")
+        role, ord_ = _role_of(item)
+        card_id = item.get("card_id")
+        out.append((str(resolved), role, ord_,
+                    str(card_id)[:64] if card_id else None))
+    return out
 
 
 def _tg_deeplink(job_id: str) -> str | None:
@@ -274,8 +369,9 @@ def _live_job(db: Session, did: uuid.UUID) -> ClipJob | None:
 
 @router.post("/{draft_id}/start")
 async def start_clip(draft_id: str, bg: BackgroundTasks,
-                     photos: list[UploadFile] = File(...),
-                     roles: str = Form(...),
+                     photos: list[UploadFile] = File(default=[]),
+                     roles: str = Form(""),
+                     photo_paths: str = Form(""),
                      contact: str = Form(...),
                      contact_kind: str = Form(...),
                      consent: str = Form(...),
@@ -283,12 +379,20 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
                      db: Session = Depends(get_db)) -> dict:
     """Принимает фото участников и запускает фоновую сборку клипа.
 
+    Источников фото два, и они смешиваются в одном запуске. Люди приезжают
+    путями: их снимки загрузила ещё карточка героя (`/studio/photo`), и
+    грузить второй раз человека заставлять незачем. Совместное фото и
+    места по-прежнему выбираются прямо здесь и едут файлами.
+
     Args:
         draft_id: UUID черновика песни.
         bg: фоновые задачи FastAPI.
-        photos: фото героя и гостей (каждое проверяется по содержимому).
+        photos: фото, выбранные прямо в форме клипа (каждое проверяется по
+            содержимому).
         roles: JSON-массив `[{"role":"hero","ord":0}, ...]`, по индексу
             совпадающий с `photos`.
+        photo_paths: JSON-массив уже загруженных фото
+            `[{"photo_path", "photo_sig", "role", "ord", "card_id"}, ...]`.
         contact: куда доставить ссылку.
         contact_kind: telegram или email.
         consent: "true" — пользователь подтвердил права на ВСЕ фото.
@@ -320,17 +424,24 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
             status_code=400,
             detail="Нужно согласие: подтвердите, что имеете право "
                    "использовать эти фото")
-    if not photos:
+    # Пути разбираются ДО чтения файлов: подпись не сошлась — отказ дешевле
+    # разбора мегабайтов, а на диске ничего не остаётся.
+    ready = _parse_photo_paths(photo_paths)
+    parsed_roles = _parse_roles(roles, len(photos))
+    if not photos and not ready:
         raise HTTPException(status_code=400, detail="Нужно хотя бы одно фото")
-    if len(photos) > cfg.CLIP_MAX_PHOTOS:
+    if len(photos) + len(ready) > cfg.CLIP_MAX_PHOTOS:
         raise HTTPException(
             status_code=400,
             detail=f"Фото не больше {cfg.CLIP_MAX_PHOTOS}: герой, "
                    f"до {cfg.CLIP_MAX_GUESTS} гостей, одно совместное и "
                    f"до {cfg.CLIP_MAX_PLACES} мест")
 
-    parsed_roles = _parse_roles(roles, len(photos),
-                                needs_hero=_needs_hero(draft.event or ""))
+    # Состав считается по ОБЪЕДИНЁННОМУ списку: инварианты выверены
+    # прод-инцидентами, и разделение фото между двумя полями формы не
+    # должно давать способ их обойти.
+    _check_composition(parsed_roles + [(role, ord_) for _, role, ord_, _ in ready],
+                       needs_hero=_needs_hero(draft.event or ""))
 
     # КАЖДОЕ фото проверяется по содержимому, и всё — ДО записи на диск:
     # одно битое фото роняет запрос целиком, не оставляя мусора и не
@@ -362,11 +473,15 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
     # 500 "File type not supported": тип он определяет по имени (инцидент
     # 2026-07-21, клип падал на первой же загрузке фото).
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    saved: list[tuple[str, str, int]] = []
+    saved: list[tuple[str, str, int, str | None]] = []
     for (data, ext), (role, ord_) in zip(blobs, parsed_roles):
         path = UPLOAD_DIR / (uuid.uuid4().hex + ext)
         path.write_bytes(data)
-        saved.append((str(path), role, ord_))
+        saved.append((str(path), role, ord_, None))
+    # Оригиналы с этапа песни остаются на месте: create_clip_job копирует
+    # их в папку прогона, а стирает копии только конвейер. Повторный запуск
+    # клипа по той же песне обязан быть возможен.
+    saved.extend(ready)
 
     # Гонку закрывает БД, а не код: уникальный индекс на живую задачу
     # черновика. Прод 13.08.2026 — два одновременных запроса прошли

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
 import uuid as _uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -98,7 +99,7 @@ def _drop_photos(session_factory, jid: _uuid.UUID,
 
 
 def create_clip_job(draft_id: str, *, contact: str, contact_kind: str,
-                    photos: list[tuple[str, str, int]],
+                    photos: list[tuple],
                     subscriber_id: str | None = None,
                     session_factory=get_session) -> str:
     """Создаёт запись задачи в статусе running с фото всех участников.
@@ -107,7 +108,10 @@ def create_clip_job(draft_id: str, *, contact: str, contact_kind: str,
         draft_id: идентификатор SongDraft.
         contact: куда доставить ссылку.
         contact_kind: telegram или email.
-        photos: список `(путь, роль, порядок)`; роль — hero/guest/together.
+        photos: список `(путь, роль, порядок)` либо
+            `(путь, роль, порядок, card_id)`; роль — hero/guest/together/place.
+            Короткая форма остаётся ради старых вызовов: `card_id` тогда
+            None, и раскадровка соберётся по `ord`, как раньше.
             Оригиналы не изменяются — в задачу ложатся копии внутри папки
             прогона.
         subscriber_id: чья квота расходуется; None — вход по общему коду.
@@ -117,8 +121,9 @@ def create_clip_job(draft_id: str, *, contact: str, contact_kind: str,
         Идентификатор созданного ClipJob строкой.
     """
     jid = _uuid.uuid4()
-    copies = [(_adopt_photo(path, str(jid), f"{role}_{ord_}"), role, ord_)
-              for path, role, ord_ in photos]
+    copies = [(_adopt_photo(item[0], str(jid), f"{item[1]}_{item[2]}"),
+               item[1], item[2], item[3] if len(item) > 3 else None)
+              for item in photos]
     with session_factory() as s:
         s.add(ClipJob(id=jid, status="running", stage="queued",
                       draft_id=_uuid.UUID(draft_id), contact=contact,
@@ -126,8 +131,9 @@ def create_clip_job(draft_id: str, *, contact: str, contact_kind: str,
                       subscriber_id=(_uuid.UUID(subscriber_id)
                                      if subscriber_id else None),
                       consent_at=datetime.now(timezone.utc)))
-        s.add_all([ClipPhoto(job_id=jid, path=p, role=role, ord=ord_)
-                   for p, role, ord_ in copies])
+        s.add_all([ClipPhoto(job_id=jid, path=p, role=role, ord=ord_,
+                             card_id=card_id)
+                   for p, role, ord_, card_id in copies])
         s.commit()
     return str(jid)
 
@@ -141,7 +147,59 @@ def _photo_key(role: str, ord_: int) -> str:
     return f"{role}:{ord_}" if role in ("guest", "place") else role
 
 
-def _photo_names(heroes: list, guests: list) -> dict[str, str]:
+def _card_position(cards: list, card_id: str | None) -> int | None:
+    """Позиция карточки с таким `card_id` в списке черновика.
+
+    Args:
+        cards: `SongDraft.heroes` или `SongDraft.guests`.
+        card_id: идентификатор карточки из ClipPhoto (может быть None).
+
+    Returns:
+        Индекс карточки или None, если её в черновике нет.
+    """
+    if not card_id:
+        return None
+    for i, card in enumerate(cards or []):
+        if isinstance(card, dict) and card.get("card_id") == card_id:
+            return i
+    return None
+
+
+def _photo_keys(rows: list, *, heroes: list, guests: list) -> list[str]:
+    """Ключи раскадровки для строк ClipPhoto — по позиции карточки человека.
+
+    `ord` фото перестал быть надёжным идентификатором: снимок живёт в
+    карточке героя или гостя всё время заполнения мастера, а карточку из
+    середины списка можно удалить. Тогда карточки сдвигаются, а `ord`
+    остаются прежними — имя из `_photo_names` (оно берётся по позиции
+    карточки) село бы на чужое лицо.
+
+    Фолбэк на `ord` — в двух случаях: `card_id` нет вовсе (задача старше
+    этой правки) и карточка в черновике не нашлась (её удалили уже ПОСЛЕ
+    загрузки фото). Терять снимок молча хуже, чем поставить его по
+    прежнему номеру.
+
+    Args:
+        rows: строки ClipPhoto одной задачи.
+        heroes: `SongDraft.heroes`.
+        guests: `SongDraft.guests`.
+
+    Returns:
+        Ключи в порядке строк: «hero», «guest:0», «place:0», «together».
+    """
+    out: list[str] = []
+    for r in rows:
+        pos = None
+        if r.role == "guest":
+            pos = _card_position(guests, getattr(r, "card_id", None))
+        elif r.role == "hero":
+            pos = _card_position(heroes, getattr(r, "card_id", None))
+        out.append(_photo_key(r.role, r.ord if pos is None else pos))
+    return out
+
+
+def _photo_names(heroes: list, guests: list, *,
+                 rows: list | None = None) -> dict[str, str]:
     """Имена участников по ключам фото — для привязки к слотам `@ImageN`.
 
     Именованная роль рядом со ссылкой на слот («Сергей references
@@ -158,11 +216,24 @@ def _photo_names(heroes: list, guests: list) -> dict[str, str]:
         карточки пропускаются — промпт возьмёт ролевое обозначение.
 
     Героев в черновике может быть несколько, а фото героя в клипе одно
-    (`_photo_key` не нумерует роль `hero`): имя берётся у первого — он и
-    есть тот, кому клип.
+    (`_photo_key` не нумерует роль `hero`). Имя берётся у ТОЙ карточки,
+    чьё фото поехало: в клип отмечают того, кого хотят видеть, и это не
+    обязательно первый в списке. Без строк фото (старый вызов) — у первой
+    карточки, как было.
+
+    Args:
+        rows: строки ClipPhoto задачи; по `card_id` фото роли `hero` ищется
+            карточка героя, давшая снимок.
     """
     out: dict[str, str] = {}
-    first = next((h for h in heroes or [] if isinstance(h, dict)), None)
+    hero_card_id = next((getattr(r, "card_id", None) for r in rows or []
+                         if r.role == "hero" and getattr(r, "card_id", None)),
+                        None)
+    cards = [h for h in heroes or [] if isinstance(h, dict)]
+    first = next((h for h in cards if h.get("card_id") == hero_card_id), None) \
+        if hero_card_id else None
+    if first is None:
+        first = next(iter(cards), None)
     if first and str(first.get("name") or "").strip():
         out["hero"] = str(first["name"]).strip()
     for i, g in enumerate(guests or []):
@@ -236,7 +307,6 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             title = draft.title or "Песня"
             event = draft.event
             mood = draft.mood or ""
-            names = _photo_names(draft.heroes, draft.guests)
             track = draft.track_path
             suno_task_id = draft.suno_task_id
             suno_audio_id = draft.suno_audio_id
@@ -244,8 +314,9 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             contact_kind = job.contact_kind
             rows = s.execute(select(ClipPhoto)
                              .where(ClipPhoto.job_id == jid)).scalars().all()
-            photos = {_photo_key(r.role, r.ord): r.path
-                      for r in rows if r.path}
+            names = _photo_names(draft.heroes, draft.guests, rows=rows)
+            keys = _photo_keys(rows, heroes=draft.heroes, guests=draft.guests)
+            photos = {k: r.path for k, r in zip(keys, rows) if r.path}
 
         if not photos:
             # Достижимо на повторе уже убранной задачи: пути обнулены, а
@@ -350,3 +421,55 @@ def sanate_stale_clip_jobs(stale_after_minutes: int = 90, *,
     if count:
         logger.warning("Clip sanation: {} зависших задач → failed", count)
     return count
+
+
+# Фото людей с этапа песни: тот же путь, что у `backend.api.studio`.
+# Держим здесь константой по умолчанию, чтобы санация не тянула за собой
+# импорт слоя API (он тянет FastAPI и всю обвязку роутера).
+SONG_PHOTO_DIR = MEDIA_DIR / "song_photo"
+
+
+def sanate_song_photos(older_than_days: int = 7, *,
+                       photo_dir: Path | None = None) -> int:
+    """Стирает фото людей, загруженные в карточках мастера песни.
+
+    Клип может не собраться вообще (человек бросил мастер, не хватило
+    квоты) — тогда снимок живого лица остался бы на диске навсегда при
+    обещании «удаляем сразу после сборки». Уборкой конвейера это не
+    закрывается: он удаляет только СВОИ копии внутри папки прогона.
+
+    Второй долг вида media/clip/upload заводить нельзя, поэтому чистим по
+    возрасту той же санацией на старте FastAPI, что закрывает зависшие
+    задачи.
+
+    Вглубь не ходим: в папке лежат только файлы, а подпапка означала бы
+    чужие данные — стирать их эта функция права не имеет.
+
+    Args:
+        older_than_days: возраст в сутках, после которого файл стирается.
+        photo_dir: папка с фото; None — общая SONG_PHOTO_DIR.
+
+    Returns:
+        Число удалённых файлов.
+    """
+    root = Path(photo_dir) if photo_dir is not None else SONG_PHOTO_DIR
+    if not root.is_dir():
+        return 0
+    threshold = time.time() - older_than_days * 86400
+    removed = 0
+    for item in root.iterdir():
+        if not item.is_file():
+            continue
+        try:
+            if item.stat().st_mtime >= threshold:
+                continue
+            item.unlink()
+            removed += 1
+        except OSError as exc:
+            # Файл мог исчезнуть между обходом и удалением — санация не
+            # имеет права уронить старт сервиса.
+            logger.warning("уборка фото песни: {} не стёрт — {}", item, exc)
+    if removed:
+        logger.info("уборка фото песни: стёрто {} файлов старше {} сут.",
+                    removed, older_than_days)
+    return removed

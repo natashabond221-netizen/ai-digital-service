@@ -12,6 +12,13 @@ import { vi, test, expect, beforeEach } from "vitest";
 
 const FREEFORM = "💜 Что у тебя на душе?";
 
+// Человек в свободном режиме тоже приезжает карточкой: его фото загружено
+// на экране «О чём песня» и лежит на сервере с подписью.
+const PERSON: api.ClipPerson = {
+  card_id: "h-1", name: "Я", role: "hero", ord: 0,
+  photo_path: "/m/song_photo/me.jpg", photo_sig: "sig-h",
+};
+
 function photo(name: string) {
   return new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], name,
                   { type: "image/jpeg" });
@@ -60,19 +67,19 @@ test("человек и место уходят вместе, места нум�
   const spy = vi.spyOn(api, "startClip")
     .mockResolvedValue({ job_id: "j1" });
   vi.spyOn(api, "streamClipEvents").mockImplementation(() => () => {});
-  render(<ClipScreen draftId="d1" event={FREEFORM} />);
+  render(<ClipScreen draftId="d1" event={FREEFORM} people={[PERSON]} />);
 
-  fireEvent.change(screen.getByLabelText(/Фото человека/), {
-    target: { files: [photo("me.jpg")] } });
   addPlace("a.jpg");
   addPlace("b.jpg");
   fillRest();
   fireEvent.click(screen.getByRole("button", { name: /сделать клип/i }));
 
   await waitFor(() => expect(spy).toHaveBeenCalled());
-  const sent = spy.mock.calls[0][1].photos;
-  expect(sent.map((p) => `${p.role}:${p.ord}`))
-    .toEqual(["hero:0", "place:0", "place:1"]);
+  const opts = spy.mock.calls[0][1];
+  // Человек — путём с подписью, места — файлами; нумерация мест своя.
+  expect(opts.photoPaths?.map((p) => `${p.role}:${p.ord}`)).toEqual(["hero:0"]);
+  expect(opts.photos.map((p) => `${p.role}:${p.ord}`))
+    .toEqual(["place:0", "place:1"]);
 });
 
 test("пустой слот места не разрывает нумерацию", async () => {
@@ -116,6 +123,6 @@ test("без указанного повода форма ведёт себя к
   // где ждали поздравление.
   render(<ClipScreen draftId="d1" />);
   fillRest();
-  expect(screen.getByLabelText("Фото героя")).toBeInTheDocument();
+  // Одних мест для поздравления мало: без героя кнопка молчит.
   expect(screen.getByRole("button", { name: /сделать клип/i })).toBeDisabled();
 });

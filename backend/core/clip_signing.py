@@ -71,3 +71,66 @@ def verify_clip_sig(clip_id: str, exp: int, sig: str) -> bool:
     if exp < int(time.time()):
         return False
     return hmac.compare_digest(_mac(clip_id, exp), sig)
+
+
+def _song_photo_mac(path: str) -> str:
+    """MAC пути к фото, загруженному на этапе песни.
+
+    Пространство подписи отделено префиксом `song_photo:` от подписи ссылки
+    на клип: одна и та же строка не должна открывать два разных ресурса.
+
+    Args:
+        path: путь к сохранённому файлу.
+
+    Returns:
+        base64url-подпись без выравнивающих «=».
+
+    Raises:
+        RuntimeError: секрет не задан.
+    """
+    secret = (settings.audit_hmac_secret or "").encode("utf-8")
+    if not secret:
+        raise RuntimeError("audit_hmac_secret не задан — нельзя подписать "
+                           "фото песни")
+    digest = hmac.new(secret, f"song_photo:{path}".encode("utf-8"),
+                      hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def sign_song_photo(path: str) -> str:
+    """Подписывает путь к фото, чтобы клип принял его обратно.
+
+    Фото грузится в карточке героя, когда черновика песни ещё нет, —
+    привязать файл к владельцу в момент загрузки нечем. Подпись и есть
+    доказательство владения: путь-UUID без неё перебираем, а за ним лицо
+    живого человека.
+
+    Срока годности нет намеренно: путь живёт ровно столько, сколько сам
+    файл, а файл убирает санация по возрасту (`sanate_song_photos`).
+
+    Args:
+        path: путь к сохранённому файлу.
+
+    Returns:
+        Подпись строкой.
+
+    Raises:
+        RuntimeError: секрет не задан.
+    """
+    return _song_photo_mac(path)
+
+
+def verify_song_photo_sig(path: str, sig: str) -> bool:
+    """Проверяет, что подпись выдана именно этому пути.
+
+    Args:
+        path: путь из формы запуска клипа.
+        sig: подпись из той же формы.
+
+    Returns:
+        True, если подпись верна.
+
+    Raises:
+        RuntimeError: секрет не задан (ошибка конфигурации, не доступа).
+    """
+    return hmac.compare_digest(_song_photo_mac(path), sig or "")

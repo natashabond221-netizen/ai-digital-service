@@ -39,10 +39,17 @@ test("выбор вокала: пол и тембр", () => {
 });
 
 
-test("настроение задаётся на экране жанра и пишет СЛОВО, а не id", () => {
-  // В hero-маршруте (event → heroes → guests → theme → lyrics → generate)
-  // настроение больше негде задать: FeelingScreen туда не входит.
+test("настроения на экране жанра НЕТ — оно уехало перед героев", () => {
+  // Настроение спрашивается отдельным шагом до карточек героев: иначе в
+  // момент «Описать по фото» data.mood пуст и тон портрета не работает.
   render(<SongWizardProvider><ThemeGenreScreen /><Probe /></SongWizardProvider>);
-  fireEvent.click(screen.getByText(/весёлая/));
-  expect(screen.getByTestId("mood").textContent).toBe("весёлая");
+  expect(screen.queryByText(/весёлая/)).toBeNull();
+});
+
+test("на экране жанра остаются тема, жанр, вокал и факты", () => {
+  render(<SongWizardProvider><ThemeGenreScreen /><Probe /></SongWizardProvider>);
+  expect(screen.getByPlaceholderText(/пожелание/i)).toBeTruthy();  // тема
+  expect(screen.getByText(/Поп/)).toBeTruthy();                    // жанр
+  expect(screen.getByText(/Женский/)).toBeTruthy();                // вокал
+  expect(screen.getByText(/Факты/i)).toBeTruthy();                 // факты
 });
