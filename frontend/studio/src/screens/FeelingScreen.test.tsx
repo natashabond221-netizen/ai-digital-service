@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, renderHook, act } from "@testing-library/react";
 import { SongWizardProvider, useSongWizard } from "@/state/SongWizardContext";
 import FeelingScreen from "./FeelingScreen";
 import { test, expect } from "vitest";
@@ -44,4 +44,19 @@ test("плитка подставляет настроение в поле, ру
   // Плитка задаёт основу, текст уточняет: дописанное не должно исчезать.
   fireEvent.change(mood, { target: { value: "душевная, с ноткой грусти" } });
   expect(screen.getByTestId("mood").textContent).toBe("душевная, с ноткой грусти");
+});
+
+
+test("на экране есть карточка человека с фото — клип из мест бывает с лицом", () => {
+  render(<SongWizardProvider><FeelingScreen /><Probe /></SongWizardProvider>);
+  expect(screen.getByLabelText(/Фото героя 1/)).toBeInTheDocument();
+});
+
+test("карточка человека необязательна: песня о настроении бывает без лиц", () => {
+  const { result } = renderHook(() => useSongWizard(), {
+    wrapper: ({ children }) => <SongWizardProvider>{children}</SongWizardProvider>,
+  });
+  act(() => result.current.setField("eventId", "custom"));
+  act(() => result.current.setField("about", "про осень"));
+  expect(result.current.canProceed("feeling")).toBe(true);
 });

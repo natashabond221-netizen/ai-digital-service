@@ -58,7 +58,7 @@ test("с готовой песни кнопка ведёт на экран кл�
   await act(async () => { cb!({ stage: "done", status: "done" }); });
   await waitFor(() => expect(screen.getByText(/Сделать клип/)).toBeInTheDocument());
   await act(async () => { screen.getByText(/Сделать клип/).click(); });
-  expect(screen.getByText(/Загрузите фото героя/)).toBeInTheDocument();
+  expect(screen.getByText(/Лицами клипа станут/)).toBeInTheDocument();
 });
 
 test("mediaUrl без /media → пустая строка (SEC-M1)", () => {

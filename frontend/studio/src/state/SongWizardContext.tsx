@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
-import type { Hero, Guest } from "@/api/studio";
+import type { Hero, Guest, ClipPerson } from "@/api/studio";
 
 export type ScreenId =
   | "event" | "heroes" | "guests" | "feeling" | "theme" | "lyrics" | "generate";
@@ -20,6 +20,21 @@ const INITIAL: WizardData = {
   theme: "", genre: "", vocalGender: "", vocalTimbre: "normal",
 };
 
+// Потолок лиц в клипе: герой + три гостя (CLIP_MAX_GUESTS на бэке).
+// Каждое лишнее лицо в кадре модель отрабатывает хуже, и каждая сцена —
+// живые деньги.
+export const MAX_CLIP_FACES = 4;
+
+/** Свой идентификатор карточки — он и связывает фото с человеком.
+ *
+ * Порядковый номер ненадёжен: карточку из середины списка можно удалить,
+ * и тогда номера съезжают, а снимок уезжает к чужому имени. `card_id`
+ * заводится один раз при создании карточки и больше не меняется.
+ */
+function newCardId(): string {
+  return crypto.randomUUID();
+}
+
 export function routeFor(eventId: string): ScreenId[] {
   return eventId === "custom"
     ? ["event", "feeling", "theme", "lyrics", "generate"]
@@ -31,6 +46,10 @@ interface Ctx {
   setField: <K extends keyof WizardData>(key: K, value: WizardData[K]) => void;
   addHero: () => void; updateHero: (i: number, patch: Partial<Hero>) => void; removeHero: (i: number) => void;
   addGuest: () => void; updateGuest: (i: number, patch: Partial<Guest>) => void; removeGuest: (i: number) => void;
+  /** Сколько лиц ещё можно отметить «в клип». */
+  clipFacesLeft: () => number;
+  /** Люди для формы клипа: отмеченные «в клип» и с загруженным фото. */
+  clipPeople: () => ClipPerson[];
   step: number; setStep: (s: number) => void;
   route: ScreenId[];
   reset: () => void;
@@ -44,12 +63,50 @@ export function SongWizardProvider({ children }: { children: ReactNode }) {
   const [step, setStep] = useState(1);
 
   const setField: Ctx["setField"] = (key, value) => setData((d) => ({ ...d, [key]: value }));
-  const addHero = () => setData((d) => ({ ...d, heroes: [...d.heroes, { name: "", surname: "", traits: "", habits: "", phrase: "" }] }));
-  const updateHero: Ctx["updateHero"] = (i, patch) => setData((d) => ({ ...d, heroes: d.heroes.map((h, j) => (j === i ? { ...h, ...patch } : h)) }));
+  /** Сколько лиц уже отмечено «в клип» — считается по обоим спискам. */
+  const facesUsed = (d: WizardData) =>
+    d.heroes.filter((h) => h.in_clip).length + d.guests.filter((g) => g.in_clip).length;
+
+  /** Отбивает попытку взять в клип лишнее лицо: потолок держит и бэк. */
+  const capFaces = <T extends { in_clip?: boolean }>(d: WizardData, was: T, patch: Partial<T>): Partial<T> =>
+    patch.in_clip && !was.in_clip && facesUsed(d) >= MAX_CLIP_FACES
+      ? { ...patch, in_clip: false }
+      : patch;
+
+  const addHero = () => setData((d) => ({ ...d, heroes: [...d.heroes, { card_id: newCardId(), name: "", surname: "", traits: "", habits: "", phrase: "" }] }));
+  const updateHero: Ctx["updateHero"] = (i, patch) => setData((d) => ({ ...d, heroes: d.heroes.map((h, j) => (j === i ? { ...h, ...capFaces(d, h, patch) } : h)) }));
   const removeHero = (i: number) => setData((d) => ({ ...d, heroes: d.heroes.filter((_, j) => j !== i) }));
-  const addGuest = () => setData((d) => ({ ...d, guests: [...d.guests, { name: "", role: "", wish: "" }] }));
-  const updateGuest: Ctx["updateGuest"] = (i, patch) => setData((d) => ({ ...d, guests: d.guests.map((g, j) => (j === i ? { ...g, ...patch } : g)) }));
+  const addGuest = () => setData((d) => ({ ...d, guests: [...d.guests, { card_id: newCardId(), name: "", role: "", wish: "" }] }));
+  const updateGuest: Ctx["updateGuest"] = (i, patch) => setData((d) => ({ ...d, guests: d.guests.map((g, j) => (j === i ? { ...g, ...capFaces(d, g, patch) } : g)) }));
   const removeGuest = (i: number) => setData((d) => ({ ...d, guests: d.guests.filter((_, j) => j !== i) }));
+  const clipFacesLeft = () => Math.max(MAX_CLIP_FACES - facesUsed(data), 0);
+
+  /** Собирает людей для клипа из карточек мастера песни.
+   *
+   * Берутся только те, у кого есть и фото, и явная галочка «в клип»:
+   * лицо человека едет в генерацию, и подразумевать согласие по одному
+   * лишь наличию снимка нельзя.
+   *
+   * `ord` нумеруется по ОТОБРАННЫМ гостям подряд: пропущенная карточка не
+   * должна оставлять дырку — раскадровка ссылается на гостей по номеру.
+   * Связь с карточкой держит `card_id`, а не номер.
+   */
+  const clipPeople = (): ClipPerson[] => {
+    const taken = (c: Hero | Guest) => !!(c.in_clip && c.photo_path && c.photo_sig);
+    const out: ClipPerson[] = [];
+    // Герой в клипе один (`_photo_key` роль hero не нумерует): берём первого
+    // отмеченного — он и есть тот, кому клип.
+    const hero = data.heroes.find(taken);
+    if (hero) out.push({
+      card_id: hero.card_id ?? "", name: hero.name, role: "hero", ord: 0,
+      photo_path: hero.photo_path!, photo_sig: hero.photo_sig!,
+    });
+    data.guests.filter(taken).forEach((g, i) => out.push({
+      card_id: g.card_id ?? "", name: g.name, role: "guest", ord: i,
+      photo_path: g.photo_path!, photo_sig: g.photo_sig!,
+    }));
+    return out;
+  };
 
   const route = routeFor(data.eventId);
   const reset = () => { setData(INITIAL); setStep(1); };
@@ -63,7 +120,7 @@ export function SongWizardProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <SongWizardContext.Provider value={{ data, setField, addHero, updateHero, removeHero, addGuest, updateGuest, removeGuest, step, setStep, route, reset, canProceed }}>
+    <SongWizardContext.Provider value={{ data, setField, addHero, updateHero, removeHero, addGuest, updateGuest, removeGuest, clipFacesLeft, clipPeople, step, setStep, route, reset, canProceed }}>
       {children}
     </SongWizardContext.Provider>
   );

@@ -2,14 +2,19 @@ import { useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { transcribeVoice, type Guest } from "@/api/studio";
+import { PhotoField } from "@/components/PhotoField";
+import { transcribeVoice, type Guest, type PhotoRef } from "@/api/studio";
 
-export function GuestCard({ guest, index, onChange, onRemove }: {
+export function GuestCard({ guest, index, onChange, onRemove, clipFull = false }: {
   guest: Guest; index: number; onChange: (patch: Partial<Guest>) => void; onRemove: () => void;
+  /** Потолок лиц клипа выбран — новую отметку «в клип» ставить некуда. */
+  clipFull?: boolean;
 }) {
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
   const recRef = useRef<MediaRecorder | null>(null);
+  const photo: PhotoRef | null = guest.photo_path && guest.photo_sig
+    ? { photo_path: guest.photo_path, photo_sig: guest.photo_sig } : null;
   const chunksRef = useRef<Blob[]>([]);
 
   async function startRec() {
@@ -46,6 +51,17 @@ export function GuestCard({ guest, index, onChange, onRemove }: {
         <Input placeholder="кем приходится" value={guest.role ?? ""} onChange={(e) => onChange({ role: e.target.value })} />
         <Button variant="ghost" size="sm" onClick={onRemove}>✕</Button>
       </div>
+      <PhotoField label={`Фото гостя ${index + 1}`} value={photo}
+                  onChange={(ref) => onChange(ref
+                    ? { photo_path: ref.photo_path, photo_sig: ref.photo_sig }
+                    // Фото убрали — отметку «в клип» снимаем вместе с ним.
+                    : { photo_path: null, photo_sig: null, in_clip: false })} />
+      <label className="flex gap-2 items-center text-sm">
+        <input type="checkbox" checked={!!guest.in_clip} aria-label="Взять в клип"
+               disabled={!photo || (clipFull && !guest.in_clip)}
+               onChange={(e) => onChange({ in_clip: e.target.checked })} />
+        <span className="text-muted">Взять в клип</span>
+      </label>
       <div className="flex gap-2 items-center">
         {!recording
           ? <Button variant="ghost" size="sm" onClick={startRec} disabled={busy}>🎤 Записать</Button>

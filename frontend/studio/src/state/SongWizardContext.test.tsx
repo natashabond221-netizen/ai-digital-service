@@ -65,3 +65,76 @@ test("addHero и addGuest создают объекты с новыми поля
   expect(g).toHaveProperty("role", "");
   expect(g).toHaveProperty("wish", "");
 });
+
+test("новая карточка героя получает свой card_id", () => {
+  const { result } = renderHook(() => useSongWizard(), { wrapper });
+  act(() => result.current.addHero());
+  act(() => result.current.addHero());
+  const [a, b] = result.current.data.heroes;
+  expect(a.card_id).toBeTruthy();
+  expect(b.card_id).toBeTruthy();
+  expect(a.card_id).not.toBe(b.card_id);
+});
+
+test("новая карточка гостя получает свой card_id", () => {
+  const { result } = renderHook(() => useSongWizard(), { wrapper });
+  act(() => result.current.addGuest());
+  expect(result.current.data.guests[0].card_id).toBeTruthy();
+});
+
+test("card_id переживает удаление карточки из середины", () => {
+  const { result } = renderHook(() => useSongWizard(), { wrapper });
+  act(() => { result.current.addGuest(); result.current.addGuest(); result.current.addGuest(); });
+  const ids = result.current.data.guests.map((g) => g.card_id);
+  act(() => result.current.removeGuest(0));
+  expect(result.current.data.guests.map((g) => g.card_id)).toEqual([ids[1], ids[2]]);
+});
+
+test("в клип берётся не больше четырёх лиц: герой и три гостя", () => {
+  const { result } = renderHook(() => useSongWizard(), { wrapper });
+  act(() => result.current.addHero());
+  act(() => { for (let i = 0; i < 4; i++) result.current.addGuest(); });
+  act(() => result.current.updateHero(0, { in_clip: true }));
+  act(() => { for (let i = 0; i < 3; i++) result.current.updateGuest(i, { in_clip: true }); });
+  expect(result.current.clipFacesLeft()).toBe(0);
+  act(() => result.current.updateGuest(3, { in_clip: true }));
+  expect(result.current.data.guests[3].in_clip).toBeFalsy();
+});
+
+test("clipPeople собирает только отмеченных «в клип» и с фото", () => {
+  const { result } = renderHook(() => useSongWizard(), { wrapper });
+  act(() => result.current.addHero());
+  act(() => { result.current.addGuest(); result.current.addGuest(); });
+  act(() => result.current.updateHero(0, {
+    name: "Сергей", photo_path: "/m/h.jpg", photo_sig: "sh", in_clip: true }));
+  // Гость с фото, но без галочки — в клип не едет.
+  act(() => result.current.updateGuest(0, {
+    name: "Аня", photo_path: "/m/g0.jpg", photo_sig: "s0" }));
+  act(() => result.current.updateGuest(1, {
+    name: "Борис", photo_path: "/m/g1.jpg", photo_sig: "s1", in_clip: true }));
+
+  expect(result.current.clipPeople()).toEqual([
+    { card_id: result.current.data.heroes[0].card_id, name: "Сергей",
+      role: "hero", ord: 0, photo_path: "/m/h.jpg", photo_sig: "sh" },
+    { card_id: result.current.data.guests[1].card_id, name: "Борис",
+      role: "guest", ord: 0, photo_path: "/m/g1.jpg", photo_sig: "s1" },
+  ]);
+});
+
+test("ord гостей идёт подряд по отобранным, дырок от пропущенных нет", () => {
+  const { result } = renderHook(() => useSongWizard(), { wrapper });
+  act(() => { for (let i = 0; i < 3; i++) result.current.addGuest(); });
+  act(() => {
+    result.current.updateGuest(0, { name: "A", photo_path: "/m/a.jpg", photo_sig: "a", in_clip: true });
+    result.current.updateGuest(2, { name: "C", photo_path: "/m/c.jpg", photo_sig: "c", in_clip: true });
+  });
+  expect(result.current.clipPeople().map((p) => p.ord)).toEqual([0, 1]);
+});
+
+test("герой без галочки «в клип» в клип не едет — согласие явное", () => {
+  const { result } = renderHook(() => useSongWizard(), { wrapper });
+  act(() => result.current.addHero());
+  act(() => result.current.updateHero(0, {
+    name: "Сергей", photo_path: "/m/h.jpg", photo_sig: "sh" }));
+  expect(result.current.clipPeople()).toEqual([]);
+});

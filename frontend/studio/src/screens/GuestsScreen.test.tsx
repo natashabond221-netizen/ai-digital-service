@@ -27,3 +27,21 @@ test("запись голоса заполняет поле пожелания �
       .toBe("счастья тебе"));
   expect(spy).toHaveBeenCalledOnce();
 });
+
+test("удаление гостя из середины не переносит фото на чужую карточку", () => {
+  // ГЛАВНЫЙ РЕГРЕСС фичи: ключ списка — card_id, а не индекс. По индексу
+  // React переиспользовал бы отрисованную карточку под другим человеком, и
+  // фото Ани оказалось бы у Бориса.
+  render(<SongWizardProvider><GuestsScreen /></SongWizardProvider>);
+  for (let i = 0; i < 3; i++) {
+    fireEvent.click(screen.getByRole("button", { name: /добавить гостя/i }));
+  }
+  const names = ["Аня", "Борис", "Вера"];
+  screen.getAllByPlaceholderText(/Имя гостя/).forEach((f, i) =>
+    fireEvent.change(f, { target: { value: names[i] } }));
+
+  fireEvent.click(screen.getAllByRole("button", { name: "✕" })[0]);
+
+  expect(screen.getAllByPlaceholderText(/Имя гостя/)
+    .map((f) => (f as HTMLInputElement).value)).toEqual(["Борис", "Вера"]);
+});

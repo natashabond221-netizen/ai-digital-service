@@ -3,14 +3,14 @@ import ClipScreen from "./ClipScreen";
 import * as api from "@/api/studio";
 import { vi, test, expect, beforeEach } from "vitest";
 
-function photo() {
-  return new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "ded.jpg",
-                  { type: "image/jpeg" });
-}
+// Герой приезжает из карточки мастера песни: его фото уже на сервере с
+// подписью, форма клипа второй раз его не спрашивает.
+const HERO: api.ClipPerson = {
+  card_id: "h-1", name: "Дед", role: "hero", ord: 0,
+  photo_path: "/m/song_photo/ded.jpg", photo_sig: "sig-h",
+};
 
 function fill() {
-  fireEvent.change(screen.getByLabelText("Фото героя"), {
-    target: { files: [photo()] } });
   fireEvent.click(screen.getByLabelText("Подтверждаю право на фото"));
   fireEvent.change(screen.getByLabelText("Куда прислать ссылку"),
                    { target: { value: "@mihail" } });
@@ -23,10 +23,10 @@ test("без согласия и фото кнопка запуска недос
   expect(screen.getByRole("button", { name: /сделать клип/i })).toBeDisabled();
 });
 
-test("заполненная форма отправляет фото, контакт и согласие", async () => {
+test("заполненная форма отправляет фото людей, контакт и согласие", async () => {
   const startSpy = vi.spyOn(api, "startClip").mockResolvedValue({ job_id: "j1" });
   vi.spyOn(api, "streamClipEvents").mockImplementation(() => () => {});
-  render(<ClipScreen draftId="d1" />);
+  render(<ClipScreen draftId="d1" people={[HERO]} />);
   fill();
   await act(async () => {
     screen.getByRole("button", { name: /сделать клип/i }).click();
@@ -34,8 +34,8 @@ test("заполненная форма отправляет фото, конт�
   await waitFor(() => expect(startSpy).toHaveBeenCalled());
   const [id, opts] = startSpy.mock.calls[0];
   expect(id).toBe("d1");
-  expect(opts.photos[0].file.name).toBe("ded.jpg");
-  expect(opts.photos[0].role).toBe("hero");
+  expect(opts.photoPaths?.[0].photo_path).toBe("/m/song_photo/ded.jpg");
+  expect(opts.photoPaths?.[0].role).toBe("hero");
   expect(opts.contact).toBe("@mihail");
 });
 
@@ -43,7 +43,7 @@ test("SSE-прогресс показывает стадию и счётчик �
   vi.spyOn(api, "startClip").mockResolvedValue({ job_id: "j1" });
   let cb: ((e: api.ClipSseEvent) => void) | null = null;
   vi.spyOn(api, "streamClipEvents").mockImplementation((_id, on) => { cb = on; return () => {}; });
-  render(<ClipScreen draftId="d1" />);
+  render(<ClipScreen draftId="d1" people={[HERO]} />);
   fill();
   await act(async () => {
     screen.getByRole("button", { name: /сделать клип/i }).click();
@@ -62,7 +62,7 @@ test("на done появляется ссылка на клип", async () => {
     error: null, url: "/clip/j1/file?exp=1&sig=abc" });
   let cb: ((e: api.ClipSseEvent) => void) | null = null;
   vi.spyOn(api, "streamClipEvents").mockImplementation((_id, on) => { cb = on; return () => {}; });
-  render(<ClipScreen draftId="d1" />);
+  render(<ClipScreen draftId="d1" people={[HERO]} />);
   fill();
   await act(async () => {
     screen.getByRole("button", { name: /сделать клип/i }).click();
@@ -79,7 +79,7 @@ test("на done появляется ссылка на клип", async () => {
 test("ошибка запуска показывается человеку, а не молчит", async () => {
   vi.spyOn(api, "startClip").mockRejectedValue(
     new api.ApiError(429, "лимит генераций на сегодня исчерпан"));
-  render(<ClipScreen draftId="d1" />);
+  render(<ClipScreen draftId="d1" people={[HERO]} />);
   fill();
   await act(async () => {
     screen.getByRole("button", { name: /сделать клип/i }).click();
@@ -92,7 +92,7 @@ test("на failed предлагается повтор, а не вечный п
   vi.spyOn(api, "startClip").mockResolvedValue({ job_id: "j1" });
   let cb: ((e: api.ClipSseEvent) => void) | null = null;
   vi.spyOn(api, "streamClipEvents").mockImplementation((_id, on) => { cb = on; return () => {}; });
-  render(<ClipScreen draftId="d1" />);
+  render(<ClipScreen draftId="d1" people={[HERO]} />);
   fill();
   await act(async () => {
     screen.getByRole("button", { name: /сделать клип/i }).click();
