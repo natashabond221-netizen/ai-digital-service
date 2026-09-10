@@ -198,7 +198,8 @@ def _photo_keys(rows: list, *, heroes: list, guests: list) -> list[str]:
     return out
 
 
-def _photo_names(heroes: list, guests: list) -> dict[str, str]:
+def _photo_names(heroes: list, guests: list, *,
+                 rows: list | None = None) -> dict[str, str]:
     """Имена участников по ключам фото — для привязки к слотам `@ImageN`.
 
     Именованная роль рядом со ссылкой на слот («Сергей references
@@ -215,11 +216,24 @@ def _photo_names(heroes: list, guests: list) -> dict[str, str]:
         карточки пропускаются — промпт возьмёт ролевое обозначение.
 
     Героев в черновике может быть несколько, а фото героя в клипе одно
-    (`_photo_key` не нумерует роль `hero`): имя берётся у первого — он и
-    есть тот, кому клип.
+    (`_photo_key` не нумерует роль `hero`). Имя берётся у ТОЙ карточки,
+    чьё фото поехало: в клип отмечают того, кого хотят видеть, и это не
+    обязательно первый в списке. Без строк фото (старый вызов) — у первой
+    карточки, как было.
+
+    Args:
+        rows: строки ClipPhoto задачи; по `card_id` фото роли `hero` ищется
+            карточка героя, давшая снимок.
     """
     out: dict[str, str] = {}
-    first = next((h for h in heroes or [] if isinstance(h, dict)), None)
+    hero_card_id = next((getattr(r, "card_id", None) for r in rows or []
+                         if r.role == "hero" and getattr(r, "card_id", None)),
+                        None)
+    cards = [h for h in heroes or [] if isinstance(h, dict)]
+    first = next((h for h in cards if h.get("card_id") == hero_card_id), None) \
+        if hero_card_id else None
+    if first is None:
+        first = next(iter(cards), None)
     if first and str(first.get("name") or "").strip():
         out["hero"] = str(first["name"]).strip()
     for i, g in enumerate(guests or []):
@@ -293,7 +307,6 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             title = draft.title or "Песня"
             event = draft.event
             mood = draft.mood or ""
-            names = _photo_names(draft.heroes, draft.guests)
             track = draft.track_path
             suno_task_id = draft.suno_task_id
             suno_audio_id = draft.suno_audio_id
@@ -301,6 +314,7 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             contact_kind = job.contact_kind
             rows = s.execute(select(ClipPhoto)
                              .where(ClipPhoto.job_id == jid)).scalars().all()
+            names = _photo_names(draft.heroes, draft.guests, rows=rows)
             keys = _photo_keys(rows, heroes=draft.heroes, guests=draft.guests)
             photos = {k: r.path for k, r in zip(keys, rows) if r.path}
 

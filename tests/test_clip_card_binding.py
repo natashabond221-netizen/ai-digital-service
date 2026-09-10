@@ -183,3 +183,37 @@ def test_unknown_card_id_falls_back_to_ord(tmp_path):
         select(ClipPhoto).where(ClipPhoto.job_id == _uuid.UUID(jid))
     ).scalars().all()
     assert cj._photo_keys(rows, heroes=heroes, guests=guests) == ["guest:0"]
+
+
+def test_hero_name_follows_the_card_that_gave_the_photo(tmp_path):
+    """Имя героя берётся у карточки, чьё фото поехало, а не у первой.
+
+    Героев в черновике может быть несколько, а лицо в клипе одно: в клип
+    отмечают того, кого хотят видеть. Имя обязано ехать за его карточкой,
+    иначе «Сергей references @Image1» подпишет чужое лицо.
+    """
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    heroes = [{"card_id": "h-1", "name": "Сергей"},
+              {"card_id": "h-2", "name": "Мария"}]
+    did = _draft(fac, heroes=heroes, guests=[])
+    paths = _files(tmp_path, 1)
+    jid = cj.create_clip_job(
+        did, contact="@m", contact_kind="telegram",
+        photos=[(paths[0], "hero", 0, "h-2")], session_factory=fac)
+
+    rows = fac().execute(
+        select(ClipPhoto).where(ClipPhoto.job_id == _uuid.UUID(jid))
+    ).scalars().all()
+    names = cj._photo_names(heroes, [], rows=rows)
+    assert names["hero"] == "Мария"
+
+
+def test_hero_name_falls_back_to_first_card_without_rows(tmp_path):
+    """Без строк фото имя героя берётся у первой карточки, как раньше."""
+    heroes = [{"card_id": "h-1", "name": "Сергей"},
+              {"card_id": "h-2", "name": "Мария"}]
+    assert cj._photo_names(heroes, [])["hero"] == "Сергей"
