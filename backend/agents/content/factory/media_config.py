@@ -263,6 +263,75 @@ GENRE_STYLES.update({
     "phonk":  "phonk, dark, memphis, distorted 808, russian vocals",
 })
 
+# Настроение (id плиток MoodTiles) → style-тег для Suno. Прод-ревью
+# 10.09.2026: в промпт ТЕКСТА настроение доезжало («Тон песни — весёлая»), а
+# в style трека — нет, там стоял только жанр. Рэп со style «hip-hop, boom bap,
+# rhythmic» звучал одинаково жёстко при любой кнопке: слова были весёлые,
+# музыка — нет. Настроение обязано попадать в ОБА места.
+MOOD_STYLE_TAGS = {
+    "funny":    "upbeat, joyful, playful",
+    "warm":     "warm, heartfelt, sincere",
+    "humor":    "playful, tongue-in-cheek, lighthearted",
+    "touching": "tender, emotional, moving",
+    "sad":      "melancholic, wistful, slow",
+}
+# Слово из data.mood (его же видит промпт текста) → тот же тег. Ключ id
+# надёжнее, но в старых черновиках лежит только слово, а в ветке «что на
+# душе» человек пишет настроение свободным текстом.
+MOOD_STYLE_BY_WORD = {
+    "весёлая": MOOD_STYLE_TAGS["funny"],
+    "душевная": MOOD_STYLE_TAGS["warm"],
+    "юмористическая": MOOD_STYLE_TAGS["humor"],
+    "трогательная": MOOD_STYLE_TAGS["touching"],
+    "грустная": MOOD_STYLE_TAGS["sad"],
+}
+
+
+def mood_style_tag(mood: str) -> str:
+    """Подбирает style-тег Suno по настроению из черновика.
+
+    Кнопки MoodTiles кладут точное слово, но в ветке «что у тебя на душе»
+    настроение — свободный текст («Веселое», «радостное, лёгкое»), и точный
+    ключ там не совпадёт. Поэтому сначала точное совпадение, затем поиск
+    корня в строке.
+
+    Args:
+        mood: значение `SongDraft.mood` — слово плитки либо свободный текст.
+
+    Returns:
+        Style-тег для Suno либо пустая строка, если настроение не распознано
+        (тогда стиль остаётся жанровым, как до 10.09.2026).
+    """
+    text = (mood or "").strip().lower().replace("ё", "е")
+    if not text:
+        return ""
+    exact = MOOD_STYLE_BY_WORD.get(text)
+    if exact:
+        return exact
+    # Корни, а не полные слова: «весёлая», «веселое», «весело» — одно и то же.
+    for root, tag in _MOOD_ROOTS:
+        if root in text:
+            return tag
+    return ""
+
+
+# Порядок важен: «грустн» проверяется раньше «душевн», иначе «грустная,
+# душевная» получила бы тёплый тег вместо печального — первым выигрывает
+# то настроение, что человек назвал главным.
+_MOOD_ROOTS = [
+    ("весел", MOOD_STYLE_TAGS["funny"]),
+    ("радост", MOOD_STYLE_TAGS["funny"]),
+    ("юмор", MOOD_STYLE_TAGS["humor"]),
+    ("шутл", MOOD_STYLE_TAGS["humor"]),
+    ("груст", MOOD_STYLE_TAGS["sad"]),
+    ("печал", MOOD_STYLE_TAGS["sad"]),
+    ("ностальг", MOOD_STYLE_TAGS["sad"]),
+    ("трогат", MOOD_STYLE_TAGS["touching"]),
+    ("нежн", MOOD_STYLE_TAGS["touching"]),
+    ("душевн", MOOD_STYLE_TAGS["warm"]),
+    ("тепл", MOOD_STYLE_TAGS["warm"]),
+]
+
 # Тембр (из UI) → доп-тег в style. normal → без тега.
 VOCAL_TIMBRE_TAGS = {"deep": "deep bass vocals", "raspy": "raspy vocals",
                      "smooth": "smooth vocals"}
