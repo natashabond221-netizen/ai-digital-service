@@ -84,3 +84,60 @@ def test_portrait_returns_empty_on_error_string(tmp_path) -> None:
             return "Error: цепочка моделей исчерпана для task_type=vision"
 
     assert asyncio.run(describe_person(str(photo), router=ErrRouter())) == ""
+
+
+def test_jpeg_bytes_detected_as_jpeg() -> None:
+    """media_type читается из БАЙТОВ, а не назначается вслепую.
+
+    Прод 10.09.2026: тип был жёстко прибит к image/png, и фото с телефона
+    отбивалось Anthropic — «specified using the image/png media type, but
+    the image appears to be a image/jpeg image». QA-судья кадров этого не
+    ловил: он шлёт настоящие PNG.
+    """
+    import base64 as _b64
+    import io
+
+    from PIL import Image
+
+    from backend.core.llm_router import _media_type
+
+    def encoded(fmt: str) -> str:
+        buf = io.BytesIO()
+        Image.new("RGB", (40, 40), "gray").save(buf, format=fmt)
+        return _b64.b64encode(buf.getvalue()).decode()
+
+    assert _media_type(encoded("JPEG")) == "image/jpeg"
+    assert _media_type(encoded("PNG")) == "image/png"
+    assert _media_type(encoded("WEBP")) == "image/webp"
+    assert _media_type(encoded("GIF")) == "image/gif"
+
+
+def test_broken_base64_falls_back_to_png() -> None:
+    """Битый base64 не роняет сборку запроса — отобьёт сам провайдер."""
+    from backend.core.llm_router import _media_type
+
+    assert _media_type("!!!не base64!!!") == "image/png"
+
+
+def test_portrait_keeps_all_sentences() -> None:
+    """Описание не режется до первого предложения.
+
+    Ревью Михаила 10.09.2026: «описание что-то мало, в Gemini фактов
+    больше». Причина была здесь: `_to_phrase` брал только первое
+    предложение, и от материала для песни оставался огрызок.
+    """
+    from backend.agents.content.factory.photo_portrait import _to_phrase
+
+    text = ("Мужчина на берегу озера с удочкой. Раннее утро, туман над водой. "
+            "Спокойный и сосредоточенный.")
+    out = _to_phrase(text)
+    assert "удочкой" in out and "туман" in out and "сосредоточенный" in out
+
+
+def test_portrait_long_answer_cut_on_sentence() -> None:
+    """Слишком длинный ответ режется по границе предложения, не по слову."""
+    from backend.agents.content.factory.photo_portrait import MAX_LEN, _to_phrase
+
+    out = _to_phrase("Он рыбак. " * 200)
+    assert len(out) <= MAX_LEN
+    assert out.endswith(".")
