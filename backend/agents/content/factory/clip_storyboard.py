@@ -300,7 +300,7 @@ def _parse(raw: str, *, guests: int, has_together: bool,
 
 def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
                   has_together: bool, scenes: int, has_hero: bool = True,
-                  places: int = 0) -> str:
+                  places: int = 0, mood: str = "") -> str:
     """Собирает промпт раскадровки для LLM.
 
     Args:
@@ -312,6 +312,7 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
         scenes: сколько сцен просить.
         has_hero: есть ли фото героя (False — песня без героев).
         places: число фото мест.
+        mood: настроение песни; пусто — блок не добавляется.
 
     Returns:
         Готовый user-промпт.
@@ -343,6 +344,11 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
                       "и предметами из текста песни;\n")
     place_rule = ("- место можно снять и без людей, и как фон для человека — "
                   "выбирай по смыслу строки;\n" if places else "")
+    # Картинка не должна спорить с музыкой: весёлая песня с меланхоличным
+    # клипом — тот же дефект настроения, только визуальный.
+    mood_rule = (f"- Настроение песни — {mood.strip()}: этим настроением "
+                 f"задаётся свет, темп действия и выражения лиц в кадре;\n"
+                 if mood.strip() else "")
     cast_block = "\n".join(cast_lines)
     return (
         f"Ты — {role}. Повод: {event}. "
@@ -362,6 +368,7 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
         f"хорошо видны;\n"
         f"{hero_rule}"
         f"{place_rule}"
+        f"{mood_rule}"
         f"- сцены НЕ должны повторять друг друга: разные места, время суток "
         f"и действия, иначе клип выглядит одним кадром на всю песню;\n"
         f"- prompt_ru — описание того, что ВИДНО в кадре (люди, действие, "
@@ -375,8 +382,8 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
 async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
                                 guests: int, has_together: bool,
                                 router, scenes: int | None = None,
-                                has_hero: bool = True, places: int = 0
-                                ) -> list[ClipScene]:
+                                has_hero: bool = True, places: int = 0,
+                                mood: str = "") -> list[ClipScene]:
     """Раскладывает песню на 6-8 смысловых сцен через LLM.
 
     Отказ или брак LLM не роняет задачу: пользователь уже оплатил песню, и
@@ -393,6 +400,8 @@ async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
         has_hero: есть ли фото героя (False — песня без героев, режиссура
             ведётся местами и образами текста, а не поздравлением).
         places: число фото мест.
+        mood: настроение песни — чтобы картинка не спорила с музыкой;
+            пусто — блок не добавляется, поведение прежнее.
 
     Returns:
         6-8 сцен с проверенным составом участников.
@@ -400,7 +409,7 @@ async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
     want = scenes or (cfg.CLIP_SCENES_MIN + cfg.CLIP_SCENES_MAX) // 2
     prompt = _build_prompt(lyrics, event=event, title=title, guests=guests,
                            has_together=has_together, scenes=want,
-                           has_hero=has_hero, places=places)
+                           has_hero=has_hero, places=places, mood=mood)
     try:
         raw = await router.acomplete(
             prompt=prompt,

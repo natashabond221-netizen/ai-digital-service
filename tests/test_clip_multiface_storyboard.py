@@ -253,3 +253,27 @@ def test_no_scene_crowds_all_four_faces():
     scenes, _ = _build(raw, guests=3)
     assert all(len(s.cast) <= 3 for s in scenes), \
         "в кадре не больше трёх лиц — иначе черты плывут"
+
+
+# --- Настроение песни в раскадровке: картинка не спорит с музыкой ---
+
+
+def test_prompt_carries_mood_when_given():
+    """Настроение задаёт свет, темп и выражения лиц в кадре."""
+    router = _Router(_good(6))
+    asyncio.run(build_clip_storyboard(
+        LYRICS, event="день рождения", title="Родному", guests=2,
+        has_together=False, router=router, mood="весёлая"))
+    assert "весёлая" in router.calls[0]
+
+
+def test_prompt_without_mood_unchanged():
+    """Настроения нет — блок не добавляется, промпт прежний."""
+    with_mood = _Router(_good(6))
+    without = _Router(_good(6))
+    for r, mood in ((with_mood, "грустная"), (without, "")):
+        asyncio.run(build_clip_storyboard(
+            LYRICS, event="день рождения", title="Родному", guests=2,
+            has_together=False, router=r, mood=mood))
+    assert "Настроение песни" in with_mood.calls[0]
+    assert "Настроение песни" not in without.calls[0]

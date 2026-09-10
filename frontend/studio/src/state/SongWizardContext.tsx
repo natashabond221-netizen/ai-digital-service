@@ -6,7 +6,7 @@ export type ScreenId =
 
 export interface WizardData {
   eventId: string; event: string; heroes: Hero[]; guests: Guest[];
-  mood: string; about: string; special: string;
+  mood: string; moodId?: string; about: string; special: string;
   facts: string[];
   theme: string; genre: string;
   vocalGender: "m" | "f" | "mixed" | "";

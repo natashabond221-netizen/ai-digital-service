@@ -341,3 +341,58 @@ def test_song_lyrics_node_timeout_fits_full_lyrics():
         {"event": "e", "genre": "pop", "heroes": [{"name": "Аня"}], "guests": []},
         router=fake_router))
     assert fake_router.acomplete.await_args.kwargs["timeout_s"] >= 90.0
+
+
+# --- Настроение в hero-ветке (прод-дефект 10.09) ---
+
+
+def test_build_song_prompt_mood_reaches_hero_branch():
+    """Регресс на дефект 10.09: настроение доезжало до БД, но не до промпта.
+
+    Песня на «встречу друзей» вышла лирично-грустной, потому что жанр и тема
+    тянули туда, а заданное пользователем настроение в hero-ветку не
+    подставлялось вообще.
+    """
+    payload = {"event": "🥂 Встреча друзей", "genre": "pop", "theme": "тепло",
+               "guests": [], "heroes": [{"name": "Анна"}], "mood": "весёлая"}
+    prompt = build_song_prompt(payload)
+    assert "весёлая" in prompt
+    # Настроение стоит ДО жанра и темы — оно перебивает жанровую инерцию.
+    assert prompt.index("весёлая") < prompt.index("Жанр:")
+    assert prompt.index("весёлая") < prompt.index("Тема/пожелание:")
+
+
+def test_build_song_prompt_mood_is_tone_instruction_not_content():
+    """Настроение — требование к тону, а не ещё одно слово контента."""
+    payload = {"event": "свадьба", "genre": "rock", "theme": "", "guests": [],
+               "heroes": [{"name": "Анна"}], "mood": "юмористическая"}
+    prompt = build_song_prompt(payload)
+    assert "Тон песни" in prompt
+    assert prompt.count("юмористическая") >= 2   # тон + «обязана звучать»
+
+
+def test_build_song_prompt_no_mood_line_in_hero_branch_when_empty():
+    """Без настроения hero-ветка та же, что раньше: пустой строки нет."""
+    base = {"event": "свадьба", "genre": "pop", "theme": "", "guests": [],
+            "heroes": [{"name": "Анна"}]}
+    assert build_song_prompt(base) == build_song_prompt({**base, "mood": "  "})
+    assert "Тон песни" not in build_song_prompt(base)
+
+
+def test_build_song_prompt_feeling_branch_unchanged_by_mood_fix():
+    """Ветка без героев не тронута: mood там подставляется как раньше."""
+    payload = {"event": "Своя песня", "genre": "pop", "heroes": [], "guests": [],
+               "mood": "ностальгия", "about": "про мой двор", "special": ""}
+    prompt = build_song_prompt(payload)
+    assert "Настроение: ностальгия" in prompt
+    assert "Тон песни" not in prompt
+
+
+def test_build_song_prompt_about_and_special_not_pulled_into_hero_branch():
+    """about/special в hero-ветку не тянем: их роль играют theme и факты."""
+    payload = {"event": "свадьба", "genre": "pop", "theme": "", "guests": [],
+               "heroes": [{"name": "Анна"}], "mood": "грустная",
+               "about": "про мой двор", "special": "первый снег"}
+    prompt = build_song_prompt(payload)
+    assert "про мой двор" not in prompt
+    assert "первый снег" not in prompt

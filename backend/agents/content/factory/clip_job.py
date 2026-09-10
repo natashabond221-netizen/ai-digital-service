@@ -205,6 +205,7 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             lyrics = draft.lyrics or ""
             title = draft.title or "Песня"
             event = draft.event
+            mood = draft.mood or ""
             track = draft.track_path
             suno_task_id = draft.suno_task_id
             suno_audio_id = draft.suno_audio_id
@@ -240,7 +241,7 @@ async def run_clip_job(job_id: str, draft_id: str, *,
         storyboard = await build_clip_storyboard(
             lyrics, event=event, title=title, guests=guests,
             has_together="together" in photos, router=default_router,
-            scenes=want_scenes, has_hero=has_hero, places=places)
+            scenes=want_scenes, has_hero=has_hero, places=places, mood=mood)
         if debug_scenes:
             # Режем ПОСЛЕ раскадровки, а не просьбой к LLM: и модель, и
             # фолбэк всё равно выдают 6-8 сцен, а отладочный прогон обязан
