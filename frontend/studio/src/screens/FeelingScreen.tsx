@@ -1,5 +1,6 @@
 import { useSongWizard } from "@/state/SongWizardContext";
 import { Textarea } from "@/components/ui/textarea";
+import { MoodTiles } from "@/components/MoodTiles";
 
 export default function FeelingScreen() {
   const { data, setField } = useSongWizard();
@@ -9,11 +10,16 @@ export default function FeelingScreen() {
         <h2 className="font-display text-xl mb-1">О чём песня?</h2>
         <p className="text-muted text-sm mb-4">Песня о настроении, месте, дне — без героев</p>
       </div>
-      <label className="block">
+      <div>
+        {/* Плитки НАД полем: плитка задаёт основу, текст уточняет — ручная
+            правка поверх подставленного слова не затирается. */}
         <span className="text-sm">Настроение</span>
-        <Textarea placeholder="радостное, лёгкое, ностальгия…" maxLength={500}
-          value={data.mood} onChange={(e) => setField("mood", e.target.value)} />
-      </label>
+        <div className="mt-2 mb-2"><MoodTiles /></div>
+        <label className="block">
+          <Textarea placeholder="радостное, лёгкое, ностальгия…" maxLength={500}
+            value={data.mood} onChange={(e) => setField("mood", e.target.value)} />
+        </label>
+      </div>
       <label className="block">
         <span className="text-sm">О чём песня</span>
         <Textarea placeholder="про любимый город, про осень, про мой двор…" maxLength={500}

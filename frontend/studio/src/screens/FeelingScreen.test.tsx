@@ -5,7 +5,12 @@ import { test, expect } from "vitest";
 
 function Probe() {
   const { data } = useSongWizard();
-  return <div data-testid="about">{data.about}</div>;
+  return (
+    <>
+      <div data-testid="about">{data.about}</div>
+      <div data-testid="mood">{data.mood}</div>
+    </>
+  );
 }
 
 test("три поля feeling; ввод в «О чём песня» пишет data.about", () => {
@@ -22,4 +27,21 @@ test("три поля feeling; ввод в «О чём песня» пишет d
   const about = screen.getByPlaceholderText(/про любимый город/);
   fireEvent.change(about, { target: { value: "про осень" } });
   expect(screen.getByTestId("about").textContent).toBe("про осень");
+});
+
+
+test("плитка подставляет настроение в поле, ручная правка не затирается", () => {
+  render(
+    <SongWizardProvider>
+      <FeelingScreen />
+      <Probe />
+    </SongWizardProvider>,
+  );
+  fireEvent.click(screen.getByText(/душевная/));
+  const mood = screen.getByPlaceholderText(/радостное/) as HTMLTextAreaElement;
+  expect(mood.value).toBe("душевная");
+
+  // Плитка задаёт основу, текст уточняет: дописанное не должно исчезать.
+  fireEvent.change(mood, { target: { value: "душевная, с ноткой грусти" } });
+  expect(screen.getByTestId("mood").textContent).toBe("душевная, с ноткой грусти");
 });

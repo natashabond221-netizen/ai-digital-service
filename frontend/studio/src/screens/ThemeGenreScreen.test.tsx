@@ -10,6 +10,7 @@ function Probe() {
       <span data-testid="g">{data.genre}</span>
       <span data-testid="vg">{data.vocalGender}</span>
       <span data-testid="vt">{data.vocalTimbre}</span>
+      <span data-testid="mood">{data.mood}</span>
     </>
   );
 }
@@ -35,4 +36,13 @@ test("выбор вокала: пол и тембр", () => {
   expect(screen.getByTestId("vg").textContent).toBe("f");
   fireEvent.click(screen.getByText(/Хриплый/));
   expect(screen.getByTestId("vt").textContent).toBe("raspy");
+});
+
+
+test("настроение задаётся на экране жанра и пишет СЛОВО, а не id", () => {
+  // В hero-маршруте (event → heroes → guests → theme → lyrics → generate)
+  // настроение больше негде задать: FeelingScreen туда не входит.
+  render(<SongWizardProvider><ThemeGenreScreen /><Probe /></SongWizardProvider>);
+  fireEvent.click(screen.getByText(/весёлая/));
+  expect(screen.getByTestId("mood").textContent).toBe("весёлая");
 });

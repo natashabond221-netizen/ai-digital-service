@@ -242,14 +242,38 @@ def test_prompt_carries_lyrics_and_participants():
 def test_no_scene_crowds_all_four_faces():
     """Все 4 участника в одном кадре не собираются.
 
-    Дефект живой пробы 03.08: на общем плане с тремя людьми у гостьи
-    удлинился нос — лицо занимает мало пикселей уже на кадре seedream.
-    Чем больше людей, тем хуже каждое лицо; общий план бережём.
+    Потолок опущен до двух 10.09.2026: причина — identity blending, а не
+    прежние «мало пикселей на лицо» от пробы 03.08. Подробности потолка —
+    в tests/test_clip_cast_cap.py.
     """
     raw = json.dumps({"scenes": [
         {"beat": "b", "prompt_ru": "кадр",
          "cast": ["hero", "guest:0", "guest:1", "guest:2"]}
         for _ in range(6)]}, ensure_ascii=False)
     scenes, _ = _build(raw, guests=3)
-    assert all(len(s.cast) <= 3 for s in scenes), \
-        "в кадре не больше трёх лиц — иначе черты плывут"
+    assert all(len(s.cast) <= 2 for s in scenes), \
+        "в кадре не больше двух лиц — иначе лица смешиваются"
+
+
+# --- Настроение песни в раскадровке: картинка не спорит с музыкой ---
+
+
+def test_prompt_carries_mood_when_given():
+    """Настроение задаёт свет, темп и выражения лиц в кадре."""
+    router = _Router(_good(6))
+    asyncio.run(build_clip_storyboard(
+        LYRICS, event="день рождения", title="Родному", guests=2,
+        has_together=False, router=router, mood="весёлая"))
+    assert "весёлая" in router.calls[0]
+
+
+def test_prompt_without_mood_unchanged():
+    """Настроения нет — блок не добавляется, промпт прежний."""
+    with_mood = _Router(_good(6))
+    without = _Router(_good(6))
+    for r, mood in ((with_mood, "грустная"), (without, "")):
+        asyncio.run(build_clip_storyboard(
+            LYRICS, event="день рождения", title="Родному", guests=2,
+            has_together=False, router=r, mood=mood))
+    assert "Настроение песни" in with_mood.calls[0]
+    assert "Настроение песни" not in without.calls[0]

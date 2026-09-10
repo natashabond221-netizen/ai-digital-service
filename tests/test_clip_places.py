@@ -238,7 +238,7 @@ def test_promt_smeshannoy_sceny_derzhit_oboe():
     p = build_scene_prompt("герой у моря", ["hero", "place:0"])
     assert "сохрани ТОЛЬКО его лицо" in p
     assert "В ЭТОМ МЕСТЕ" in p           # место не плоский задник
-    assert "Людей в кадре ровно 1" in p
+    assert "В КАДРЕ РОВНО 1 ЧЕЛОВЕК" in p
 
 
 def test_smeshannaya_scena_prosit_odno_video():
@@ -258,7 +258,7 @@ def test_promt_tolko_lyudey_bez_upominaniya_mest():
     """Сцена без мест не заговаривает о них вовсе."""
     p = build_scene_prompt("тост", ["hero", "guest:0"])
     assert "МЕСТО" not in p
-    assert "Людей в кадре ровно 2" in p
+    assert "В КАДРЕ РОВНО 2 ЧЕЛОВЕКА" in p
 
 
 def test_zapret_teksta_deystvuet_vo_vseh_vetkah():

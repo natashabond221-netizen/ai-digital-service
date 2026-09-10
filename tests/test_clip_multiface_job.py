@@ -408,3 +408,41 @@ def test_empty_balance_stops_before_paying(tmp_path):
     assert job.status == "failed"
     # Причина названа пользователю: сколько есть и сколько нужно.
     assert "кредит" in (job.error_msg or "")
+
+
+def test_storyboard_gets_song_mood(tmp_path):
+    """Настроение песни доезжает из драфта до раскадровки.
+
+    Картинка не должна спорить с музыкой: весёлая песня с меланхоличным
+    клипом — тот же дефект настроения, только визуальный.
+    """
+    from backend.agents.content.factory import clip_job as cj
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    seen = {}
+
+    async def fake_sb(lyrics, **kw):
+        seen.update(kw)
+        return [ClipScene(index=i, beat="b", prompt_ru="к", cast=["hero"])
+                for i in range(6)]
+
+    s = fac()
+    d = SongDraft(event="🥂 Встреча друзей", genre="pop",
+                  lyrics="[verse]\nСтрока раз\n", heroes=[], guests=[],
+                  track_path="/media/song/a.mp3", title="Родному",
+                  mood="весёлая")
+    s.add(d)
+    s.commit()
+    draft_id = str(d.id)
+
+    jid = cj.create_clip_job(draft_id, contact="@m", contact_kind="telegram",
+                             photos=_photos(tmp_path, 1), session_factory=fac)
+
+    _, p2, p3, p4 = _patched_run(cj)
+    with patch.object(cj, "build_clip_storyboard", new=fake_sb), p2, p3, p4:
+        asyncio.run(cj.run_clip_job(jid, draft_id, session_factory=fac))
+
+    assert seen["mood"] == "весёлая"

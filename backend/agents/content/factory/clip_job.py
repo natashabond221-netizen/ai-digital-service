@@ -141,6 +141,36 @@ def _photo_key(role: str, ord_: int) -> str:
     return f"{role}:{ord_}" if role in ("guest", "place") else role
 
 
+def _photo_names(heroes: list, guests: list) -> dict[str, str]:
+    """Имена участников по ключам фото — для привязки к слотам `@ImageN`.
+
+    Именованная роль рядом со ссылкой на слот («Сергей references
+    @Image1») держит лицо лучше голого индекса: похожие лица иначе
+    усредняются в гибрид. Индекс тот же, что у `ord` фото, — карточки
+    героев и гостей и фото к ним пользователь заполняет одним списком.
+
+    Args:
+        heroes: `SongDraft.heroes` — карточки героев с полем `name`.
+        guests: `SongDraft.guests` — карточки гостей с полем `name`.
+
+    Returns:
+        Словарь вида `{"hero": "Сергей", "guest:0": "Дмитрий"}`; безымянные
+        карточки пропускаются — промпт возьмёт ролевое обозначение.
+
+    Героев в черновике может быть несколько, а фото героя в клипе одно
+    (`_photo_key` не нумерует роль `hero`): имя берётся у первого — он и
+    есть тот, кому клип.
+    """
+    out: dict[str, str] = {}
+    first = next((h for h in heroes or [] if isinstance(h, dict)), None)
+    if first and str(first.get("name") or "").strip():
+        out["hero"] = str(first["name"]).strip()
+    for i, g in enumerate(guests or []):
+        if isinstance(g, dict) and str(g.get("name") or "").strip():
+            out[f"guest:{i}"] = str(g["name"]).strip()
+    return out
+
+
 async def _lyric_timings(task_id: str | None,
                          audio_id: str | None) -> list[dict] | None:
     """Читает таймкоды пения, если у песни есть идентификаторы Suno.
@@ -205,6 +235,8 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             lyrics = draft.lyrics or ""
             title = draft.title or "Песня"
             event = draft.event
+            mood = draft.mood or ""
+            names = _photo_names(draft.heroes, draft.guests)
             track = draft.track_path
             suno_task_id = draft.suno_task_id
             suno_audio_id = draft.suno_audio_id
@@ -240,7 +272,7 @@ async def run_clip_job(job_id: str, draft_id: str, *,
         storyboard = await build_clip_storyboard(
             lyrics, event=event, title=title, guests=guests,
             has_together="together" in photos, router=default_router,
-            scenes=want_scenes, has_hero=has_hero, places=places)
+            scenes=want_scenes, has_hero=has_hero, places=places, mood=mood)
         if debug_scenes:
             # Режем ПОСЛЕ раскадровки, а не просьбой к LLM: и модель, и
             # фолбэк всё равно выдают 6-8 сцен, а отладочный прогон обязан
@@ -264,7 +296,7 @@ async def run_clip_job(job_id: str, draft_id: str, *,
         # уходят прямо в видеомодель. Стадия «frames» осталась в БД ради
         # старых задач, но прогон её больше не проходит.
         videos = await render_scenes(storyboard, photos=photos,
-                                     on_progress=_progress,
+                                     names=names, on_progress=_progress,
                                      cache_dir=str(CLIP_DIR / job_id / "cache"))
 
         _set_stage(session_factory, jid, "assembly")
