@@ -9,14 +9,29 @@ import io
 
 from PIL import Image
 
+# HEIC/HEIF — формат съёмки айфона по умолчанию, и Pillow без плагина его не
+# открывает вовсе. Прод 10.09.2026: «IMG_5557.heic: файл не изображение» —
+# клип не запускался, человек снял на телефон и упёрся в отказ. Регистрация
+# глобальная и одноразовая, как того требует pillow-heif.
+try:
+    from pillow_heif import register_heif_opener
+
+    register_heif_opener()
+    HEIF_SUPPORTED = True
+except ImportError:  # pragma: no cover — окружение без плагина
+    HEIF_SUPPORTED = False
+
 MAX_BYTES = 10 * 1024 * 1024
 MIN_SIDE = 256
 MAX_SIDE = 8192
-ALLOWED = {"JPEG", "PNG", "WEBP", "MPO"}
+ALLOWED = {"JPEG", "PNG", "WEBP", "MPO", "HEIF"}
 # MPO — контейнер из нескольких JPEG-кадров: так айфон сохраняет HDR и
 # портретный режим. Снимок нормальный, отказывать на нём нельзя, но наружу
 # он уходить не должен: первый кадр пересохраняется в обычный JPEG.
-NORMALIZED_TO_JPEG = {"MPO"}
+#
+# HEIF — та же история: снимок хороший, но ни KIE, ни vision-модели его не
+# принимают, поэтому наружу он тоже уходит пересохранённым в JPEG.
+NORMALIZED_TO_JPEG = {"MPO", "HEIF"}
 # Расширение по распознанному формату: имя файла от клиента не используется,
 # а без расширения файловый хост не понимает тип содержимого.
 EXT_BY_FORMAT = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
@@ -62,7 +77,7 @@ def validate_photo(data: bytes, *, name: str = "",
         # Формат называется прямо: расширение врёт (айфон отдаёт HEIC под
         # именем .jpeg), и без распознанного типа причина неочевидна.
         raise PhotoRejected(f"{at}формат {fmt or 'неизвестный'} не подходит "
-                            f"(нужен JPEG, PNG или WebP)")
+                            f"(нужен JPEG, PNG, WebP или HEIC с айфона)")
     w, h = img.size
     if w > MAX_SIDE or h > MAX_SIDE:
         raise PhotoRejected(f"{at}изображение слишком большое по размеру кадра")
@@ -78,12 +93,24 @@ def validate_photo(data: bytes, *, name: str = "",
         # проверено, а живая проба платная.
         try:
             img.seek(0)
-            out = io.BytesIO()
-            img.convert("RGB").save(out, format="JPEG", quality=95)
+            rgb = img.convert("RGB")
+            # Качество подбирается, а не назначается: HEIC сжат заметно
+            # плотнее JPEG, и снимок айфона 4284×5712 при quality=95
+            # раздувался с 3.9 МБ до 7.0 — кадр чуть крупнее перевалил бы
+            # за MAX_BYTES уже ПОСЛЕ проверки размера, и отказ пришёл бы
+            # на файл, который сам же и создал валидатор.
+            for quality in (95, 88, 82):
+                out = io.BytesIO()
+                rgb.save(out, format="JPEG", quality=quality, optimize=True)
+                if out.tell() <= MAX_BYTES:
+                    break
         except Exception as exc:
             raise PhotoRejected(f"{at}не удалось прочитать снимок "
                                 f"из контейнера {fmt}") from exc
         data = out.getvalue()
+        if len(data) > MAX_BYTES:
+            raise PhotoRejected(f"{at}снимок слишком тяжёлый даже после "
+                                f"сжатия — уменьшите разрешение")
         fmt = "JPEG"
 
     return (fmt, w, h, data) if with_data else (fmt, w, h)
