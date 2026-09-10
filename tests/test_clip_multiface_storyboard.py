@@ -242,17 +242,17 @@ def test_prompt_carries_lyrics_and_participants():
 def test_no_scene_crowds_all_four_faces():
     """Все 4 участника в одном кадре не собираются.
 
-    Дефект живой пробы 03.08: на общем плане с тремя людьми у гостьи
-    удлинился нос — лицо занимает мало пикселей уже на кадре seedream.
-    Чем больше людей, тем хуже каждое лицо; общий план бережём.
+    Потолок опущен до двух 10.09.2026: причина — identity blending, а не
+    прежние «мало пикселей на лицо» от пробы 03.08. Подробности потолка —
+    в tests/test_clip_cast_cap.py.
     """
     raw = json.dumps({"scenes": [
         {"beat": "b", "prompt_ru": "кадр",
          "cast": ["hero", "guest:0", "guest:1", "guest:2"]}
         for _ in range(6)]}, ensure_ascii=False)
     scenes, _ = _build(raw, guests=3)
-    assert all(len(s.cast) <= 3 for s in scenes), \
-        "в кадре не больше трёх лиц — иначе черты плывут"
+    assert all(len(s.cast) <= 2 for s in scenes), \
+        "в кадре не больше двух лиц — иначе лица смешиваются"
 
 
 # --- Настроение песни в раскадровке: картинка не спорит с музыкой ---

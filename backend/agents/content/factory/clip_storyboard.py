@@ -22,11 +22,15 @@ from loguru import logger
 
 from . import media_config as cfg
 
-# Больше трёх лиц в кадре не собираем. Дефект живой пробы 2026-08-03: на общем
-# плане с тремя людьми у гостьи удлинился нос — искажение возникло УЖЕ на кадре
-# seedream, потому что лицо занимает мало пикселей. Чем больше людей, тем хуже
-# каждое лицо, поэтому массовку режем, а не надеемся на промпт.
-MAX_CAST_PER_SCENE = 3
+# Больше двух лиц в кадре не собираем. Причина — identity blending: вендорские
+# гайды видеомодели прямо называют свыше двух персонажей зоной отказа, где лица
+# смешиваются и путаются местами. Прод-ревью 2026-09-10 это подтвердило: в сцене
+# с тремя лицами герой оказался продублирован — три человека из двух референсов.
+# Прежний потолок 3 стоял по пробе 03.08 и по другой причине («лицо занимает мало
+# пикселей» на кадре seedream); сборщика кадра больше нет, а проблема осталась.
+# CLIP_MAX_GUESTS этим не задет: гостей в клипе по-прежнему до трёх, просто в
+# ОДНОМ кадре их одновременно максимум двое (считая героя).
+MAX_CAST_PER_SCENE = 2
 
 
 @dataclass
@@ -161,7 +165,11 @@ def fallback_storyboard(*, guests: int, has_together: bool,
         scenes[2] = ClipScene(index=2, beat="общий кадр",
                               prompt_ru="Все вместе, тёплый общий кадр",
                               cast=["together"])
-    return _renumber(scenes[:cfg.CLIP_SCENES_MAX])
+    scenes = scenes[:cfg.CLIP_SCENES_MAX]
+    # Фолбэк написан на одном «guest:0»: без раздачи гости №2 и №3 не
+    # появились бы в клипе никогда, а фолбэк берётся при любом отказе LLM.
+    _spread_guests(scenes, guests=guests)
+    return _renumber(scenes)
 
 
 def _renumber(scenes: list[ClipScene]) -> list[ClipScene]:
@@ -209,8 +217,59 @@ def _fix_cast(cast: list[str], *, guests: int, has_together: bool,
                 out.append(role)
     faces = [r for r in out if not r.startswith("place:")]
     spots = [r for r in out if r.startswith("place:")]
+    if len(faces) > MAX_CAST_PER_SCENE:
+        # Молчаливое отрезание не разберёшь по логу прод-прогона: при
+        # потолке 2 из ответа LLM теперь регулярно выпадает третий гость,
+        # и видеть это надо сразу, а не гадать по готовому клипу.
+        logger.debug("clip storyboard: состав {} обрезан до {} лиц",
+                     faces, MAX_CAST_PER_SCENE)
     # Одно место на сцену: два разных вида в одном кадре собрать нечем.
     return faces[:MAX_CAST_PER_SCENE] + spots[:1]
+
+
+def _spread_guests(scenes: list[ClipScene], *, guests: int) -> None:
+    """Раздаёт по сценам гостей, не попавших в кадр ни разу.
+
+    Пользователь загрузил фото гостя и платит за клип, где этого человека
+    нет вовсе, — продуктовый брак. А выпасть гость может легко: потолок
+    лиц в кадре теперь два, LLM охотно ведёт всю раскадровку на первом
+    госте, а фолбэк на нём и написан.
+
+    Правится раздачей, а не возвратом потолка обратно: три лица в кадре и
+    есть причина прод-дефекта 2026-09-10 (герой продублирован).
+
+    Args:
+        scenes: сцены раскадровки; правятся на месте.
+        guests: фактическое число гостей с фото.
+
+    Ставим гостя в сцену со свободным слотом лица (герой + один гость —
+    уже полный кадр), поэтому сначала берутся сцены с одним лицом.
+    Together-сцена не трогается: это готовый кадр, а не набор референсов.
+    """
+    seen = {r for s in scenes for r in s.cast}
+    missing = [f"guest:{i}" for i in range(guests)
+               if f"guest:{i}" not in seen]
+    if not missing:
+        return
+    free = [s for s in scenes if s.cast != ["together"]
+            and len([r for r in s.cast if not r.startswith("place:")])
+            < MAX_CAST_PER_SCENE]
+    for role, scene in zip(missing, free):
+        scene.cast = scene.cast + [role]
+    # Свободных слотов не хватило: подменяем в сцене того гостя, что и так
+    # показан в других сценах, — лучше показать всех по разу, чем одного
+    # шесть раз, а другого ни разу. Донор берётся с конца, чтобы завязка
+    # клипа осталась как задумана.
+    donors = [s for s in reversed(scenes) if s.cast != ["together"]
+              and any(r.startswith("guest:") for r in s.cast)]
+    for role, scene in zip(missing[len(free):], donors):
+        first = next(i for i, r in enumerate(scene.cast)
+                     if r.startswith("guest:"))
+        scene.cast = [role if i == first else r
+                      for i, r in enumerate(scene.cast)]
+    if missing:
+        logger.debug("clip storyboard: гости {} раздобавлены в сцены",
+                     missing)
 
 
 def _parse(raw: str, *, guests: int, has_together: bool,
@@ -290,6 +349,10 @@ def _parse(raw: str, *, guests: int, has_together: bool,
                 s.cast = (["hero"] + s.cast)[:MAX_CAST_PER_SCENE]
                 with_hero += 1
 
+    # После дописывания героя: он важнее, и раздача не имеет права занять
+    # слот, который герою ещё понадобится.
+    _spread_guests(scenes, guests=guests)
+
     if has_together and not any(s.cast == ["together"] for s in scenes):
         # Совместное фото есть, а сцены под него нет: отдаём ему общий план.
         # Кадр подлинный, и seedream за него платить не придётся.
@@ -362,10 +425,11 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
         f"осмысленная крупность плана, живое действие в кадре.\n\n"
         f"Участники (гостей — {guests}):\n{cast_block}\n\n"
         f"Правила:\n"
-        f"- в кадре не больше {MAX_CAST_PER_SCENE} человек: чем больше людей, "
-        f"тем хуже видно каждое лицо;\n"
-        f"- предпочитай средний и крупный план общему — лица должны быть "
-        f"хорошо видны;\n"
+        f"- в кадре не больше {MAX_CAST_PER_SCENE} человек, и это жёсткое "
+        f"правило: при трёх и более лицах модель смешивает их между собой и "
+        f"дорисовывает посторонних;\n"
+        f"- общего плана с толпой быть не должно вовсе: снимай средним и "
+        f"крупным планом, лица должны быть хорошо видны;\n"
         f"{hero_rule}"
         f"{place_rule}"
         f"{mood_rule}"

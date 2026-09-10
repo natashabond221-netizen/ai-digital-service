@@ -126,17 +126,20 @@ def test_place_photo_is_marked_as_place_without_people():
 
 
 def test_prompt_names_each_participant_by_number():
-    """Каждый референс назван по номеру: «Фото 1 — ...», «Фото 2 — ...».
+    """Каждый референс привязан к своему слоту: `@Image1`, `@Image2`.
 
-    Порядок проговаривается, иначе модель вправе слепить разных людей в
-    одно лицо (выверено ещё на сборщике кадра, проба 03.08).
+    Прежняя форма «Фото 1 — главный герой» для модели была обычным
+    текстом, и привязки лица к слоту не было вовсе — отсюда прод-дефект
+    10.09 (посторонние в кадре и продублированный герой). Проба 10.09
+    подтвердила, что `@ImageN` читается как ссылка на элемент
+    `reference_image_urls`.
     """
     scenes = [ClipScene(index=0, beat="b", prompt_ru="вдвоём",
                         cast=["hero", "guest:0"])]
     _, video = _run(scenes)
     prompt = video.calls[0]["prompt"]
 
-    assert "Фото 1" in prompt and "Фото 2" in prompt
+    assert "@Image1" in prompt and "@Image2" in prompt
     assert len(video.calls[0]["image_urls"]) == 2
 
 
