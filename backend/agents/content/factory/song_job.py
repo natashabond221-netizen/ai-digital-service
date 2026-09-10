@@ -67,8 +67,14 @@ async def run_song_job(job_id: str, draft_id: str, *,
         title = draft.title or event
         vocal_gender = draft.vocal_gender
         vocal_timbre = draft.vocal_timbre
+        mood = draft.mood or ""
     style = cfg.GENRE_STYLES.get(genre, cfg.GENRE_STYLE_FALLBACK)
     extra = []
+    # Настроение — ПЕРВЫМ после жанра: Suno слушает начало style сильнее
+    # хвоста, а прод 10.09 показал, что жанр без него перекрывает всё.
+    mood_tag = cfg.mood_style_tag(mood)
+    if mood_tag:
+        extra.append(mood_tag)
     if vocal_timbre and vocal_timbre in cfg.VOCAL_TIMBRE_TAGS:
         extra.append(cfg.VOCAL_TIMBRE_TAGS[vocal_timbre])
     if vocal_gender == "mixed":
