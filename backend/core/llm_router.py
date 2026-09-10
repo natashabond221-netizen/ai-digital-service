@@ -198,6 +198,47 @@ async def _call_openrouter(
         raise RuntimeError(f"OpenRouter: неожиданный формат ответа: {e}; raw={str(data)[:300]}")
 
 
+def _to_anthropic_content(msg: dict[str, Any]) -> dict[str, Any]:
+    """Переводит картинки реплики из OpenAI-формы в Anthropic Messages API.
+
+    `acomplete` собирает мультимодальный контент по OpenAI-схеме
+    (`{"type": "image_url", "image_url": {"url": "data:image/png;base64,…"}}`),
+    потому что так его принимают и OpenRouter, и litellm. Messages API
+    формат другой: тип `image` и отдельный объект `source` с `media_type` и
+    голым base64 без data-URI.
+
+    Без перевода Anthropic отвечает 400, и вся цепочка `vision` падает: на
+    проде 10.09.2026 кнопка «Описать по фото» отдавала «цепочка моделей
+    исчерпана для task_type=vision», хотя ключ и маршрут были живые.
+
+    Args:
+        msg: реплика в OpenAI-форме; текстовая проходит без изменений.
+
+    Returns:
+        Реплика, пригодная для Messages API.
+    """
+    content = msg.get("content")
+    if not isinstance(content, list):
+        return msg
+    out: list[dict[str, Any]] = []
+    for part in content:
+        if not isinstance(part, dict) or part.get("type") != "image_url":
+            out.append(part)
+            continue
+        url = (part.get("image_url") or {}).get("url", "")
+        if not url.startswith("data:"):
+            # Ссылку Messages API тоже принимает — но как source-тип `url`.
+            out.append({"type": "image",
+                        "source": {"type": "url", "url": url}})
+            continue
+        head, _, b64 = url.partition(",")
+        media_type = head[len("data:"):].split(";")[0] or "image/png"
+        out.append({"type": "image",
+                    "source": {"type": "base64",
+                               "media_type": media_type, "data": b64}})
+    return {**msg, "content": out}
+
+
 async def _call_anthropic_native(
     model_id: str,
     messages: list[dict[str, Any]],
@@ -247,7 +288,8 @@ async def _call_anthropic_native(
         raise RuntimeError("OPENROUTER_API_KEY не задан в .env")
 
     system = " ".join(m["content"] for m in messages if m.get("role") == "system")
-    chat = [m for m in messages if m.get("role") != "system"]
+    chat = [_to_anthropic_content(m) for m in messages
+            if m.get("role") != "system"]
 
     payload: dict[str, Any] = {
         "model": model_id,

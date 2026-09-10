@@ -113,4 +113,11 @@ async def describe_person(photo_path: str, *, router, mood: str = "") -> str:
     except Exception as exc:  # noqa: BLE001 — graceful: цепочка могла исчерпаться
         logger.warning("портрет: vision-вызов не удался — {}", exc)
         return ""
+    # Исчерпанную цепочку роутер по умолчанию НЕ бросает исключением, а
+    # возвращает строкой «Error: цепочка моделей исчерпана…» — except выше её
+    # не поймает. Прод 10.09.2026: эта строка легла в поле описания героя
+    # как готовый портрет и уехала бы в песню.
+    if raw.startswith("Error:"):
+        logger.warning("портрет: {}", raw)
+        return ""
     return _to_phrase(raw)
