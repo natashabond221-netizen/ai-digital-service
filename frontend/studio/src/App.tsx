@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { SongWizardProvider, useSongWizard } from "@/state/SongWizardContext";
 import { WizardShell } from "@/components/WizardShell";
 import EventScreen from "@/screens/EventScreen";
+import MoodScreen from "@/screens/MoodScreen";
 import HeroesScreen from "@/screens/HeroesScreen";
 import GuestsScreen from "@/screens/GuestsScreen";
 import FeelingScreen from "@/screens/FeelingScreen";
@@ -60,6 +61,7 @@ function Wizard() {
       onNext={() => setStep(step + 1)} canNext={canProceed(current)}
       onHistory={() => setShowHistory(true)}>
       {current === "event" && <EventScreen />}
+      {current === "mood" && <MoodScreen />}
       {current === "heroes" && <HeroesScreen />}
       {current === "guests" && <GuestsScreen />}
       {current === "feeling" && <FeelingScreen />}

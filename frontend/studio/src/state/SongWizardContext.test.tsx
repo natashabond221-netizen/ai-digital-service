@@ -31,7 +31,22 @@ test("ветка custom пропускает heroes/guests, содержит fee
 test("обычная ветка содержит heroes/guests", () => {
   const { result } = renderHook(() => useSongWizard(), { wrapper });
   act(() => result.current.setField("eventId", "birthday"));
-  expect(result.current.route).toEqual(["event", "heroes", "guests", "theme", "lyrics", "generate"]);
+  expect(result.current.route).toEqual(["event", "mood", "heroes", "guests", "theme", "lyrics", "generate"]);
+});
+
+test("настроение идёт ПЕРЕД героями: портрет по фото читает data.mood", () => {
+  // Кнопка «Описать по фото» в карточке героя шлёт настроение в vision-промпт.
+  // Пока настроение выбиралось на экране theme (после героев), в момент
+  // нажатия оно было пустым — тон портрета не работал вовсе.
+  const { result } = renderHook(() => useSongWizard(), { wrapper });
+  act(() => result.current.setField("eventId", "birthday"));
+  const r = result.current.route;
+  expect(r.indexOf("mood")).toBeLessThan(r.indexOf("heroes"));
+});
+
+test("canProceed('mood') не блокирует шаг: настроение необязательно", () => {
+  const { result } = renderHook(() => useSongWizard(), { wrapper });
+  expect(result.current.canProceed("mood")).toBe(true);
 });
 
 test("canProceed('feeling') требует mood или about", () => {

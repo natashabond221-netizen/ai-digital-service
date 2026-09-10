@@ -2,7 +2,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import type { Hero, Guest, ClipPerson } from "@/api/studio";
 
 export type ScreenId =
-  | "event" | "heroes" | "guests" | "feeling" | "theme" | "lyrics" | "generate";
+  | "event" | "mood" | "heroes" | "guests" | "feeling" | "theme" | "lyrics" | "generate";
 
 export interface WizardData {
   eventId: string; event: string; heroes: Hero[]; guests: Guest[];
@@ -36,9 +36,17 @@ function newCardId(): string {
 }
 
 export function routeFor(eventId: string): ScreenId[] {
+  // Настроение спрашивается ДО героев: карточка героя шлёт `data.mood` в
+  // vision-промпт кнопки «Описать по фото», и на экране жанра (после героев)
+  // оно приходило бы пустым — тон портрета не работал вовсе.
+  //
+  // В ветке custom отдельного шага нет намеренно: FeelingScreen — второй
+  // экран маршрута и уже несёт и плитки настроения, и свободное поле, а
+  // карточка человека живёт на том же экране. Настроение там доступно
+  // ровно тогда, когда нужно; отдельный шаг только раздвоил бы один вопрос.
   return eventId === "custom"
     ? ["event", "feeling", "theme", "lyrics", "generate"]
-    : ["event", "heroes", "guests", "theme", "lyrics", "generate"];
+    : ["event", "mood", "heroes", "guests", "theme", "lyrics", "generate"];
 }
 
 interface Ctx {
