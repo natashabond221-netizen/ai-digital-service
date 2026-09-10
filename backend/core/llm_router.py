@@ -17,6 +17,7 @@ LLMRouter — выбор провайдера + цепочки fallback'ов.
 from __future__ import annotations
 
 import asyncio
+import base64
 from typing import Any
 
 import httpx
@@ -196,6 +197,38 @@ async def _call_openrouter(
         return data["choices"][0]["message"]["content"].strip()
     except (KeyError, IndexError, AttributeError) as e:
         raise RuntimeError(f"OpenRouter: неожиданный формат ответа: {e}; raw={str(data)[:300]}")
+
+
+def _media_type(b64: str) -> str:
+    """Определяет media-type картинки по её же байтам.
+
+    Раньше здесь стояло жёсткое `image/png` для любой картинки. Пока vision
+    звал только QA-судья кадров (там настоящие PNG), это сходило с рук.
+    Прод 10.09.2026: человек загрузил в карточку героя фото с телефона, и
+    Anthropic отбил запрос — «specified using the image/png media type, but
+    the image appears to be a image/jpeg image». Формат нельзя объявлять,
+    его надо читать: имя файла и заголовок клиента сюда не доходят вовсе.
+
+    Args:
+        b64: картинка в base64 без префикса data-URI.
+
+    Returns:
+        MIME-тип по сигнатуре; `image/png` — если сигнатура незнакома
+        (прежнее поведение как безопасный дефолт).
+    """
+    try:
+        head = base64.b64decode(b64[:32], validate=False)
+    except Exception:  # noqa: BLE001 — битый base64 отобьёт сам провайдер
+        return "image/png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head.startswith(b"GIF8"):
+        return "image/gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/png"
 
 
 def _to_anthropic_content(msg: dict[str, Any]) -> dict[str, Any]:
@@ -459,7 +492,7 @@ class LLMRouter:
         if images:
             user_content: Any = [{"type": "text", "text": prompt}] + [
                 {"type": "image_url",
-                 "image_url": {"url": f"data:image/png;base64,{b64}"}}
+                 "image_url": {"url": f"data:{_media_type(b64)};base64,{b64}"}}
                 for b64 in images
             ]
         else:
