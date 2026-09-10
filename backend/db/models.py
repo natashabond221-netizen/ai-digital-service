@@ -1064,6 +1064,10 @@ class ClipPhoto(Base):
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     ord: Mapped[int] = mapped_column(Integer, nullable=False,
                                      server_default="0", default=0)
+    # Идентификатор карточки человека в черновике песни. NULL у задач,
+    # созданных до появления фото в карточках: для них ключ раскадровки
+    # по-прежнему строится по `ord`.
+    card_id: Mapped[str | None] = mapped_column(String(64))
 
     @validates("role")
     def _check_role(self, _key: str, value: str) -> str:

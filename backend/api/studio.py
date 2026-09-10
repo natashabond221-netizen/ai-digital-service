@@ -21,13 +21,23 @@ from sqlalchemy.orm import Session
 from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory.song_agent import (
     fallback_title, song_lyrics_node)
+from backend.agents.content.factory.photo_portrait import describe_person
 from backend.agents.content.factory.song_job import create_song_job, run_song_job
 from backend.agents.content.factory.stt_client import transcribe
+from backend.core import clip_signing
+from backend.core.image_validation import (EXT_BY_FORMAT, PhotoRejected,
+                                           validate_photo)
 from backend.core.llm_router import LLMChainExhaustedError, router as default_router
 from backend.db import session as _session_module
 from backend.db.models import SongDraft, SongJob
 
 router = APIRouter(prefix="/studio", tags=["studio"])
+
+# Фото людей с этапа песни. Отдельно от media/clip/upload: там лежат копии
+# конкретного прогона, а здесь — снимок, который человек загрузил в карточке
+# героя ещё до того, как черновик песни вообще создан. Уборка своя, по
+# возрасту (`sanate_song_photos`).
+SONG_PHOTO_DIR = cfg.MEDIA_DIR / "song_photo"
 
 
 def get_db() -> Session:
@@ -39,7 +49,21 @@ def get_db() -> Session:
         db.close()
 
 
-class Hero(BaseModel):
+class PhotoCard(BaseModel):
+    """Общее у карточек героя и гостя: фото и его судьба в клипе.
+
+    `card_id` заводит фронт (`crypto.randomUUID()`) при создании карточки и
+    больше не меняет: он и связывает снимок с человеком, когда карточку
+    из середины списка удаляют, а порядковые номера съезжают.
+    """
+
+    card_id: str = Field(default="", max_length=64)
+    photo_path: str | None = None
+    photo_sig: str | None = None
+    in_clip: bool = False
+
+
+class Hero(PhotoCard):
     name: str
     surname: str = ""
     bio: str = ""
@@ -48,7 +72,7 @@ class Hero(BaseModel):
     phrase: str = ""     # коронная фраза
 
 
-class Guest(BaseModel):
+class Guest(PhotoCard):
     name: str
     role: str = ""       # кем приходится герою
     wish: str = ""       # пожелание герою (из голоса или руками)
@@ -58,7 +82,10 @@ class Guest(BaseModel):
 
 class LyricsIn(BaseModel):
     event: str = Field(min_length=1, max_length=64)
-    heroes: list[Hero] = []
+    # Потолок героев: карточка героя теперь несёт фото, а форма без
+    # ограничения принимала список любой длины — лишний способ раздуть
+    # запрос и промпт песни.
+    heroes: list[Hero] = Field(default=[], max_length=8)
     guests: list[Guest] = []
     theme: str = Field(default="", max_length=500)
     theme_audio_path: str | None = None
@@ -339,3 +366,99 @@ async def stt(file: UploadFile = File(...)) -> SttOut:
         return SttOut(audio_path="", transcript=None)
     text = transcribe(str(mp3))
     return SttOut(audio_path=str(mp3), transcript=text)
+
+
+class PhotoOut(BaseModel):
+    """Сохранённое фото человека: путь, подпись владения и габариты."""
+
+    photo_path: str
+    photo_sig: str
+    width: int
+    height: int
+
+
+@router.post("/photo", response_model=PhotoOut)
+async def upload_photo(file: UploadFile = File(...)) -> PhotoOut:
+    """Принимает фото человека в карточке героя или гостя.
+
+    Черновика песни в этот момент ещё нет (draft_id появляется на экране
+    текста), поэтому привязать файл к владельцу нечем. Вместо привязки —
+    подпись пути: клип примет снимок обратно, только если форма принесёт
+    её вместе с путём (`clip_signing.verify_song_photo_sig`).
+
+    Формат распознаётся по СОДЕРЖИМОМУ: имя от клиента в путь не попадает
+    (обход каталога), а расширение берётся из распознанного формата —
+    файловый хост KIE определяет тип по имени (инцидент 2026-07-21).
+
+    Args:
+        file: загруженный файл (multipart).
+
+    Returns:
+        Путь к сохранённому файлу, подпись пути и габариты кадра.
+
+    Raises:
+        HTTPException: 400 — фото не прошло проверку (размер, формат,
+            габариты); текст показывается пользователю.
+    """
+    data = await file.read()
+    try:
+        # Байты берём из валидатора: у MPO с айфона он отдаёт
+        # пересохранённый первый кадр, а не исходный HDR-контейнер.
+        fmt, w, h, data = validate_photo(data, name=file.filename or "",
+                                         with_data=True)
+    except PhotoRejected as exc:
+        logger.warning("фото песни отвергнуто — {}", exc)
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    SONG_PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+    path = SONG_PHOTO_DIR / (uuid.uuid4().hex + EXT_BY_FORMAT[fmt])
+    path.write_bytes(data)
+    return PhotoOut(photo_path=str(path),
+                    photo_sig=clip_signing.sign_song_photo(str(path)),
+                    width=w, height=h)
+
+
+class PortraitIn(BaseModel):
+    """Запрос портрета: подписанный путь к фото и настроение песни."""
+
+    photo_path: str
+    photo_sig: str
+    mood: str = Field(default="", max_length=500)
+
+
+class PortraitOut(BaseModel):
+    """Фраза о характере; пустая строка — портрет не получился."""
+
+    bio: str
+
+
+@router.post("/photo/portrait", response_model=PortraitOut)
+async def photo_portrait(body: PortraitIn) -> PortraitOut:
+    """Описывает впечатление о характере человека по его фото.
+
+    Тот же щит, что у клипа: путь принимается только с верной подписью и
+    только из папки фото песни — иначе перебор путей описывал бы чужие
+    лица. Сбой vision-цепочки не ошибка запроса: приходит пустая строка,
+    и мастер песни продолжается без портрета.
+
+    Args:
+        body: путь к фото, его подпись и настроение песни.
+
+    Returns:
+        Фразу для поля «биография» карточки героя (может быть пустой).
+
+    Raises:
+        HTTPException: 400 — фото не наше или его больше нет.
+    """
+    path = Path(body.photo_path)
+    root = Path(SONG_PHOTO_DIR).resolve()
+    resolved = path.resolve()
+    if (not clip_signing.verify_song_photo_sig(body.photo_path, body.photo_sig)
+            or resolved.parent != root or not resolved.is_file()):
+        logger.warning("портрет: фото {} не наше или пропало", body.photo_path)
+        raise HTTPException(
+            status_code=400,
+            detail="Это фото сюда не подходит — загрузите его заново")
+    return PortraitOut(bio=await describe_person(str(resolved),
+                                                 router=default_router,
+                                                 mood=body.mood))
