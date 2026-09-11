@@ -372,3 +372,28 @@ def test_clip_never_becomes_one_photo_shown_over_and_over():
     assert togethers <= max(1, len(scenes) // 3), \
         f"{togethers} сцен из одного фото — это уже не клип"
     assert any("hero" in s.cast for s in scenes)
+
+
+def test_fallback_honours_requested_scene_count():
+    """Фолбэк тоже даёт запрошенное число сцен, а не всегда семь.
+
+    Фолбэк берётся при ЛЮБОМ отказе LLM, и до этой правки он игнорировал
+    `scenes`: песня 130.8 с получила бы семь сцен (покрытие 102 с) и 29 с
+    застывшего кадра — ровно тот дефект, против которого считается
+    `scenes_for_song`. Сцены при нехватке повторяются по кругу: показать
+    драматургию дважды лучше, чем показать стоп-кадр.
+    """
+    router = _Router("не могу помочь")
+
+    scenes = asyncio.run(build_clip_storyboard(
+        LYRICS, event="🎂 День рождения", title="Песня", guests=2,
+        has_together=False, router=router, scenes=10))
+
+    assert len(scenes) == 10
+    assert [s.index for s in scenes] == list(range(10))
+
+
+def test_fallback_still_defaults_to_max_without_a_request():
+    """Без запроса число сцен прежнее — старые вызовы не сломаны."""
+    scenes = fallback_storyboard(guests=1, has_together=False)
+    assert cfg.CLIP_SCENES_MIN <= len(scenes) <= cfg.CLIP_SCENES_MAX

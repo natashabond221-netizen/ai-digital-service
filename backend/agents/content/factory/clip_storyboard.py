@@ -161,8 +161,8 @@ def scenes_for_song(duration_s: float) -> int:
 
 
 def fallback_storyboard(*, guests: int, has_together: bool,
-                        has_hero: bool = True,
-                        places: int = 0) -> list[ClipScene]:
+                        has_hero: bool = True, places: int = 0,
+                        scenes: int | None = None) -> list[ClipScene]:
     """Фиксированная раскадровка на случай, когда LLM не дал годного ответа.
 
     Args:
@@ -171,37 +171,46 @@ def fallback_storyboard(*, guests: int, has_together: bool,
         has_hero: есть ли фото героя. False — берётся ветка без людей:
             застолье и тост там невозможны, в кадре только места.
         places: число фото мест.
+        scenes: сколько сцен нужно под длину песни; None — прежний
+            потолок CLIP_SCENES_MAX. Фолбэк берётся при ЛЮБОМ отказе LLM,
+            и, игнорируя эту величину, он возвращал бы клип короче
+            музыки — с тем самым хвостом-стоп-кадром, против которого
+            `scenes_for_song` и считается.
 
     Returns:
-        6-8 сцен с `cast`, обрезанным под фактических участников.
+        Запрошенное число сцен с `cast`, обрезанным под фактических
+        участников; при нехватке заготовок они повторяются по кругу —
+        показать драматургию дважды лучше, чем показать стоп-кадр.
     """
+    want = max(scenes or cfg.CLIP_SCENES_MAX, cfg.CLIP_SCENES_MIN)
     if not has_hero:
-        scenes = [
+        picked = [_FALLBACK_PLACES[i % len(_FALLBACK_PLACES)]
+                  for i in range(want)]
+        return _renumber([
             ClipScene(index=i, beat=beat, prompt_ru=prompt,
                       cast=([f"place:{i % places}"] if places else []))
-            for i, (beat, prompt) in enumerate(_FALLBACK_PLACES)
-        ]
-        return _renumber(scenes[:cfg.CLIP_SCENES_MAX])
+            for i, (beat, prompt) in enumerate(picked)
+        ])
 
-    scenes: list[ClipScene] = []
-    for beat, prompt, cast in _FALLBACK:
+    built: list[ClipScene] = []
+    for beat, prompt, cast in (_FALLBACK[i % len(_FALLBACK)]
+                               for i in range(want)):
         fixed = _fix_cast(cast, guests=guests, has_together=False,
                           has_hero=has_hero, places=places)
         if not fixed:
             # Сцена держалась только на госте, которого нет: заменяем героем,
             # а не выбрасываем — иначе клип не доберёт до шести сцен.
             fixed = ["hero"]
-        scenes.append(ClipScene(index=len(scenes), beat=beat,
-                                prompt_ru=prompt, cast=fixed))
+        built.append(ClipScene(index=len(built), beat=beat,
+                               prompt_ru=prompt, cast=fixed))
     if has_together:
-        scenes[2] = ClipScene(index=2, beat="общий кадр",
-                              prompt_ru="Все вместе, тёплый общий кадр",
-                              cast=["together"])
-    scenes = scenes[:cfg.CLIP_SCENES_MAX]
-    # Фолбэк написан на одном «guest:0»: без раздачи гости №2 и №3 не
+        built[2] = ClipScene(index=2, beat="общий кадр",
+                             prompt_ru="Все вместе, тёплый общий кадр",
+                             cast=["together"])
+    # Фолбэк написан на одном «guest:0»: без раздачи гости №2 и дальше не
     # появились бы в клипе никогда, а фолбэк берётся при любом отказе LLM.
-    _spread_guests(scenes, guests=guests)
-    return _renumber(scenes)
+    _spread_guests(built, guests=guests)
+    return _renumber(built)
 
 
 def _renumber(scenes: list[ClipScene]) -> list[ClipScene]:
@@ -540,4 +549,4 @@ async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
         logger.info("clip storyboard: {} сцен от LLM", len(parsed))
         return parsed
     return fallback_storyboard(guests=guests, has_together=has_together,
-                               has_hero=has_hero, places=places)
+                               has_hero=has_hero, places=places, scenes=want)
