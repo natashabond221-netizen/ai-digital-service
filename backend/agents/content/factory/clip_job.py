@@ -5,6 +5,7 @@ import os
 import shutil
 import time
 import uuid as _uuid
+import itertools
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -195,6 +196,26 @@ def _photo_keys(rows: list, *, heroes: list, guests: list) -> list[str]:
         elif r.role == "hero":
             pos = _card_position(heroes, getattr(r, "card_id", None))
         out.append(_photo_key(r.role, r.ord if pos is None else pos))
+
+    # Ключи гостей считаются двумя разными способами — по позиции карточки
+    # и по `ord` фолбэком, — и могут сойтись на одном номере. Лишние герои
+    # (они едут ролью `guest`, своей карточки в списке гостей не имеют и
+    # всегда идут фолбэком) эту вероятность заметно подняли. Столкновение
+    # не безобидно: `photos` — словарь, и одно лицо молча вытеснило бы
+    # другое, то есть человек, отмеченный «в клип» и оплаченный, в клип бы
+    # не попал. Сдвигаем повтор на первый свободный номер: место в
+    # раскадровке дороже красивой нумерации.
+    seen: set[str] = set()
+    for i, key in enumerate(out):
+        if key in seen and key.startswith("guest:"):
+            free = next(n for n in itertools.count()
+                        if f"guest:{n}" not in seen)
+            logger.warning("clip: ключ {} занят, фото card_id={} уходит в "
+                           "guest:{}", key,
+                           getattr(rows[i], "card_id", None), free)
+            key = f"guest:{free}"
+            out[i] = key
+        seen.add(key)
     return out
 
 
@@ -221,6 +242,11 @@ def _photo_names(heroes: list, guests: list, *,
     обязательно первый в списке. Без строк фото (старый вызов) — у первой
     карточки, как было.
 
+    Остальные отмеченные герои едут ролью `guest` — они такие же участники
+    кадра, просто не главные. Их имена ищутся среди карточек ГЕРОЕВ по
+    `card_id`: искать по номеру среди гостей значит подписать чужим именем
+    (прод-ревью 2026-09-11).
+
     Args:
         rows: строки ClipPhoto задачи; по `card_id` фото роли `hero` ищется
             карточка героя, давшая снимок.
@@ -239,6 +265,22 @@ def _photo_names(heroes: list, guests: list, *,
     for i, g in enumerate(guests or []):
         if isinstance(g, dict) and str(g.get("name") or "").strip():
             out[f"guest:{i}"] = str(g["name"]).strip()
+
+    # Лишние герои приезжают ролью `guest` (роль `hero` не нумеруется, и
+    # второй-третий отмеченный герой в неё не укладывается). Их имя живёт в
+    # карточке ГЕРОЯ, а не гостя: без этого прохода Ирина подписалась бы
+    # именем гостя, стоящего на её номере, — или осталась бы без имени.
+    # Ключ берётся из `_photo_keys`, чтобы имя и лицо считались одинаково.
+    by_card = {str(c.get("card_id")): str(c.get("name") or "").strip()
+               for c in cards if c.get("card_id")}
+    for row, key in zip(rows or [],
+                        _photo_keys(list(rows or []), heroes=heroes,
+                                    guests=guests)):
+        if row.role != "guest":
+            continue
+        name = by_card.get(str(getattr(row, "card_id", "") or ""))
+        if name:
+            out[key] = name
     return out
 
 

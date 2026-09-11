@@ -133,3 +133,40 @@ test("поля фото дают выбрать снимок из галереи
     expect(field).not.toHaveAttribute("capture");
   }
 });
+
+test("все отмеченные лица едут в клип: лишние герои — ролью guest", () => {
+  // Прод-ревью 2026-09-11: Михаил отметил четверых героев, в клип поехал
+  // один — `find` брал первого, остальных молча выбрасывал.
+  const { result } = renderHook(() => useSongWizard(), { wrapper });
+  hookAct(() => { for (let i = 0; i < 4; i++) result.current.addHero(); });
+  hookAct(() => { for (let i = 0; i < 2; i++) result.current.addGuest(); });
+  hookAct(() => {
+    for (let i = 0; i < 4; i++)
+      result.current.updateHero(i, {
+        name: `Г${i}`, in_clip: true,
+        photo_path: `/m/h${i}.jpg`, photo_sig: `sh${i}`,
+      });
+    for (let i = 0; i < 2; i++)
+      result.current.updateGuest(i, {
+        name: `Гость${i}`, in_clip: true,
+        photo_path: `/m/g${i}.jpg`, photo_sig: `sg${i}`,
+      });
+  });
+
+  const people = result.current.clipPeople();
+  expect(people).toHaveLength(6);
+  // Первый отмеченный герой — hero; остальные герои уходят гостями со
+  // сквозной нумерацией ПОСЛЕ настоящих гостей.
+  expect(people.map((p) => `${p.role}:${p.ord}`)).toEqual([
+    "hero:0", "guest:0", "guest:1", "guest:2", "guest:3", "guest:4",
+  ]);
+  expect(people.map((p) => p.name)).toEqual(
+    ["Г0", "Гость0", "Гость1", "Г1", "Г2", "Г3"]);
+  // card_id едет за каждым: по нему бэк находит карточку и имя.
+  expect(people.every((p) => !!p.card_id)).toBe(true);
+});
+
+test("потолок лиц клипа — девять", () => {
+  // Герой + восемь гостей: CLIP_MAX_GUESTS на бэке = 8.
+  expect(MAX_CLIP_FACES).toBe(9);
+});

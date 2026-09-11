@@ -217,3 +217,125 @@ def test_hero_name_falls_back_to_first_card_without_rows(tmp_path):
     heroes = [{"card_id": "h-1", "name": "Сергей"},
               {"card_id": "h-2", "name": "Мария"}]
     assert cj._photo_names(heroes, [])["hero"] == "Сергей"
+
+
+def test_extra_heroes_ride_as_guests_with_their_own_names(tmp_path):
+    """Второй-третий отмеченный герой едет ролью guest и со СВОИМ именем.
+
+    Прод-ревью 2026-09-11: Михаил отметил «в клип» четверых героев, в клип
+    поехал один. Роль `hero` в `_photo_key` не нумеруется, поэтому лишние
+    герои уходят ролью `guest` с продолжением нумерации после настоящих
+    гостей. Имя такому лицу обязано приехать из карточки ГЕРОЯ: искать его
+    среди `guests` по номеру — значит подписать Ирину именем Бориса.
+    """
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    heroes = [{"card_id": "h-1", "name": "Сергей"},
+              {"card_id": "h-2", "name": "Ирина"}]
+    guests = [{"card_id": "g-B", "name": "Борис"}]
+    did = _draft(fac, heroes=heroes, guests=guests)
+
+    paths = _files(tmp_path, 3)
+    # Фронт шлёт: главный герой — hero, Борис — guest:0, второй герой —
+    # guest:1 (нумерация продолжается после настоящих гостей).
+    jid = cj.create_clip_job(
+        did, contact="@m", contact_kind="telegram",
+        photos=[(paths[0], "hero", 0, "h-1"), (paths[1], "guest", 0, "g-B"),
+                (paths[2], "guest", 1, "h-2")],
+        session_factory=fac)
+
+    rows = fac().execute(
+        select(ClipPhoto).where(ClipPhoto.job_id == _uuid.UUID(jid))
+    ).scalars().all()
+    keys = cj._photo_keys(rows, heroes=heroes, guests=guests)
+    by_card = dict(zip([r.card_id for r in rows], keys))
+    assert by_card == {"h-1": "hero", "g-B": "guest:0", "h-2": "guest:1"}
+
+    names = cj._photo_names(heroes, guests, rows=rows)
+    assert names["hero"] == "Сергей"
+    assert names["guest:0"] == "Борис"
+    assert names["guest:1"] == "Ирина", \
+        "второй герой подписан своим именем, а не именем гостя по номеру"
+
+
+def test_extra_hero_key_does_not_collide_with_a_shifted_guest(tmp_path):
+    """Ключи не сталкиваются, когда гость сдвинулся, а лишний герой — нет.
+
+    Ловушка совмещения двух правок: ключ настоящего гостя берётся из
+    ПОЗИЦИИ его карточки (`card_id` найден), а ключ лишнего героя — из
+    `ord` (в списке гостей его карточки нет). Разойдясь, эти два способа
+    могут дать один и тот же `guest:N`, и одно лицо затрёт другое в словаре
+    `photos`.
+
+    Аню удалили: Борис сдвинулся на позицию 0, а `ord` его фото остался 1 —
+    ровно тот номер, который фронт выдал бы второму герою.
+    """
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    heroes = [{"card_id": "h-1", "name": "Сергей"},
+              {"card_id": "h-2", "name": "Ирина"}]
+    guests_after = [{"card_id": "g-B", "name": "Борис"}]
+    did = _draft(fac, heroes=heroes, guests=guests_after)
+
+    paths = _files(tmp_path, 3)
+    jid = cj.create_clip_job(
+        did, contact="@m", contact_kind="telegram",
+        photos=[(paths[0], "hero", 0, "h-1"), (paths[1], "guest", 0, "g-B"),
+                (paths[2], "guest", 1, "h-2")],
+        session_factory=fac)
+
+    rows = fac().execute(
+        select(ClipPhoto).where(ClipPhoto.job_id == _uuid.UUID(jid))
+    ).scalars().all()
+    keys = cj._photo_keys(rows, heroes=heroes, guests=guests_after)
+    assert len(set(keys)) == len(keys), f"ключи столкнулись: {keys}"
+
+    names = cj._photo_names(heroes, guests_after, rows=rows)
+    by_card = dict(zip([r.card_id for r in rows], keys))
+    assert names[by_card["g-B"]] == "Борис"
+    assert names[by_card["h-2"]] == "Ирина"
+
+
+def test_shifted_guest_and_extra_hero_never_share_a_key(tmp_path):
+    """Столкновение ключей: сдвинутый гость и лишний герой на одном номере.
+
+    Ключ настоящего гостя берётся из ПОЗИЦИИ карточки, ключ лишнего героя —
+    из `ord` (его карточки в списке гостей нет). Эти два способа считают
+    номер по-разному и могут сойтись на одном `guest:N`. Тогда `photos` —
+    словарь — молча теряет одно лицо: человек отмечен «в клип», оплачен, и
+    в клипе его нет. Ровно тот дефект, ради которого правка и делается.
+
+    Борис стоит в черновике вторым, а фото приехало с `ord=0` (Аню удалили
+    до отправки). Лишний герой получил `ord=1` — и оба претендуют на
+    `guest:1`.
+    """
+    Session_ = _factory()
+
+    def fac():
+        return Session_()
+
+    heroes = [{"card_id": "h-1", "name": "Сергей"},
+              {"card_id": "h-2", "name": "Ирина"}]
+    guests = [{"card_id": "g-A", "name": "Аня"},
+              {"card_id": "g-B", "name": "Борис"}]
+    did = _draft(fac, heroes=heroes, guests=guests)
+
+    paths = _files(tmp_path, 3)
+    jid = cj.create_clip_job(
+        did, contact="@m", contact_kind="telegram",
+        photos=[(paths[0], "hero", 0, "h-1"), (paths[1], "guest", 0, "g-B"),
+                (paths[2], "guest", 1, "h-2")],
+        session_factory=fac)
+
+    rows = fac().execute(
+        select(ClipPhoto).where(ClipPhoto.job_id == _uuid.UUID(jid))
+    ).scalars().all()
+    keys = cj._photo_keys(rows, heroes=heroes, guests=guests)
+    assert len(set(keys)) == len(keys), \
+        f"ключи столкнулись, лицо потеряно: {keys}"
