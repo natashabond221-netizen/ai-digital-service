@@ -1,5 +1,5 @@
 import { renderHook, act } from "@testing-library/react";
-import { SongWizardProvider, useSongWizard } from "./SongWizardContext";
+import { SongWizardProvider, useSongWizard, MAX_CLIP_FACES } from "./SongWizardContext";
 import { test, expect } from "vitest";
 import type { ReactNode } from "react";
 
@@ -105,15 +105,21 @@ test("card_id переживает удаление карточки из сер
   expect(result.current.data.guests.map((g) => g.card_id)).toEqual([ids[1], ids[2]]);
 });
 
-test("в клип берётся не больше четырёх лиц: герой и три гостя", () => {
+test("в клип берётся не больше MAX_CLIP_FACES лиц: герой и гости", () => {
+  // Потолок берётся из константы, а не числом: он рос уже дважды
+  // (4 → 9), и тест не должен краснеть на каждом пересмотре состава.
   const { result } = renderHook(() => useSongWizard(), { wrapper });
   act(() => result.current.addHero());
-  act(() => { for (let i = 0; i < 4; i++) result.current.addGuest(); });
+  act(() => { for (let i = 0; i < MAX_CLIP_FACES; i++) result.current.addGuest(); });
   act(() => result.current.updateHero(0, { in_clip: true }));
-  act(() => { for (let i = 0; i < 3; i++) result.current.updateGuest(i, { in_clip: true }); });
+  act(() => {
+    for (let i = 0; i < MAX_CLIP_FACES - 1; i++)
+      result.current.updateGuest(i, { in_clip: true });
+  });
   expect(result.current.clipFacesLeft()).toBe(0);
-  act(() => result.current.updateGuest(3, { in_clip: true }));
-  expect(result.current.data.guests[3].in_clip).toBeFalsy();
+  // Лишнее лицо отбивается: потолок держит и бэк (CLIP_MAX_GUESTS).
+  act(() => result.current.updateGuest(MAX_CLIP_FACES - 1, { in_clip: true }));
+  expect(result.current.data.guests[MAX_CLIP_FACES - 1].in_clip).toBeFalsy();
 });
 
 test("clipPeople собирает только отмеченных «в клип» и с фото", () => {

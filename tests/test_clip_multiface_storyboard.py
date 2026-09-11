@@ -161,12 +161,12 @@ def test_together_photo_gets_its_own_scene():
 
 
 def test_together_scene_is_never_the_whole_clip():
-    """Совместное фото занимает максимум одну сцену.
+    """Совместное фото занимает максимум треть клипа, не весь клип.
 
     Если LLM отдаст ВСЕ сцены с cast=["together"], дописывание героя
     пропустит их все (оно намеренно не трогает together-сцены), и клип
-    выйдет из одного фото, показанного шесть раз, — Grok при этом зовут
-    6 раз по 45 кр. (~270 кредитов), а задача завершится «успешно» и
+    выйдет из одного фото, показанного шесть раз, — модель при этом зовут
+    6 раз по 57 кр. (~390 кредитов), а задача завершится «успешно» и
     ссылка уйдёт пользователю.
     """
     raw = json.dumps({"scenes": [
@@ -175,23 +175,29 @@ def test_together_scene_is_never_the_whole_clip():
     scenes, _ = _build(raw, guests=2, has_together=True)
 
     together = [s for s in scenes if s.cast == ["together"]]
-    assert len(together) <= 1, "совместное фото — одна сцена, не весь клип"
+    assert len(together) <= max(1, len(scenes) // 3), \
+        "совместное фото — до трети клипа, не весь клип"
     assert sum(1 for s in scenes if "hero" in s.cast) >= len(scenes) / 2
 
 
-def test_together_scenes_deduplicated_even_without_hero_shortage():
-    """Две together-сцены схлопываются до одной и без нехватки героя."""
+def test_together_scenes_trimmed_to_share_of_the_clip():
+    """Лишние together-сцены срезаются по доле клипа, а не «все кроме одной».
+
+    В шестисценном клипе доля — две сцены: групповое фото надёжнее сборки
+    лиц по одному, и держать его в одной сцене из шести незачем. Третья
+    уже подменяется героем.
+    """
     raw = json.dumps({"scenes": [
         {"beat": "b", "prompt_ru": "кадр", "cast": ["together"]},
         {"beat": "b", "prompt_ru": "кадр", "cast": ["together"]},
-        {"beat": "b", "prompt_ru": "кадр", "cast": ["hero"]},
+        {"beat": "b", "prompt_ru": "кадр", "cast": ["together"]},
         {"beat": "b", "prompt_ru": "кадр", "cast": ["hero"]},
         {"beat": "b", "prompt_ru": "кадр", "cast": ["hero"]},
         {"beat": "b", "prompt_ru": "кадр", "cast": ["hero"]},
     ]}, ensure_ascii=False)
     scenes, _ = _build(raw, guests=2, has_together=True)
 
-    assert sum(1 for s in scenes if s.cast == ["together"]) == 1
+    assert sum(1 for s in scenes if s.cast == ["together"]) == 2
     assert all(s.cast for s in scenes), "пустых сцен быть не должно"
 
 
@@ -277,3 +283,117 @@ def test_prompt_without_mood_unchanged():
             has_together=False, router=r, mood=mood))
     assert "Настроение песни" in with_mood.calls[0]
     assert "Настроение песни" not in without.calls[0]
+
+
+def test_every_guest_appears_at_least_once_at_full_house():
+    """Восемь гостей и десять сцен: каждый попадает в кадр хотя бы раз.
+
+    Пользователь отметил человека «в клип» и платит за прогон, где его
+    нет вовсе, — продуктовый брак. Потолок лиц в кадре два, поэтому
+    девять человек показываются в РАЗНЫХ сценах, а не одновременно.
+    """
+    from backend.agents.content.factory.clip_storyboard import (
+        ClipScene, _spread_guests)
+
+    scenes = [ClipScene(index=i, beat=f"b{i}", prompt_ru=f"p{i}",
+                        cast=["hero", "guest:0"]) for i in range(10)]
+    _spread_guests(scenes, guests=8)
+
+    seen = {r for s in scenes for r in s.cast if r.startswith("guest:")}
+    assert seen == {f"guest:{i}" for i in range(8)}, \
+        f"не попали в клип: {set(range(8)) - {int(r.split(':')[1]) for r in seen}}"
+    # Потолок лиц в кадре не нарушен ни в одной сцене.
+    assert all(len([r for r in s.cast if not r.startswith("place:")]) <= 2
+               for s in scenes)
+
+
+def test_max_cast_per_scene_stays_two():
+    """РЕГРЕСС: больше двух лиц в кадре не собираем ни при каком числе гостей.
+
+    Свыше двух персонажей вендорские гайды называют зоной identity
+    blending, и прод 2026-09-10 это подтвердил: модель продублировала
+    героя и дорисовала посторонних. Рост CLIP_MAX_GUESTS до восьми этот
+    потолок НЕ отменяет.
+    """
+    from backend.agents.content.factory.clip_storyboard import MAX_CAST_PER_SCENE
+
+    assert MAX_CAST_PER_SCENE == 2
+
+
+def test_fallback_carries_as_many_guests_as_it_can_hold():
+    """Фолбэк берётся при любом отказе LLM — терять там людей нельзя.
+
+    Ёмкость фолбэка ограничена: сцен CLIP_SCENES_MAX, лиц в кадре два, и
+    герой занимает слот в большинстве сцен. Требуем не «всех восьмерых», а
+    чтобы раздача выжала максимум — свободных слотов не осталось.
+    """
+    scenes = fallback_storyboard(guests=8, has_together=False)
+    free = [s for s in scenes
+            if len([r for r in s.cast if not r.startswith("place:")]) < 2]
+    assert not free, f"остались пустые слоты: {[s.cast for s in free]}"
+    seen = {r for s in scenes for r in s.cast if r.startswith("guest:")}
+    assert len(seen) >= 6, f"в фолбэк влезло всего {len(seen)} гостей"
+
+
+def test_two_together_scenes_allowed_in_a_long_clip():
+    """Совместное фото может занять до трети клипа, но не весь клип.
+
+    Групповое фото идёт в кадр ЦЕЛИКОМ и лица держит (проверено Михаилом на
+    проде) — это самый надёжный кадр в клипе, и запирать его в одну сцену
+    из десяти незачем. Но и весь клип из одного снимка, показанного десять
+    раз, — не клип: прежний потолок в одну сцену стоял именно против этого.
+    """
+    payload = {"scenes": [{"beat": f"с{i}", "prompt_ru": f"кадр {i}",
+                           "cast": (["together"] if i in (2, 7) else ["hero"])}
+                          for i in range(10)]}
+    router = _Router(json.dumps(payload, ensure_ascii=False))
+
+    scenes = asyncio.run(build_clip_storyboard(
+        LYRICS, event="🎂 День рождения", title="Песня", guests=1,
+        has_together=True, router=router, scenes=10))
+
+    assert sum(1 for s in scenes if s.cast == ["together"]) == 2
+
+
+def test_clip_never_becomes_one_photo_shown_over_and_over():
+    """РЕГРЕСС: раскадровка целиком из together режется потолком.
+
+    Клип из одного фото, показанного десять раз, стоил бы 656 кредитов.
+    """
+    payload = {"scenes": [{"beat": f"с{i}", "prompt_ru": f"кадр {i}",
+                           "cast": ["together"]} for i in range(10)]}
+    router = _Router(json.dumps(payload, ensure_ascii=False))
+
+    scenes = asyncio.run(build_clip_storyboard(
+        LYRICS, event="🎂 День рождения", title="Песня", guests=1,
+        has_together=True, router=router, scenes=10))
+
+    togethers = sum(1 for s in scenes if s.cast == ["together"])
+    assert togethers <= max(1, len(scenes) // 3), \
+        f"{togethers} сцен из одного фото — это уже не клип"
+    assert any("hero" in s.cast for s in scenes)
+
+
+def test_fallback_honours_requested_scene_count():
+    """Фолбэк тоже даёт запрошенное число сцен, а не всегда семь.
+
+    Фолбэк берётся при ЛЮБОМ отказе LLM, и до этой правки он игнорировал
+    `scenes`: песня 130.8 с получила бы семь сцен (покрытие 102 с) и 29 с
+    застывшего кадра — ровно тот дефект, против которого считается
+    `scenes_for_song`. Сцены при нехватке повторяются по кругу: показать
+    драматургию дважды лучше, чем показать стоп-кадр.
+    """
+    router = _Router("не могу помочь")
+
+    scenes = asyncio.run(build_clip_storyboard(
+        LYRICS, event="🎂 День рождения", title="Песня", guests=2,
+        has_together=False, router=router, scenes=10))
+
+    assert len(scenes) == 10
+    assert [s.index for s in scenes] == list(range(10))
+
+
+def test_fallback_still_defaults_to_max_without_a_request():
+    """Без запроса число сцен прежнее — старые вызовы не сломаны."""
+    scenes = fallback_storyboard(guests=1, has_together=False)
+    assert cfg.CLIP_SCENES_MIN <= len(scenes) <= cfg.CLIP_SCENES_MAX

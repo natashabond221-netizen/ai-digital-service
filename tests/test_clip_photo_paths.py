@@ -16,6 +16,7 @@ from PIL import Image
 from sqlalchemy import create_engine, select
 from sqlalchemy.pool import StaticPool
 
+from backend.agents.content.factory import media_config as cfg
 from backend.db.models import Base, ClipPhoto, SongDraft
 from backend.main import app
 
@@ -169,16 +170,22 @@ def test_mixed_sources_keep_guest_cap(client):
     Герой в составе есть намеренно: без него отказ пришёл бы про героя, а
     проверяем мы здесь именно потолок гостей.
     """
+    # Гостей ровно на одного больше потолка, и они РАЗДЕЛЕНЫ между двумя
+    # полями формы: половина файлами, половина путями. Число берётся из
+    # конфига — потолок рос уже дважды, и тест не должен краснеть на
+    # каждом пересмотре состава.
+    half = cfg.CLIP_MAX_GUESTS // 2
+    rest = cfg.CLIP_MAX_GUESTS + 1 - half
     hero = _upload(client)
-    ups = [_upload(client) for _ in range(2)]
+    ups = [_upload(client) for _ in range(rest)]
     did = _draft_id(heroes=[{"card_id": "h-1", "name": "Сергей"}])
     r = _start(
         client, did,
         files=[("photos", (f"g{i}.jpg", _photo(), "image/jpeg"))
-               for i in range(2)],
-        roles=[{"role": "guest", "ord": 0}, {"role": "guest", "ord": 1}],
+               for i in range(half)],
+        roles=[{"role": "guest", "ord": i} for i in range(half)],
         photo_paths=[{**hero, "role": "hero", "ord": 0, "card_id": "h-1"}]
-        + [{**u, "role": "guest", "ord": 2 + i, "card_id": f"g-{i}"}
+        + [{**u, "role": "guest", "ord": half + i, "card_id": f"g-{i}"}
            for i, u in enumerate(ups)])
     assert r.status_code == 400
     assert "Гостей не больше" in r.json()["detail"]

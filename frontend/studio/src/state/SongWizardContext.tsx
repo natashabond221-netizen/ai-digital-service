@@ -20,10 +20,11 @@ const INITIAL: WizardData = {
   theme: "", genre: "", vocalGender: "", vocalTimbre: "normal",
 };
 
-// Потолок лиц в клипе: герой + три гостя (CLIP_MAX_GUESTS на бэке).
-// Каждое лишнее лицо в кадре модель отрабатывает хуже, и каждая сцена —
-// живые деньги.
-export const MAX_CLIP_FACES = 4;
+// Потолок лиц в клипе: герой + восемь гостей (CLIP_MAX_GUESTS на бэке).
+// В ОДНОМ кадре лиц по-прежнему два (MAX_CAST_PER_SCENE): девять человек
+// показываются в разных сценах, а не одновременно. Каждая сцена — живые
+// деньги, поэтому потолок держится и здесь, и на бэке.
+export const MAX_CLIP_FACES = 9;
 
 /** Свой идентификатор карточки — он и связывает фото с человеком.
  *
@@ -95,23 +96,35 @@ export function SongWizardProvider({ children }: { children: ReactNode }) {
    * лицо человека едет в генерацию, и подразумевать согласие по одному
    * лишь наличию снимка нельзя.
    *
-   * `ord` нумеруется по ОТОБРАННЫМ гостям подряд: пропущенная карточка не
-   * должна оставлять дырку — раскадровка ссылается на гостей по номеру.
-   * Связь с карточкой держит `card_id`, а не номер.
+   * Ролей в раскадровке две с половиной: `hero` (одна, БЕЗ номера),
+   * `guest:N` и `together`. Отмеченных героев в мастере бывает несколько,
+   * и раньше `find` брал первого, а остальных молча выбрасывал — прод
+   * 2026-09-11: Михаил отметил четверых, в клип поехал один.
+   *
+   * Поэтому главным героем едет ПЕРВЫЙ отмеченный, а остальные герои
+   * уходят ролью `guest` — они такие же участники кадра, просто не
+   * главные. Нумерация гостей сквозная и продолжается ПОСЛЕ настоящих
+   * гостей: пропущенная карточка не должна оставлять дырку, раскадровка
+   * ссылается на гостей по номеру. Имя такому лицу бэк берёт по `card_id`
+   * из карточек героев (`_photo_names`), а не по номеру среди гостей.
    */
   const clipPeople = (): ClipPerson[] => {
     const taken = (c: Hero | Guest) => !!(c.in_clip && c.photo_path && c.photo_sig);
+    const heroes = data.heroes.filter(taken);
+    const guests = data.guests.filter(taken);
     const out: ClipPerson[] = [];
-    // Герой в клипе один (`_photo_key` роль hero не нумерует): берём первого
-    // отмеченного — он и есть тот, кому клип.
-    const hero = data.heroes.find(taken);
-    if (hero) out.push({
-      card_id: hero.card_id ?? "", name: hero.name, role: "hero", ord: 0,
-      photo_path: hero.photo_path!, photo_sig: hero.photo_sig!,
-    });
-    data.guests.filter(taken).forEach((g, i) => out.push({
-      card_id: g.card_id ?? "", name: g.name, role: "guest", ord: i,
-      photo_path: g.photo_path!, photo_sig: g.photo_sig!,
+    if (heroes.length) {
+      const h = heroes[0];
+      out.push({
+        card_id: h.card_id ?? "", name: h.name, role: "hero", ord: 0,
+        photo_path: h.photo_path!, photo_sig: h.photo_sig!,
+      });
+    }
+    // Сначала настоящие гости, потом лишние герои — так номер гостя
+    // совпадает с позицией его карточки, и бэк находит имя по списку.
+    [...guests, ...heroes.slice(1)].forEach((c, i) => out.push({
+      card_id: c.card_id ?? "", name: c.name, role: "guest", ord: i,
+      photo_path: c.photo_path!, photo_sig: c.photo_sig!,
     }));
     return out;
   };

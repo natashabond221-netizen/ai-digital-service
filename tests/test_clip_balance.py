@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory.media_clients import (OutOfCreditsError,
                                                           fetch_credits)
 from backend.agents.content.factory.clip_pipeline import (
@@ -94,3 +95,13 @@ def test_scene_cost_has_margin_but_not_absurd():
 def test_scene_cost_grows_with_scenes():
     """Больше сцен — дороже: линейность цены никто не отменял."""
     assert scene_cost(5) < scene_cost(7) < scene_cost(10)
+
+
+def test_full_clip_price_at_hard_max():
+    """Цена полного клипа при потолке в 10 сцен — 656 кредитов.
+
+    Число зашито НАМЕРЕННО, в отличие от теста отказа выше: на нём стоит
+    тариф (курс 0.5 ₽/кредит), и молчаливый рост сметы ломает юнит-
+    экономику. Меняется цена — меняется и тариф, а не только этот тест.
+    """
+    assert scene_cost(cfg.CLIP_SCENES_HARD_MAX) == 656

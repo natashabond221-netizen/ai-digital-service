@@ -678,6 +678,70 @@ def build_tail_scene_cmd(png: str, dur: float, dest: str) -> list[str]:
             "-vf", zoom, "-c:v", "libx264", "-pix_fmt", "yuv420p", dest]
 
 
+def build_slowdown_cmd(src: str, factor: float, dest: str) -> list[str]:
+    """Растягивает готовую сцену во времени — без покупки новой.
+
+    Песня длиннее, чем покрывают десять сцен (145.5 с), а хвост-наезд
+    ограничен `CLIP_TAIL_MAX_SEC`: остаток надо закрыть чем-то живым.
+    Замедление УЖЕ оплаченной сцены через setpts кредитов не стоит и
+    сохраняет движение в кадре — в отличие от застывшей картинки, которую
+    прод 2026-09-11 и показал браком.
+
+    Звук пересобирается тишиной, а не растягивается: сцены и так немые
+    (`build_norm_cmd(muted=True)`), а atempo на факторах свыше 1.35 звучал
+    бы провалом.
+
+    Args:
+        src: путь к нормализованной сцене.
+        factor: во сколько раз растянуть (1.2 — на 20% длиннее).
+        dest: путь результата.
+
+    Returns:
+        Команда ffmpeg списком аргументов.
+    """
+    return ["ffmpeg", "-y", "-i", src, "-f", "lavfi",
+            "-i", "anullsrc=r=48000:cl=stereo",
+            "-filter:v", f"setpts={factor}*PTS",
+            "-map", "0:v", "-map", "1:a", "-shortest",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "48000", "-ac", "2", dest]
+
+
+def _stretch_last_scenes(norm_paths: list[str], durations: list[float],
+                         gap: float, workdir) -> float:
+    """Замедляет последние сцены, чтобы закрыть недостачу сверх хвоста.
+
+    Правит `norm_paths` и `durations` на месте: сцена подменяется своей
+    растянутой копией, её длительность растёт.
+
+    Args:
+        norm_paths: пути нормализованных сцен; правятся на месте.
+        durations: длительности сцен; правятся на месте.
+        gap: сколько секунд надо добрать.
+        workdir: папка прогона.
+
+    Returns:
+        Сколько секунд фактически добрано замедлением.
+    """
+    # Тянем с конца: развязка клипа выдерживает замедление лучше завязки,
+    # где действие только набирает темп.
+    idxs = list(range(len(norm_paths)))[-cfg.CLIP_SLOWDOWN_SCENES:]
+    gained = 0.0
+    for i in idxs:
+        if gained >= gap:
+            break
+        need = gap - gained
+        factor = min(1.0 + need / durations[i], cfg.CLIP_SLOWDOWN_MAX)
+        if factor <= 1.01:
+            continue
+        dest = str(workdir / f"slow_{i}.mp4")
+        _run_ffmpeg(build_slowdown_cmd(norm_paths[i], factor, dest))
+        gained += durations[i] * (factor - 1.0)
+        norm_paths[i] = dest
+        durations[i] = round(durations[i] * factor, 3)
+    return gained
+
+
 def _run_ffmpeg(cmd: list[str]) -> None:
     """Запускает ffmpeg-команду (подменяется в тестах)."""
     subprocess.run(cmd, check=True, capture_output=True, timeout=600)
@@ -772,6 +836,12 @@ def subtitle_lines(lyrics: str, *, scenes: int,
     if timings:
         fitted = _fit_timings(timings, total)
         if fitted:
+            # Последняя строка держится до конца картинки. Прод 2026-09-11:
+            # текст пропал на 129-й секунде, музыка играла до 130.8 — почти
+            # две секунды зритель смотрел клип без титров, и это читается
+            # как оборванный файл. Таймкоды Suno кончаются на последнем
+            # СПЕТОМ слове, а после него в треке ещё идёт проигрыш.
+            fitted[-1] = {**fitted[-1], "end": round(total, 3)}
             return fitted
         # Все строки за границей клипа: остаться совсем без титров хуже,
         # чем показать их с рассинхроном, — уходим в равномерную раскладку.
@@ -849,6 +919,23 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
     if song_sec and norm_paths:
         covered = sum(durations) - (len(durations) - 1) * asm.XF
         gap = song_sec - covered
+        # Наездом тянем не больше потолка: прод 2026-09-11 — песня 130.8 с,
+        # покрытие 102 с, 28.8 с застывшей картинки. Зритель читал это не
+        # как выдержанную концовку, а как зависший клип.
+        if gap > cfg.CLIP_TAIL_MAX_SEC:
+            over = gap - cfg.CLIP_TAIL_MAX_SEC
+            gained = _stretch_last_scenes(norm_paths, durations, over, workdir)
+            gap -= gained
+            logger.info("clip: замедлением последних сцен добрано {:.1f} с "
+                        "из {:.1f} — сцену не покупаем", gained, over)
+            if gap > cfg.CLIP_TAIL_MAX_SEC:
+                # Деградация, а не отказ: песня настолько длиннее покрытия,
+                # что и замедление её не закрыло. Клип обязан быть не короче
+                # музыки, поэтому хвост всё-таки тянем — но видно это должно
+                # быть в логе, а не только в готовом файле.
+                logger.warning("clip: хвост {:.1f} с сверх потолка {} — песня "
+                               "длиннее покрытия {} сцен", gap,
+                               cfg.CLIP_TAIL_MAX_SEC, len(videos))
         if gap >= cfg.CLIP_TAIL_MIN_SEC:
             frame = str(workdir / "tail_frame.png")
             _run_ffmpeg(build_last_frame_cmd(norm_paths[-1], frame))

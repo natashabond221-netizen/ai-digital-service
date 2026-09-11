@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from loguru import logger
 
 from . import media_config as cfg
+from .assembler import XF
 
 # Больше двух лиц в кадре не собираем. Причина — identity blending: вендорские
 # гайды видеомодели прямо называют свыше двух персонажей зоной отказа, где лица
@@ -28,8 +29,9 @@ from . import media_config as cfg
 # с тремя лицами герой оказался продублирован — три человека из двух референсов.
 # Прежний потолок 3 стоял по пробе 03.08 и по другой причине («лицо занимает мало
 # пикселей» на кадре seedream); сборщика кадра больше нет, а проблема осталась.
-# CLIP_MAX_GUESTS этим не задет: гостей в клипе по-прежнему до трёх, просто в
-# ОДНОМ кадре их одновременно максимум двое (считая героя).
+# CLIP_MAX_GUESTS этим не задет: гостей в клипе теперь до восьми (всего до
+# девяти лиц), просто в ОДНОМ кадре их одновременно максимум двое (считая
+# героя) — девять человек показываются в РАЗНЫХ сценах, а не сразу.
 MAX_CAST_PER_SCENE = 2
 
 
@@ -107,11 +109,40 @@ _FALLBACK_PLACES: list[tuple[str, str]] = [
 ]
 
 
+def clip_coverage_sec(scenes: int) -> float:
+    """Сколько секунд закрывают `scenes` сцен после склейки.
+
+    Сцены сшиваются через xfade, и каждый стык съедает `XF` секунд
+    перекрытием: «сцены × 15» завышает хронометраж на полсекунды за стык.
+    Считать это в одном месте обязательно — и раскадровка, и сборка
+    опираются на одну и ту же величину.
+
+    Args:
+        scenes: число сцен.
+
+    Returns:
+        Длительность склеенной картинки в секундах.
+    """
+    return scenes * cfg.CLIP_SCENE_SEC - max(scenes - 1, 0) * XF
+
+
 def scenes_for_song(duration_s: float) -> int:
-    """Сколько сцен нужно, чтобы клип шёл не короче песни.
+    """Сколько сцен нужно, чтобы после клипа не осталось стоп-кадра.
 
     Прод-ревью 2026-08-13: хронометраж считался как «число сцен × 15 с» и
     о длине песни не знал ничего — клип обрывался раньше музыки.
+
+    Прод-ревью 2026-09-11: песня 130.8 с, семь сцен покрыли 102 с, а
+    оставшиеся 28.8 с добивались наездом по последнему кадру — четверть
+    клипа зритель смотрел застывшую картинку. Поэтому сцен заказывается
+    столько, чтобы НЕПОКРЫТЫЙ остаток уложился в `CLIP_TAIL_MAX_SEC`, а не
+    просто «не меньше длины трека».
+
+    Компромисс принят сознательно: прежний инвариант «одна секунда песни не
+    покупает целую сцену» полностью не сохраняется — точка разрыва просто
+    переезжает (теперь она у 131.0 с вместо 105 с). Гистерезис не вводим:
+    он сделал бы цену клипа непредсказуемой, а стоп-кадр в четверть клипа
+    хуже одной лишней сцены у песен ровно на границе.
 
     Args:
         duration_s: длительность трека в секундах; 0.0 — неизвестна
@@ -122,15 +153,16 @@ def scenes_for_song(duration_s: float) -> int:
     """
     if duration_s <= 0:
         return cfg.CLIP_SCENES_MIN
-    # Округление вверх: недобор оставит хвост песни без картинки, а лишние
-    # секунды видео просто обрежутся по музыке.
-    need = math.ceil(duration_s / cfg.CLIP_SCENE_SEC)
-    return max(cfg.CLIP_SCENES_MIN, min(need, cfg.CLIP_SCENES_HARD_MAX))
+    # Решаем coverage(n) >= duration - TAIL_MAX относительно n:
+    # n*15 - (n-1)*XF >= need  ->  n >= (need - XF) / (15 - XF).
+    need = duration_s - cfg.CLIP_TAIL_MAX_SEC
+    scenes = math.ceil((need - XF) / (cfg.CLIP_SCENE_SEC - XF))
+    return max(cfg.CLIP_SCENES_MIN, min(scenes, cfg.CLIP_SCENES_HARD_MAX))
 
 
 def fallback_storyboard(*, guests: int, has_together: bool,
-                        has_hero: bool = True,
-                        places: int = 0) -> list[ClipScene]:
+                        has_hero: bool = True, places: int = 0,
+                        scenes: int | None = None) -> list[ClipScene]:
     """Фиксированная раскадровка на случай, когда LLM не дал годного ответа.
 
     Args:
@@ -139,37 +171,46 @@ def fallback_storyboard(*, guests: int, has_together: bool,
         has_hero: есть ли фото героя. False — берётся ветка без людей:
             застолье и тост там невозможны, в кадре только места.
         places: число фото мест.
+        scenes: сколько сцен нужно под длину песни; None — прежний
+            потолок CLIP_SCENES_MAX. Фолбэк берётся при ЛЮБОМ отказе LLM,
+            и, игнорируя эту величину, он возвращал бы клип короче
+            музыки — с тем самым хвостом-стоп-кадром, против которого
+            `scenes_for_song` и считается.
 
     Returns:
-        6-8 сцен с `cast`, обрезанным под фактических участников.
+        Запрошенное число сцен с `cast`, обрезанным под фактических
+        участников; при нехватке заготовок они повторяются по кругу —
+        показать драматургию дважды лучше, чем показать стоп-кадр.
     """
+    want = max(scenes or cfg.CLIP_SCENES_MAX, cfg.CLIP_SCENES_MIN)
     if not has_hero:
-        scenes = [
+        picked = [_FALLBACK_PLACES[i % len(_FALLBACK_PLACES)]
+                  for i in range(want)]
+        return _renumber([
             ClipScene(index=i, beat=beat, prompt_ru=prompt,
                       cast=([f"place:{i % places}"] if places else []))
-            for i, (beat, prompt) in enumerate(_FALLBACK_PLACES)
-        ]
-        return _renumber(scenes[:cfg.CLIP_SCENES_MAX])
+            for i, (beat, prompt) in enumerate(picked)
+        ])
 
-    scenes: list[ClipScene] = []
-    for beat, prompt, cast in _FALLBACK:
+    built: list[ClipScene] = []
+    for beat, prompt, cast in (_FALLBACK[i % len(_FALLBACK)]
+                               for i in range(want)):
         fixed = _fix_cast(cast, guests=guests, has_together=False,
                           has_hero=has_hero, places=places)
         if not fixed:
             # Сцена держалась только на госте, которого нет: заменяем героем,
             # а не выбрасываем — иначе клип не доберёт до шести сцен.
             fixed = ["hero"]
-        scenes.append(ClipScene(index=len(scenes), beat=beat,
-                                prompt_ru=prompt, cast=fixed))
+        built.append(ClipScene(index=len(built), beat=beat,
+                               prompt_ru=prompt, cast=fixed))
     if has_together:
-        scenes[2] = ClipScene(index=2, beat="общий кадр",
-                              prompt_ru="Все вместе, тёплый общий кадр",
-                              cast=["together"])
-    scenes = scenes[:cfg.CLIP_SCENES_MAX]
-    # Фолбэк написан на одном «guest:0»: без раздачи гости №2 и №3 не
+        built[2] = ClipScene(index=2, beat="общий кадр",
+                             prompt_ru="Все вместе, тёплый общий кадр",
+                             cast=["together"])
+    # Фолбэк написан на одном «guest:0»: без раздачи гости №2 и дальше не
     # появились бы в клипе никогда, а фолбэк берётся при любом отказе LLM.
-    _spread_guests(scenes, guests=guests)
-    return _renumber(scenes)
+    _spread_guests(built, guests=guests)
+    return _renumber(built)
 
 
 def _renumber(scenes: list[ClipScene]) -> list[ClipScene]:
@@ -325,17 +366,30 @@ def _parse(raw: str, *, guests: int, has_together: bool,
                        "беру фолбэк", len(scenes), cfg.CLIP_SCENES_MIN, top)
         return []
 
-    # Совместное фото — ОДНА сцена, не весь клип. Инвариант вводится до
-    # дописывания героя: тот намеренно не трогает together-сцены, поэтому
-    # раскадровка целиком из них проскочила бы обе проверки, и клип вышел
-    # бы из одного фото, показанного шесть раз (~270 кр. за такой прогон).
-    seen_together = False
+    # Совместное фото — до трети клипа, но не весь клип.
+    #
+    # Прежде разрешалась ровно ОДНА такая сцена. Потолок стоял против
+    # вырождения: раскадровка целиком из together дала бы клип из одного
+    # снимка, показанного шесть раз (~270 кр. за такой прогон). Но само
+    # групповое фото — самый НАДЁЖНЫЙ кадр клипа: оно идёт в модель
+    # целиком, лица не пересобираются и потому держатся (проверено на
+    # проде 2026-09-11). Запирать его в одну сцену из десяти незачем.
+    #
+    # Треть выбрана как граница, за которой клип перестаёт быть клипом:
+    # при десяти сценах это три кадра, при шести — два, а вырождение в
+    # «одно фото на весь прогон» по-прежнему отсекается.
+    #
+    # Инвариант вводится до дописывания героя: тот намеренно не трогает
+    # together-сцены, поэтому раскадровка целиком из них проскочила бы обе
+    # проверки.
+    cap = max(1, len(scenes) // 3)
+    togethers = 0
     for s in scenes:
         if s.cast != ["together"]:
             continue
-        if seen_together:
+        togethers += 1
+        if togethers > cap:
             s.cast = ["hero"]
-        seen_together = True
 
     # Клип — поздравление конкретному человеку: если героя нет и в половине
     # сцен, раскадровка про кого-то другого. Дописываем его, а не бракуем
@@ -386,8 +440,10 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
     for i in range(guests):
         cast_lines.append(f'"guest:{i}" — гость №{i + 1}')
     if has_together:
-        cast_lines.append('"together" — совместное фото участников; сцена с '
-                          'ним идёт ОДНА и только с ним')
+        cast_lines.append('"together" — готовое совместное фото участников: '
+                          'оно идёт в кадр ЦЕЛИКОМ, поэтому сцена с ним '
+                          'состоит ТОЛЬКО из него, без других участников; '
+                          'таких сцен в клипе одна-две, не больше')
     for i in range(places):
         cast_lines.append(
             f'"place:{i}" — МЕСТО №{i + 1} (вид, стоянка, дорога) — там нет '
@@ -493,4 +549,4 @@ async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
         logger.info("clip storyboard: {} сцен от LLM", len(parsed))
         return parsed
     return fallback_storyboard(guests=guests, has_together=has_together,
-                               has_hero=has_hero, places=places)
+                               has_hero=has_hero, places=places, scenes=want)

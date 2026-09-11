@@ -97,3 +97,11 @@ test("людей нет вовсе — форма зовёт вернуться 
   expect(screen.getByText(/Ни одного лица не отмечено/i)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /сделать клип/i })).toBeDisabled();
 });
+
+test("подсказка объясняет, зачем грузить групповое фото", () => {
+  // Михаил проверил на проде 2026-09-11: групповой кадр модель показывает
+  // целиком и лица держит. Человек должен это понимать, а не гадать.
+  render(<ClipScreen draftId="d1" people={[HERO]} />);
+  expect(screen.getByText(/целиком/i)).toBeInTheDocument();
+  expect(screen.getByText(/держатся лучше/i)).toBeInTheDocument();
+});
