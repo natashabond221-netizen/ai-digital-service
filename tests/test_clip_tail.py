@@ -16,18 +16,42 @@ from backend.agents.content.factory.clip_storyboard import scenes_for_song
 # ─── потолок сцен ───
 
 def test_long_song_capped():
-    """Длинная песня не покупает сцены сверх потолка.
+    """Песня сверх покрытия десяти сцен не покупает сцены сверх потолка.
 
-    Было: ceil(135/15) = 9 сцен. Каждая сверх седьмой — 57 кредитов за
-    то, что зритель воспримет как продолжение предыдущей сцены.
+    Десять сцен покрывают 145.5 с (15×10 минус девять xfade-стыков по
+    0.5 с). Всё, что длиннее, закрывается хвостом и замедлением — сцену
+    сверх потолка не покупаем ни при какой длине трека.
     """
-    assert scenes_for_song(135.0) == cfg.CLIP_SCENES_HARD_MAX == 7
+    assert scenes_for_song(180.0) == cfg.CLIP_SCENES_HARD_MAX == 10
 
 
-def test_one_second_no_longer_buys_scene():
-    """Одна секунда песни больше не покупает целую сцену.
+def test_typical_suno_song_has_no_stop_frame_tail():
+    """Прод 2026-09-11: 130.8 с — хвост-стоп-кадр обязан исчезнуть.
 
-    Было: 105 с → 7 сцен, 106 с → 8. Разница в секунду стоила 57 кредитов.
+    Было семь сцен (покрытие 102 с) и 28.8 с застывшей картинки — четверть
+    клипа. Сцен теперь заказывается столько, чтобы остаток уложился в
+    CLIP_TAIL_MAX_SEC.
+    """
+    n = scenes_for_song(130.8)
+    covered = n * cfg.CLIP_SCENE_SEC - (n - 1) * XF
+    assert 130.8 - covered <= cfg.CLIP_TAIL_MAX_SEC
+
+
+def test_scene_count_keeps_tail_within_cap_across_lengths():
+    """Для любой песни в пределах покрытия хвост не больше потолка."""
+    for song in (88.0, 100.0, 117.0, 131.0, 140.0, 145.5):
+        n = scenes_for_song(song)
+        covered = n * cfg.CLIP_SCENE_SEC - (n - 1) * XF
+        assert song - covered <= cfg.CLIP_TAIL_MAX_SEC, f"песня {song} с"
+
+
+def test_one_second_still_does_not_buy_a_scene_around_the_old_break():
+    """Инвариант «секунда не покупает сцену» сохранён НЕ везде — только
+    точка разрыва переехала.
+
+    Это принятый компромисс правки 2026-09-11: хвост-стоп-кадр в четверть
+    клипа хуже, чем лишняя сцена у песен на границе. Гистерезис не вводим.
+    Проверяем, что у старой границы (105/106 с) разрыва больше нет.
     """
     assert scenes_for_song(105.0) == scenes_for_song(106.0)
 
@@ -135,3 +159,96 @@ def test_no_tail_without_song_length(monkeypatch, tmp_path):
     asyncio.run(assemble_clip(videos, music_path=None, lyrics="строка",
                               job_id="j4", song_sec=0.0))
     assert not any("tail_frame.png" in " ".join(map(str, c)) for c in calls)
+
+
+# ─── потолок хвоста ───
+
+def test_tail_is_clamped_to_cap(monkeypatch, tmp_path):
+    """Хвост режется по потолку: застывший кадр в четверть клипа — брак,
+    который прод 2026-09-11 и показал.
+
+    Песня 160 с при покрытии десяти сцен 145.5 с даёт разрыв 14.5 с.
+    Замедление последних сцен закрывает его целиком, хвоста не остаётся.
+    """
+    calls: list = []
+    _fake_assembly(monkeypatch, tmp_path, calls)
+    videos = [{"index": i, "path": f"http://v/{i}.mp4", "status": "done"}
+              for i in range(10)]
+    asyncio.run(assemble_clip(videos, music_path=None, lyrics="строка",
+                              job_id="jc", song_sec=160.0))
+    # Команда наезда узнаётся по zoompan: norm_tail.mp4 рядом — это уже
+    # нормализация готового хвоста, длины в ней нет.
+    tails = [c for c in calls if any("zoompan" in str(a) for a in c)
+             and "-t" in c]
+    assert tails, "хвост должен строиться: покрытие короче песни"
+    for cmd in tails:
+        dur = float(cmd[cmd.index("-t") + 1])
+        assert dur <= cfg.CLIP_TAIL_MAX_SEC + XF + 0.01, \
+            f"хвост {dur} с сверх потолка {cfg.CLIP_TAIL_MAX_SEC}"
+
+
+def test_slowdown_never_exceeds_its_own_cap(monkeypatch, tmp_path):
+    """Замедление не сильнее ×1.35 на сцену: дальше оно читается как
+    подтормаживание, а не как выдержанный финал."""
+    calls: list = []
+    _fake_assembly(monkeypatch, tmp_path, calls)
+    videos = [{"index": i, "path": f"http://v/{i}.mp4", "status": "done"}
+              for i in range(10)]
+    asyncio.run(assemble_clip(videos, music_path=None, lyrics="строка",
+                              job_id="jf", song_sec=200.0))
+    for cmd in calls:
+        arg = next((a for a in cmd if "setpts" in str(a)), None)
+        if arg:
+            factor = float(str(arg).split("=")[1].split("*")[0])
+            assert factor <= cfg.CLIP_SLOWDOWN_MAX + 0.001
+
+
+def test_absurdly_long_song_degrades_to_tail_not_crash(monkeypatch, tmp_path):
+    """Песня длиннее всего, что закрывают сцены и замедление, — деградация.
+
+    Клип обязан быть не короче музыки, поэтому хвост всё-таки тянется; но
+    это исключение, и оно должно быть видно в логе, а не только в файле.
+    """
+    calls: list = []
+    _fake_assembly(monkeypatch, tmp_path, calls)
+    videos = [{"index": i, "path": f"http://v/{i}.mp4", "status": "done"}
+              for i in range(10)]
+    asyncio.run(assemble_clip(videos, music_path=None, lyrics="строка",
+                              job_id="jd", song_sec=300.0))
+    assert any("tail_frame.png" in " ".join(map(str, c)) for c in calls)
+
+
+def test_short_gap_does_not_slow_scenes(monkeypatch, tmp_path):
+    """Разрыв в пределах потолка хвоста замедления не вызывает."""
+    calls: list = []
+    _fake_assembly(monkeypatch, tmp_path, calls)
+    videos = [{"index": i, "path": f"http://v/{i}.mp4", "status": "done"}
+              for i in range(10)]
+    asyncio.run(assemble_clip(videos, music_path=None, lyrics="строка",
+                              job_id="jn", song_sec=149.0))
+    assert not any("setpts" in " ".join(map(str, c)) for c in calls)
+
+
+# ─── субтитры до конца песни ───
+
+def test_last_subtitle_reaches_end_of_song():
+    """Последняя строка тянется до конца песни.
+
+    Прод 2026-09-11: текст пропал на 129-й секунде, музыка играла до
+    130.8 — зритель четверть минуты смотрел клип без титров. Хвост
+    последней строки дотягивается до конца картинки.
+    """
+    timings = [{"start": 0.0, "end": 10.0, "text": "первая"},
+               {"start": 10.0, "end": 20.0, "text": "вторая"}]
+    lines = subtitle_lines("первая\nвторая", scenes=10, timings=timings,
+                           video_sec=130.8)
+    assert lines[-1]["end"] == pytest.approx(130.8, abs=0.01)
+
+
+def test_subtitle_stretch_does_not_touch_earlier_lines():
+    """Тянется только последняя строка: остальные идут по пению."""
+    timings = [{"start": 0.0, "end": 10.0, "text": "первая"},
+               {"start": 10.0, "end": 20.0, "text": "вторая"}]
+    lines = subtitle_lines("первая\nвторая", scenes=10, timings=timings,
+                           video_sec=130.8)
+    assert lines[0]["end"] == pytest.approx(10.0, abs=0.01)
