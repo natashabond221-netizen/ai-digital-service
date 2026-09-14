@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio Digital — песня и клип в подарок</title>
+<meta name="description" content="Загрузите фотографии и расскажите о человеке — получите песню и клип, которые существуют в одном экземпляре.">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;1,500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+
+<header class="header">
+  <div class="container header__inner">
+    <a class="logo" href="/">Studio&nbsp;<b>Digital</b></a>
+    <a class="btn btn--ghost" href="https://studio.aidigitalservice.ru">Войти</a>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="container hero__inner">
+
+      <div class="hero__copy">
+        <h1 class="hero__title rise rise--1">
+          Песня, которой<br>
+          <em>ни у кого</em><br>
+          больше не будет
+        </h1>
+
+        <p class="hero__lead rise rise--2">
+          Расскажите о человеке и загрузите несколько фотографий.
+          Через двадцать минут у вас готовы песня и клип — про него,
+          по имени, с его привычками и любимыми фразами.
+        </p>
+
+        <div class="hero__actions rise rise--2">
+          <a class="btn btn--primary" href="https://studio.aidigitalservice.ru">
+            Сделать подарок
+          </a>
+          <a class="btn btn--ghost" href="#example">Послушать пример</a>
+        </div>
+
+        <p class="hero__note rise rise--3">
+          Свадьба, юбилей, день рождения, годовщина
+        </p>
+      </div>
+
+      <div class="showcase rise rise--3">
+        <div class="showcase__frame">
+          <div class="showcase__screen">
+            <!-- Настоящий фрагмент клипа, собранного нашим Studio
+                 (прогон 14.09.2026), сцена с финальным припевом.
+                 Не мокап и не рисованный интерфейс:
+                 на первом экране показываем сам продукт. -->
+            <video src="assets/hero-clip.mp4"
+                   poster="assets/hero-poster.webp"
+                   width="540" height="960"
+                   autoplay muted loop playsinline
+                   preload="metadata"
+                   aria-label="Фрагмент клипа, собранного в Studio Digital"></video>
+          </div>
+        </div>
+        <p class="showcase__caption">Клип для Ани и Максима, 2:34</p>
+      </div>
+
+    </div>
+  </section>
+</main>
+
+</body>
+</html>
