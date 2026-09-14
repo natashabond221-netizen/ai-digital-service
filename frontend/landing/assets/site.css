@@ -14,7 +14,7 @@
 
   --ink: #f2f4f8;
   --ink-2: #a8afbc;
-  --ink-3: #7c8694;  /* 5.27:1 — годится для мелкого текста */
+  --ink-3: #868f9d;  /* 5.95:1 на фоне, 4.93:1 на стекле — AA везде */
   --line: #262a31;
 
   --violet: #8b5cf6;      /* свет: свечение стекла, линии */
@@ -293,4 +293,316 @@ a { color: inherit; }
 /* ─── Запасной вариант без прозрачности ──────────────────────────── */
 @media (prefers-reduced-transparency: reduce) {
   .btn--ghost { background: var(--surface); backdrop-filter: none; }
+}
+
+/* ─── Секции ─────────────────────────────────────────────────────── */
+.section { padding-block: 96px; }
+.section--alt { background: var(--bg-2); }
+
+@media (min-width: 900px) {
+  .section { padding-block: 160px; }
+}
+
+.section h2 {
+  font-size: clamp(1.875rem, 4vw, 3rem);
+  text-transform: uppercase;
+}
+
+.section__lead {
+  margin-top: 24px;
+  font-size: clamp(1.0625rem, 1.5vw, 1.1875rem);
+  color: var(--ink-2);
+}
+
+/* ─── Живой пример ───────────────────────────────────────────────── */
+.split { display: grid; gap: 48px; }
+
+@media (min-width: 900px) {
+  /* 55/45 — не пополам, как требует система. */
+  .split { grid-template-columns: 55fr 45fr; gap: 80px; align-items: center; }
+}
+
+.facts { margin: 40px 0 0; }
+
+.facts__row {
+  display: grid;
+  gap: 4px;
+  padding-block: 16px;
+  border-top: 1px solid var(--line);
+}
+
+@media (min-width: 600px) {
+  .facts__row { grid-template-columns: 200px 1fr; gap: 24px; align-items: baseline; }
+}
+
+.facts dt { color: var(--ink-3); font-size: 0.9375rem; }
+.facts dd { margin: 0; color: var(--ink); }
+
+.quote {
+  margin: 0;
+  padding: 32px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--glass-edge);
+  border-top-color: var(--glass-line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07),
+              0 8px 32px rgba(0, 0, 0, 0.5);
+}
+
+.quote blockquote {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.375rem, 2.4vw, 1.75rem);
+  font-style: italic;
+  line-height: 1.35;
+  color: var(--warm);
+}
+
+.quote figcaption {
+  margin-top: 20px;
+  font-size: 0.9375rem;
+  color: var(--ink-3);
+  line-height: 1.6;
+}
+
+/* ─── Шаги ───────────────────────────────────────────────────────── */
+/* Зигзаг, а не три одинаковые карточки в ряд — это запрещённый шаблон. */
+.steps { margin: 56px 0 0; padding: 0; list-style: none; display: grid; gap: 56px; }
+
+@media (min-width: 900px) {
+  .steps { gap: 96px; }
+}
+
+.step { display: grid; gap: 28px; align-items: center; }
+
+@media (min-width: 760px) {
+  .step { grid-template-columns: 1fr 1fr; gap: 56px; }
+  .step--flip .step__body { order: 2; }
+}
+
+.step__num {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 2rem;
+  color: var(--violet);
+  margin-bottom: 12px;
+}
+
+.step h3 {
+  font-size: clamp(1.25rem, 2.2vw, 1.625rem);
+  margin-bottom: 12px;
+}
+
+.step p { color: var(--ink-2); }
+
+.step__img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--radius);
+}
+
+@media (min-width: 760px) {
+  .step__img { aspect-ratio: 1; }
+}
+
+/* ─── Поводы ─────────────────────────────────────────────────────── */
+.cards {
+  margin-top: 56px;
+  display: grid;
+  gap: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.card {
+  margin: 0;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.card img { width: 100%; height: auto; aspect-ratio: 3 / 4; object-fit: cover; }
+.card figcaption { padding: 20px; }
+.card h3 { font-size: 1.25rem; margin-bottom: 8px; }
+.card p { font-size: 0.9375rem; color: var(--ink-2); }
+
+/* ─── Цены ───────────────────────────────────────────────────────── */
+.plans {
+  margin-top: 56px;
+  display: grid;
+  gap: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  align-items: start;
+}
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  padding: 32px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+/* Ведущий тариф выделен кромкой стекла, а не свечением. */
+.plan--lead {
+  background: var(--surface);
+  border-color: var(--glass-edge);
+  border-top-color: var(--glass-line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07),
+              0 8px 32px rgba(0, 0, 0, 0.5);
+}
+
+.plan h3 { font-size: 1.25rem; }
+
+.plan__price {
+  margin-top: 16px;
+  font-family: var(--font-display);
+  font-size: 2.5rem;
+  line-height: 1;
+}
+
+.plan__price span { font-size: 1.5rem; }
+.plan__price small { font-size: 1rem; color: var(--ink-3); font-family: var(--font-text); }
+
+.plan__note { margin-top: 8px; font-size: 0.9375rem; color: var(--ink-3); }
+
+.plan__list {
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  font-size: 0.9375rem;
+  color: var(--ink-2);
+}
+
+.plan__list li { padding-left: 20px; position: relative; }
+
+.plan__list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--violet);
+}
+
+.plan__btn { margin-top: 28px; align-self: stretch; }
+
+.plans__note {
+  margin-top: 32px;
+  font-size: 0.9375rem;
+  color: var(--ink-3);
+}
+
+/* ─── Вопросы ────────────────────────────────────────────────────── */
+.faq { margin-top: 48px; max-width: 760px; }
+
+.faq__item { border-top: 1px solid var(--line); padding-block: 8px; }
+.faq__item:last-child { border-bottom: 1px solid var(--line); }
+
+.faq__item summary {
+  padding-block: 14px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 48px;
+  align-items: center;
+}
+
+.faq__item summary::-webkit-details-marker { display: none; }
+
+.faq__item summary::after {
+  content: "+";
+  color: var(--violet);
+  font-size: 1.375rem;
+  line-height: 1;
+  flex: none;
+}
+
+.faq__item[open] summary::after { content: "–"; }
+
+.faq__item p {
+  padding-bottom: 24px;
+  color: var(--ink-2);
+  max-width: 68ch;
+}
+
+/* ─── Финал ──────────────────────────────────────────────────────── */
+.final {
+  position: relative;
+  padding-block: 112px;
+  overflow: hidden;
+  text-align: center;
+}
+
+@media (min-width: 900px) {
+  .final { padding-block: 176px; }
+}
+
+/* Один источник света, как на первом экране: страница смыкается. */
+.final::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -40%;
+  width: 80%;
+  height: 140%;
+  transform: translateX(-50%);
+  background: radial-gradient(closest-side,
+    rgba(139, 92, 246, 0.14), transparent);
+  pointer-events: none;
+}
+
+.final__inner { position: relative; z-index: 1; }
+
+.final h2 {
+  font-size: clamp(1.875rem, 4.4vw, 3.25rem);
+  text-transform: uppercase;
+}
+
+.final p {
+  margin: 24px auto 40px;
+  color: var(--ink-2);
+  font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
+}
+
+/* ─── Подвал ─────────────────────────────────────────────────────── */
+.footer {
+  border-top: 1px solid var(--line);
+  padding-block: 32px;
+  font-size: 0.9375rem;
+  color: var(--ink-3);
+}
+
+.footer__inner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  justify-content: space-between;
+}
+
+/* ─── Проявление при прокрутке ───────────────────────────────────── */
+.reveal {
+  opacity: 0;
+  transform: translateY(20px);
+  transition: opacity 600ms var(--ease), transform 600ms var(--ease);
+}
+
+.reveal.is-in { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal { opacity: 1; transform: none; transition: none; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .quote, .plan--lead { background: var(--surface); backdrop-filter: none; }
 }
