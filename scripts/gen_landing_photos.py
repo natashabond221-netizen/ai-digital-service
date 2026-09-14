@@ -83,6 +83,17 @@ SHOTS: list[tuple[str, str, str]] = [
     ("friends", "16:9",
      "a group of friends laughing around a table at a home party, "
      "warm lamps, genuine candid moment"),
+    # — Портреты для демо-клипа (герои Аня и Максим) —
+    # Studio просит отдельное фото на каждого героя, а групповые кадры
+    # после обрезки лица не дотягивают до MIN_SIDE=256.
+    ("hero-anya", "3:4",
+     "portrait of a woman in her late twenties with long light brown hair, "
+     "warm smile, looking at the camera, soft natural window light, "
+     "simple neutral background"),
+    ("hero-maxim", "3:4",
+     "portrait of a man in his early thirties with short dark hair and "
+     "light stubble, warm friendly smile, looking at the camera, "
+     "soft natural window light, simple neutral background"),
 ]
 
 
@@ -123,7 +134,10 @@ async def generate(shots: list[tuple[str, str, str]]) -> tuple[int, int]:
     async with httpx.AsyncClient() as http:
         for name, ratio, subject in shots:
             dest = DEST_DIR / f"{name}.png"
-            if dest.exists():
+            # Готовый кадр ищем и в PNG, и в WebP: после конвертации PNG
+            # удаляются, и проверка по одному .png перегенерировала бы всё
+            # заново — лишние кредиты на пустом месте.
+            if dest.exists() or dest.with_suffix(".webp").exists():
                 log.info("%s — уже есть, пропускаю", name)
                 continue
             prompt = f"{subject}, {STYLE}"
