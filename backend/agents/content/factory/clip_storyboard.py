@@ -454,7 +454,20 @@ def _parse(raw: str, *, guests: int, has_together: bool,
     if has_together and not any(s.cast == ["together"] for s in scenes):
         # Совместное фото есть, а сцены под него нет: отдаём ему общий план.
         # Кадр подлинный, и seedream за него платить не придётся.
-        scenes[len(scenes) // 2].cast = ["together"]
+        #
+        # Сцена ищется БЕЗ места: состав присваивается целиком, и раздача
+        # мест выше уже могла занять середину. Прод-разбор 2026-09-14 —
+        # на трёх местах и шести сценах `place:2` молча стирался, то есть
+        # оплаченное фото в клип не попадало. Отсчёт от середины наружу:
+        # общий план в завязке или у самого финала смотрится хуже.
+        mid = len(scenes) // 2
+        order = sorted(range(len(scenes)), key=lambda i: (abs(i - mid), i))
+        free = next((i for i in order
+                     if not any(r.startswith("place:")
+                                for r in scenes[i].cast)), None)
+        # Все сцены с местами — отдаём середину: совместное фото важнее
+        # одного из нескольких мест, а места повторяются в клипе не раз.
+        scenes[free if free is not None else mid].cast = ["together"]
 
     return _renumber(scenes)
 

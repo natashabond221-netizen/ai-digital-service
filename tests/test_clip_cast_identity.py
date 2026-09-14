@@ -259,3 +259,33 @@ def test_korotkaya_pesnya_ne_pokupaet_lishnih_scen():
 def test_dlinnaya_pesnya_upiraetsya_v_potolok():
     """Длиннее покрытия — добивается наездом и замедлением, а не сценами."""
     assert scenes_for_song(300.0) == cfg.CLIP_SCENES_HARD_MAX
+
+
+# --- 6. Совместное фото не затирает место --------------------------------
+
+def test_together_ne_zatiraet_uzhe_rozdannoe_mesto():
+    """Страховка `together` перезаписывала сцену целиком — вместе с местом.
+
+    Порядок в `_parse`: сначала `_spread_places` раздаёт места по сценам
+    с конца, потом страховка `together` берёт середину и присваивает ей
+    состав ЦЕЛИКОМ. Если место успело лечь именно туда, оно молча
+    пропадало: пользователь оплатил фото, которого не увидит.
+
+    Ловится на трёх местах и шести сценах — там хвост доходит до
+    середины. Прод-разбор 2026-09-14.
+    """
+    import json
+
+    from backend.agents.content.factory.clip_storyboard import _parse
+
+    raw = json.dumps({"scenes": [
+        {"beat": f"b{i}", "prompt_ru": f"сцена {i}", "cast": ["hero"]}
+        for i in range(6)]})
+    scenes = _parse(raw, guests=0, has_together=True, want=6,
+                    has_hero=True, places=3)
+
+    got = {r for s in scenes for r in s.cast if r.startswith("place:")}
+    assert got == {"place:0", "place:1", "place:2"}, \
+        f"место потеряно: {sorted({'place:0','place:1','place:2'} - got)}"
+    # Совместное фото при этом обязано остаться в клипе.
+    assert any(s.cast == ["together"] for s in scenes)
