@@ -228,19 +228,15 @@ a { color: inherit; }
   position: relative;
   justify-self: center;
   width: min(320px, 62vw);
-  /* Лёгкий разворот: в референсах телефон в руке, а не плашка анфас.
-     Трёх градусов хватает, чтобы кадр перестал читаться как баннер. */
-  transform: rotate(-2.5deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .showcase { transform: none; }
 }
 
 /* Кромка стекла ловит свет сверху слева — градиент ПО КОНТУРУ,
    не ореол вокруг. */
 .showcase__frame {
   position: relative;
+  /* Без наклона. Пробовали -2.5° ради «телефона в руке» из референсов,
+     но субтитры вшиты в видео и заваливались вместе с рамкой — кривой
+     текст в кадре хуже, чем прямая рамка. Объём даёт кромка и тень. */
   border-radius: 38px;
   padding: 10px;
   background: linear-gradient(150deg,
@@ -269,7 +265,6 @@ a { color: inherit; }
 /* Подпись под телефоном — «что это играет» */
 .showcase__caption {
   margin-top: 20px;
-  transform: rotate(2.5deg);
   text-align: center;
   font-size: 0.9375rem;
   color: var(--ink-3);
