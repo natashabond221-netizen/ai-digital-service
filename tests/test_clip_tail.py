@@ -16,13 +16,14 @@ from backend.agents.content.factory.clip_storyboard import scenes_for_song
 # ─── потолок сцен ───
 
 def test_long_song_capped():
-    """Песня сверх покрытия десяти сцен не покупает сцены сверх потолка.
+    """Песня сверх покрытия девяти сцен не покупает сцены сверх потолка.
 
-    Десять сцен покрывают 145.5 с (15×10 минус девять xfade-стыков по
+    Девять сцен покрывают 131 с (15×9 минус восемь xfade-стыков по
     0.5 с). Всё, что длиннее, закрывается хвостом и замедлением — сцену
-    сверх потолка не покупаем ни при какой длине трека.
+    сверх потолка не покупаем ни при какой длине трека. Потолок опущен с
+    десяти: прод-ревью 2026-09-14 — десятая сцена не влезала в клип.
     """
-    assert scenes_for_song(180.0) == cfg.CLIP_SCENES_HARD_MAX == 10
+    assert scenes_for_song(180.0) == cfg.CLIP_SCENES_HARD_MAX == 9
 
 
 def test_typical_suno_song_has_no_stop_frame_tail():
@@ -38,8 +39,12 @@ def test_typical_suno_song_has_no_stop_frame_tail():
 
 
 def test_scene_count_keeps_tail_within_cap_across_lengths():
-    """Для любой песни в пределах покрытия хвост не больше потолка."""
-    for song in (88.0, 100.0, 117.0, 131.0, 140.0, 145.5):
+    """Для любой песни в пределах покрытия хвост не больше потолка.
+
+    Верхняя граница — покрытие девяти сцен (131 с): дальше хвост по
+    определению больше потолка и закрывается замедлением, а не сценой.
+    """
+    for song in (88.0, 100.0, 117.0, 125.0, 131.0):
         n = scenes_for_song(song)
         covered = n * cfg.CLIP_SCENE_SEC - (n - 1) * XF
         assert song - covered <= cfg.CLIP_TAIL_MAX_SEC, f"песня {song} с"
