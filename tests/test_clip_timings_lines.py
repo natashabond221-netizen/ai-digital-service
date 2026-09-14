@@ -214,13 +214,17 @@ def test_subtitle_lines_trims_tail_beyond_clip():
 
 def test_subtitle_lines_clips_line_straddling_the_edge():
     """Строка на стыке: end подрезан, start < end сохраняется."""
-    timings = [{"start": 10.0, "end": 20.0, "text": "через край"}]
+    # Строка начинается внутри клипа из одной сцены и кончается за ним.
+    inside = cfg.CLIP_SCENE_SEC - 5.0
+    timings = [{"start": inside, "end": cfg.CLIP_SCENE_SEC + 5.0,
+                "text": "через край"}]
 
-    subs = subtitle_lines(LYRICS, scenes=1, timings=timings)  # клип 15 с
+    subs = subtitle_lines(LYRICS, scenes=1, timings=timings)
 
     assert len(subs) == 1
-    assert subs[0]["start"] == 10.0
-    assert subs[0]["end"] == 15.0, "конец подрезан по длине клипа"
+    assert subs[0]["start"] == inside
+    assert subs[0]["end"] == float(cfg.CLIP_SCENE_SEC), \
+        "конец подрезан по длине клипа"
     assert subs[0]["start"] < subs[0]["end"]
 
 

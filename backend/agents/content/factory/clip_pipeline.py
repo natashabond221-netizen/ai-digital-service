@@ -276,12 +276,20 @@ def _cache_put(cache_dir: str | None, index: int, result: dict) -> None:
 # Цены выверены живыми прогонами (память clip-grok-probe-facts, KIE-кабинет):
 # кадр Qwen 2K ~8 кр., оживление Grok 15 с — 45 кр. Держим здесь, а не в
 # media_config: это стоимость СЦЕНЫ КЛИПА, у контент-фабрики свой расчёт.
-# Сцена клипа: 15 с × 3.8 кр/с у `bytedance/seedance-2-mini` на 480p
+# Тариф ПОСЕКУНДНЫЙ, поэтому цена сцены считается из её длины, а не
+# зашивается числом: `bytedance/seedance-2-mini` на 480p — 3.8 кр/с
 # (живой прайс kie.ai 08.09.2026). Отдельной статьи «кадр» больше НЕТ —
 # сборщик кадра убран, фото идут прямо в видеомодель.
-CREDITS_PER_SCENE = 57
-# Сцена без фото идёт в text-to-video: 15 с × 2.4 кр/с.
-CREDITS_PER_TEXT_SCENE = 36
+#
+# До 2026-09-14 здесь стояло 57 — те же 3.8 кр/с, но за 15-секундную
+# сцену. Когда сцену укоротили до 10 с, зашитое число осталось бы ценой
+# полутора сцен: смета прогона выросла бы с 590 до 918 кредитов на ровном
+# месте, и `ensure_budget` отбивал бы клипы, на которые денег хватает.
+CREDITS_PER_SEC = 3.8
+CREDITS_PER_SCENE = math.ceil(CREDITS_PER_SEC * cfg.CLIP_SCENE_SEC)
+# Сцена без фото идёт в text-to-video: 2.4 кр/с (Grok, вдвое дешевле).
+CREDITS_PER_TEXT_SEC = 2.4
+CREDITS_PER_TEXT_SCENE = math.ceil(CREDITS_PER_TEXT_SEC * cfg.CLIP_SCENE_SEC)
 COST_SAFETY_MARGIN = 1.15
 
 

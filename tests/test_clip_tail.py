@@ -16,14 +16,13 @@ from backend.agents.content.factory.clip_storyboard import scenes_for_song
 # ─── потолок сцен ───
 
 def test_long_song_capped():
-    """Песня сверх покрытия девяти сцен не покупает сцены сверх потолка.
+    """Песня сверх покрытия потолка не покупает сцены сверх него.
 
-    Девять сцен покрывают 131 с (15×9 минус восемь xfade-стыков по
-    0.5 с). Всё, что длиннее, закрывается хвостом и замедлением — сцену
-    сверх потолка не покупаем ни при какой длине трека. Потолок опущен с
-    десяти: прод-ревью 2026-09-14 — десятая сцена не влезала в клип.
+    Потолок покрывает `HARD_MAX × CLIP_SCENE_SEC` минус xfade-стыки.
+    Всё, что длиннее, закрывается хвостом и замедлением — сцену сверх
+    потолка не покупаем ни при какой длине трека.
     """
-    assert scenes_for_song(180.0) == cfg.CLIP_SCENES_HARD_MAX == 9
+    assert scenes_for_song(1800.0) == cfg.CLIP_SCENES_HARD_MAX
 
 
 def test_typical_suno_song_has_no_stop_frame_tail():
@@ -41,10 +40,12 @@ def test_typical_suno_song_has_no_stop_frame_tail():
 def test_scene_count_keeps_tail_within_cap_across_lengths():
     """Для любой песни в пределах покрытия хвост не больше потолка.
 
-    Верхняя граница — покрытие девяти сцен (131 с): дальше хвост по
+    Верхняя граница — покрытие потолка сцен: дальше хвост по
     определению больше потолка и закрывается замедлением, а не сценой.
     """
-    for song in (88.0, 100.0, 117.0, 125.0, 131.0):
+    cap = (cfg.CLIP_SCENES_HARD_MAX * cfg.CLIP_SCENE_SEC
+           - (cfg.CLIP_SCENES_HARD_MAX - 1) * XF)
+    for song in (88.0, 100.0, 117.0, 125.0, cap):
         n = scenes_for_song(song)
         covered = n * cfg.CLIP_SCENE_SEC - (n - 1) * XF
         assert song - covered <= cfg.CLIP_TAIL_MAX_SEC, f"песня {song} с"
@@ -118,6 +119,11 @@ def _fake_assembly(monkeypatch, tmp_path, calls):
     monkeypatch.setattr(cfg, "CLIP_OUTRO_ENABLED", False)
 
 
+def _covered(n: int) -> float:
+    """Сколько секунд покрывают n сцен после склейки (та же формула, что в коде)."""
+    return n * cfg.CLIP_SCENE_SEC - max(n - 1, 0) * XF
+
+
 def test_tail_added_when_song_longer(monkeypatch, tmp_path):
     """Песня длиннее сцен — хвост достраивается, сцену не покупаем."""
     calls: list = []
@@ -125,7 +131,7 @@ def test_tail_added_when_song_longer(monkeypatch, tmp_path):
     videos = [{"index": i, "path": f"http://v/{i}.mp4", "status": "done"}
               for i in range(7)]
     asyncio.run(assemble_clip(videos, music_path=None, lyrics="строка",
-                              job_id="j1", song_sec=135.0))
+                              job_id="j1", song_sec=_covered(7) + 30.0))
     # Хвост виден по вытащенному кадру и наезду.
     assert any("tail_frame.png" in " ".join(map(str, c)) for c in calls)
     assert any("zoompan" in " ".join(map(str, c)) and "0.0004" in " ".join(map(str, c))
@@ -138,9 +144,9 @@ def test_no_tail_when_scenes_cover_song(monkeypatch, tmp_path):
     _fake_assembly(monkeypatch, tmp_path, calls)
     videos = [{"index": i, "path": f"http://v/{i}.mp4", "status": "done"}
               for i in range(7)]
-    # 7 сцен покрывают 105 − 6×0.5 = 102 с; песня короче.
+    # Песня заведомо короче покрытия семи сцен.
     asyncio.run(assemble_clip(videos, music_path=None, lyrics="строка",
-                              job_id="j2", song_sec=90.0))
+                              job_id="j2", song_sec=_covered(7) - 10.0))
     assert not any("tail_frame.png" in " ".join(map(str, c)) for c in calls)
 
 
@@ -150,9 +156,9 @@ def test_no_tail_when_gap_tiny(monkeypatch, tmp_path):
     _fake_assembly(monkeypatch, tmp_path, calls)
     videos = [{"index": i, "path": f"http://v/{i}.mp4", "status": "done"}
               for i in range(7)]
-    # Покрытие 102 с, песня 102.5 — разрыв полсекунды.
+    # Разрыв полсекунды — короче CLIP_TAIL_MIN_SEC.
     asyncio.run(assemble_clip(videos, music_path=None, lyrics="строка",
-                              job_id="j3", song_sec=102.5))
+                              job_id="j3", song_sec=_covered(7) + 0.5))
     assert not any("tail_frame.png" in " ".join(map(str, c)) for c in calls)
 
 
@@ -172,15 +178,15 @@ def test_tail_is_clamped_to_cap(monkeypatch, tmp_path):
     """Хвост режется по потолку: застывший кадр в четверть клипа — брак,
     который прод 2026-09-11 и показал.
 
-    Песня 160 с при покрытии десяти сцен 145.5 с даёт разрыв 14.5 с.
-    Замедление последних сцен закрывает его целиком, хвоста не остаётся.
+    Песня длиннее покрытия на 14.5 с: замедление последних сцен
+    закрывает разрыв, а остаток хвоста режется по потолку.
     """
     calls: list = []
     _fake_assembly(monkeypatch, tmp_path, calls)
     videos = [{"index": i, "path": f"http://v/{i}.mp4", "status": "done"}
               for i in range(10)]
     asyncio.run(assemble_clip(videos, music_path=None, lyrics="строка",
-                              job_id="jc", song_sec=160.0))
+                              job_id="jc", song_sec=_covered(10) + 14.5))
     # Команда наезда узнаётся по zoompan: norm_tail.mp4 рядом — это уже
     # нормализация готового хвоста, длины в ней нет.
     tails = [c for c in calls if any("zoompan" in str(a) for a in c)
@@ -230,7 +236,8 @@ def test_short_gap_does_not_slow_scenes(monkeypatch, tmp_path):
     videos = [{"index": i, "path": f"http://v/{i}.mp4", "status": "done"}
               for i in range(10)]
     asyncio.run(assemble_clip(videos, music_path=None, lyrics="строка",
-                              job_id="jn", song_sec=149.0))
+                              job_id="jn",
+                              song_sec=_covered(10) + cfg.CLIP_TAIL_MAX_SEC - 2.5))
     assert not any("setpts" in " ".join(map(str, c)) for c in calls)
 
 

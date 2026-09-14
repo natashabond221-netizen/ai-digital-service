@@ -459,16 +459,82 @@ def _parse(raw: str, *, guests: int, has_together: bool,
     return _renumber(scenes)
 
 
-def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
-                  has_together: bool, scenes: int, has_hero: bool = True,
-                  places: int = 0, mood: str = "") -> str:
+_GENDER_WORD = {"m": "мужчина", "f": "женщина"}
+
+
+def _cast_line(card: dict) -> str:
+    """Собирает строку одного участника для промпта раскадровки.
+
+    Формат — «"hero" — Максим, мужчина. Варит кофе по утрам, чинит всё в
+    доме.» Имя, пол и привычки стоят рядом со слотом намеренно: общим
+    списком в стороне от имён они снова раздались бы наугад
+    (прод-ревью 2026-09-14).
+
+    Пустые поля просто не пишутся: карточка без имени — законный случай,
+    и роль тогда остаётся безличной, как было до этой правки.
+
+    Args:
+        card: участник — `role`, `name`, `gender`, `habits`, `kinship`.
+
+    Returns:
+        Строка вида `"guest:0" — Аня, женщина. Поёт на кухне.`
+    """
+    role = str(card.get("role") or "")
+    name = str(card.get("name") or "").strip()
+    who = [name] if name else []
+    word = _GENDER_WORD.get(str(card.get("gender") or ""))
+    if word:
+        who.append(word)
+    # Привычки — у героя, родство — у гостя: полей `habits` в карточке
+    # гостя нет вовсе, зато «брат», «подруга» тоже говорят раскадровщику,
+    # кого и как показывать.
+    about = str(card.get("habits") or card.get("kinship") or "").strip()
+
+    head = f'"{role}" — ' + (", ".join(who) if who else _role_word(role))
+    if about:
+        head += f". {about[0].upper() + about[1:]}"
+    return head + ("." if not head.endswith(".") else "")
+
+
+def _role_word(role: str) -> str:
+    """Безличное обозначение роли — для карточки без имени (как было раньше)."""
+    if role == "hero":
+        return "главный герой"
+    if role.startswith("guest:"):
+        return f"гость №{int(role.split(':')[1]) + 1}"
+    return role
+
+
+def _build_prompt(lyrics: str, *, event: str, title: str,
+                  cast: list[dict] | None = None, guests: int | None = None,
+                  has_together: bool = False, scenes: int = 0,
+                  has_hero: bool = True, places: int = 0,
+                  mood: str = "") -> str:
     """Собирает промпт раскадровки для LLM.
+
+    Состав приходит списком карточек, а не числом гостей. Прод-ревью
+    2026-09-14 (демо-клип, Аня и Максим): в раскадровку не доезжало ни
+    одного поля участника — только ЧИСЛО, — и раскадровщик раздавал
+    действия наугад. Под титром «Он — тихой силой» кофе варила Аня,
+    хотя кофе по утрам варит Максим. Модель не ошиблась: ей не сказали,
+    кто из них кто.
+
+    Имя, пол и привычки стоят В ОДНОЙ СТРОКЕ со слотом роли. Общим
+    списком в стороне от имён они дали бы тот же дефект: раздачу наугад.
+
+    ⚠ ИНВАРИАНТ: порядок ролей в `cast` менять НЕЛЬЗЯ. `build_scene_prompt`
+    нумерует слот `@ImageN` по позиции роли, а `render_scenes` строит
+    `refs` тем же проходом (`tests/test_clip_image_refs.py`).
 
     Args:
         lyrics: текст песни.
         event: повод (день рождения, юбилей).
-        title: название песни.
-        guests: число гостей.
+        cast: участники по порядку слотов — `role` («hero», «guest:N»),
+            `name`, `gender` («m»/«f»/None), `habits` (привычки героя) и
+            `kinship` (кем гость приходится герою). Пустые поля
+            пропускаются: роль остаётся безличной, как было раньше.
+        guests: ЧИСЛО гостей — прежний вход, когда карточек нет. Состав
+            тогда строится безличными слотами, как до правки 2026-09-14.
         has_together: есть ли совместное фото.
         scenes: сколько сцен просить.
         has_hero: есть ли фото героя (False — песня без героев).
@@ -478,11 +544,11 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
     Returns:
         Готовый user-промпт.
     """
-    cast_lines = []
-    if has_hero:
-        cast_lines.append('"hero" — главный герой')
-    for i in range(guests):
-        cast_lines.append(f'"guest:{i}" — гость №{i + 1}')
+    if cast is None:
+        cast = ([{"role": "hero"}] if has_hero else []) + [
+            {"role": f"guest:{i}"} for i in range(guests or 0)]
+    guests = sum(1 for c in cast if str(c.get("role", "")).startswith("guest:"))
+    cast_lines = [_cast_line(c) for c in cast]
     if has_together:
         cast_lines.append('"together" — готовое совместное фото участников: '
                           'оно идёт в кадр ЦЕЛИКОМ, поэтому сцена с ним '
@@ -515,6 +581,20 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
     empty_rule = ("- в каждой сцене обязан быть человек: пустых кадров с "
                   "одним пейзажем, дорогой или предметами быть не должно;\n"
                   if has_hero else "")
+    # Прод-ревью 2026-09-14 (демо-клип): несколько сцен оказались
+    # «говорящими головами» — лицо крупным планом, человек улыбается в
+    # камеру и не делает ничего. Правило «в сцене обязан быть человек»
+    # такой кадр пропускает: человек-то есть. Требуем именно ДЕЙСТВИЕ, и
+    # называем источник — привычки участника из состава.
+    # Примеры действий намеренно НЕ из привычек этой анкеты: конкретные
+    # «варит кофе, фотографирует» модель охотно копирует дословно, и
+    # чужое действие переехало бы в клип, где его никто не называл.
+    action_rule = ("- в каждой сцене конкретный человек делает конкретное "
+                   "ДЕЙСТВИЕ, занят делом руками. Портрет в камеру, "
+                   "«улыбается», «смотрит в кадр» и прочие говорящие головы "
+                   "— брак. Действие бери из привычек участника, "
+                   "перечисленных в составе, и следи, чтобы оно досталось "
+                   "ТОМУ, чья это привычка;\n" if has_hero else "")
     mood_rule = (f"- Настроение песни — {mood.strip()}: этим настроением "
                  f"задаётся свет, темп действия и выражения лиц в кадре;\n"
                  if mood.strip() else "")
@@ -522,7 +602,8 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
     return (
         f"Ты — {role}. Повод: {event}. "
         f"Песня «{title}»:\n\n{lyrics}\n\n"
-        f"Разложи песню на {scenes} СМЫСЛОВЫХ сцен по 15 секунд — это "
+        f"Разложи песню на {scenes} СМЫСЛОВЫХ сцен по "
+        f"{cfg.CLIP_SCENE_SEC} секунд — это "
         f"драматургия события, а не иллюстрация каждой строки. Сцены должны "
         f"складываться в связный сюжет{arc}.\n\n"
         f"Раздели текст песни на {scenes} последовательных кусков ПО ПОРЯДКУ "
@@ -547,6 +628,7 @@ def _build_prompt(lyrics: str, *, event: str, title: str, guests: int,
         f"- сцены НЕ должны повторять друг друга: разные места, время суток "
         f"и действия, иначе клип выглядит одним кадром на всю песню;\n"
         f"{empty_rule}"
+        f"{action_rule}"
         f"- prompt_ru — описание того, что ВИДНО в кадре (люди, действие, "
         f"свет, обстановка), без строк песни и без текста на экране;\n"
         f"- ссылайся только на перечисленных участников.\n\n"
@@ -560,7 +642,9 @@ async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
                                 guests: int, has_together: bool,
                                 router, scenes: int | None = None,
                                 has_hero: bool = True, places: int = 0,
-                                mood: str = "") -> list[ClipScene]:
+                                mood: str = "",
+                                cast: list[dict] | None = None
+                                ) -> list[ClipScene]:
     """Раскладывает песню на 6-8 смысловых сцен через LLM.
 
     Отказ или брак LLM не роняет задачу: пользователь уже оплатил песню, и
@@ -579,14 +663,19 @@ async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
         places: число фото мест.
         mood: настроение песни — чтобы картинка не спорила с музыкой;
             пусто — блок не добавляется, поведение прежнее.
+        cast: карточки участников по порядку слотов (`cast_from_draft`) —
+            имя, пол, привычки. None — состав строится из одного числа
+            `guests`, как до правки 2026-09-14: безличные слоты, действия
+            раздаются наугад. Оставлено ради вызовов без черновика.
 
     Returns:
         6-8 сцен с проверенным составом участников.
     """
     want = scenes or (cfg.CLIP_SCENES_MIN + cfg.CLIP_SCENES_MAX) // 2
-    prompt = _build_prompt(lyrics, event=event, title=title, guests=guests,
-                           has_together=has_together, scenes=want,
-                           has_hero=has_hero, places=places, mood=mood)
+    prompt = _build_prompt(lyrics, event=event, title=title, cast=cast,
+                           guests=guests, has_together=has_together,
+                           scenes=want, has_hero=has_hero, places=places,
+                           mood=mood)
     try:
         raw = await router.acomplete(
             prompt=prompt,
