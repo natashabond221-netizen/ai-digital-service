@@ -23,6 +23,7 @@ from .clip_pipeline import (assemble_clip, deliver_clip,
 from .clip_pipeline import timings_to_lines
 from .assembler import _probe_duration
 from .clip_storyboard import build_clip_storyboard, scenes_for_song
+from .name_gender import gender_of
 from .media_clients import fetch_lyric_timings
 from .media_config import MEDIA_DIR
 
@@ -284,6 +285,56 @@ def _photo_names(heroes: list, guests: list, *,
     return out
 
 
+def cast_from_draft(*, photo_keys: list[str], heroes: list, guests: list,
+                    rows: list) -> list[dict]:
+    """Карточки участников по порядку слотов — для промпта раскадровки.
+
+    Прод-ревью 2026-09-14 (демо-клип, Аня и Максим): в раскадровку
+    уезжало одно ЧИСЛО гостей, и действия раздавались наугад — кофе
+    Максима достался Ане. Имена в системе были, но доезжали только до
+    промпта СЦЕНЫ (`build_scene_prompt`), а действия раздаёт раскадровка.
+
+    Состав считается тем же проходом и по тем же ключам, что и фото
+    (`_photo_keys`): иначе имя село бы на чужое лицо — `photos` словарь,
+    а слоты считаются по позиции.
+
+    ⚠ Порядок списка — это порядок слотов `@ImageN`. Сортировать его
+    нельзя (`tests/test_clip_image_refs.py`).
+
+    Args:
+        photo_keys: ключи фото по порядку строк (`_photo_keys`).
+        heroes: `SongDraft.heroes` — у них есть `habits`.
+        guests: `SongDraft.guests` — у них есть `role` (кем приходится).
+        rows: строки ClipPhoto той же задачи, в том же порядке.
+
+    Returns:
+        Список карточек `{role, name, gender, habits, kinship}` по
+        порядку слотов; людей без фото в нём нет.
+    """
+    hero_cards = {str(h.get("card_id")): h for h in heroes or []
+                  if isinstance(h, dict) and h.get("card_id")}
+    guest_cards = {str(g.get("card_id")): g for g in guests or []
+                   if isinstance(g, dict) and g.get("card_id")}
+
+    out: list[dict] = []
+    for key, row in zip(photo_keys, rows or []):
+        if key == "together" or key.startswith("place:"):
+            continue
+        card_id = str(getattr(row, "card_id", "") or "")
+        # Лишние герои едут ролью `guest`, но карточка у них геройская —
+        # с привычками. Ищем сначала среди героев, иначе Ирина получила
+        # бы родство чужого гостя (тот же разбор, что в `_photo_names`).
+        card = hero_cards.get(card_id) or guest_cards.get(card_id) or {}
+        out.append({
+            "role": key,
+            "name": str(card.get("name") or "").strip(),
+            "gender": gender_of(card),
+            "habits": str(card.get("habits") or "").strip(),
+            "kinship": str(card.get("role") or "").strip(),
+        })
+    return out
+
+
 async def _lyric_timings(task_id: str | None,
                          audio_id: str | None) -> list[dict] | None:
     """Читает таймкоды пения, если у песни есть идентификаторы Suno.
@@ -359,6 +410,12 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             names = _photo_names(draft.heroes, draft.guests, rows=rows)
             keys = _photo_keys(rows, heroes=draft.heroes, guests=draft.guests)
             photos = {k: r.path for k, r in zip(keys, rows) if r.path}
+            # Состав — по тем же строкам, что дали фото: участник без
+            # снимка в кадр не попадёт, и обещать его раскадровщику нельзя.
+            shot = [(k, r) for k, r in zip(keys, rows) if r.path]
+            cast = cast_from_draft(photo_keys=[k for k, _ in shot],
+                                   heroes=draft.heroes, guests=draft.guests,
+                                   rows=[r for _, r in shot])
 
         if not photos:
             # Достижимо на повторе уже убранной задачи: пути обнулены, а
@@ -382,10 +439,15 @@ async def run_clip_job(job_id: str, draft_id: str, *,
         song_s = _probe_duration(track) if track else 0.0
         want_scenes = scenes_for_song(song_s)
         logger.info("clip: песня {:.1f} с → {} сцен", song_s, want_scenes)
+        # `cast` несёт имена, пол и привычки — без них раскадровщик
+        # раздаёт действия наугад: прод-ревью 2026-09-14, кофе Максима
+        # достался Ане. Имена доезжали только до промпта СЦЕНЫ, а действия
+        # раздаёт раскадровка.
         storyboard = await build_clip_storyboard(
             lyrics, event=event, title=title, guests=guests,
             has_together="together" in photos, router=default_router,
-            scenes=want_scenes, has_hero=has_hero, places=places, mood=mood)
+            scenes=want_scenes, has_hero=has_hero, places=places, mood=mood,
+            cast=cast)
         if debug_scenes:
             # Режем ПОСЛЕ раскадровки, а не просьбой к LLM: и модель, и
             # фолбэк всё равно выдают 6-8 сцен, а отладочный прогон обязан

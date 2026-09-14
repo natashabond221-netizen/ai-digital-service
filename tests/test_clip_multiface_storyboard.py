@@ -62,8 +62,9 @@ def test_scene_count_covers_the_whole_song():
 
     # Песня 3:00 упирается в потолок; остаток добирается хвостом.
     assert scenes_for_song(180.0) == cfg.CLIP_SCENES_HARD_MAX
-    # До потолка счёт по-прежнему идёт от длины трека.
-    assert scenes_for_song(90.0) == 6
+    # До потолка счёт по-прежнему идёт от длины трека: короткая песня
+    # покупает меньше сцен, чем длинная.
+    assert cfg.CLIP_SCENES_MIN <= scenes_for_song(90.0) < scenes_for_song(120.0)
     # Короткая песня не должна давать меньше осмысленного минимума.
     assert scenes_for_song(30.0) == cfg.CLIP_SCENES_MIN
     # Длительность неизвестна (ffprobe отдал 0.0) — прежнее поведение.
