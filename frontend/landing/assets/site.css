@@ -606,3 +606,75 @@ a { color: inherit; }
 @media (prefers-reduced-transparency: reduce) {
   .quote, .plan--lead { background: var(--surface); backdrop-filter: none; }
 }
+
+/* ─── Плеер ──────────────────────────────────────────────────────── */
+/* Свой плеер вместо системного: спектр рисуется по настоящим частотам
+   песни. Доступность держим руками — кнопка, роль slider на дорожке,
+   управление с клавиатуры, честные aria-подписи. */
+.player {
+  margin-top: 32px;
+  padding: 18px 20px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.player__play {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--violet-btn);
+  color: #fff;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background-color 160ms var(--ease), transform 120ms var(--ease);
+}
+
+.player__play:hover { background: #7d48d6; }
+.player__play:active { transform: translateY(1px); }
+.player__play svg { width: 26px; height: 26px; fill: currentColor; }
+
+.player__body { flex: 1; min-width: 0; }
+
+.player__top {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 0.9375rem;
+  margin-bottom: 8px;
+}
+
+.player__title { color: var(--ink-2); }
+.player__time { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+.player__wave {
+  display: block;
+  width: 100%;
+  height: 60px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.player__wave:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+}
+
+/* Показывается, только если браузер не осилил звук. */
+.player__fallback { display: none; font-size: 0.9375rem; color: var(--ink-3); }
+.player--dead { display: block; }
+.player--dead .player__play,
+.player--dead .player__body { display: none; }
+.player--dead .player__fallback { display: block; }
+
+@media (max-width: 520px) {
+  .player { gap: 14px; padding: 16px; }
+  .player__play { width: 48px; height: 48px; }
+  .player__wave { height: 48px; }
+}
