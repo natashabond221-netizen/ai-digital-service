@@ -21,7 +21,11 @@
 </header>
 
 <main>
-  <section class="hero">
+  <!-- Искры живут ТОЛЬКО в первом экране и финале: мерцающий фон по всей
+       странице утомляет за минуту и читается как дешёвый шаблон. -->
+  <canvas class="sparkle" data-sparkle aria-hidden="true"></canvas>
+
+  <section class="hero" data-spark-zone>
     <div class="container hero__inner">
 
       <div class="hero__copy">
@@ -360,7 +364,7 @@
   </section>
 
   <!-- ─── Финал ────────────────────────────────────────────────── -->
-  <section class="final">
+  <section class="final" data-spark-zone>
     <div class="container final__inner">
       <h2 class="reveal">Подарок, который<br>нельзя купить дважды</h2>
       <p class="reveal">
@@ -588,6 +592,133 @@
   window.addEventListener('resize', function () { fit(); if (audio.paused) draw(); });
   fit();
   draw();
+})();
+</script>
+
+<script>
+// Праздничные искры. Родятся только в зонах [data-spark-zone] — первый
+// экран и финал. Расходятся от курсора, поэтому страница чувствуется
+// живой, а не «мерцает сама по себе».
+(function () {
+  var canvas = document.querySelector('[data-sparkle]');
+  if (!canvas) return;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+  var ctx = canvas.getContext('2d');
+  var zones = [].slice.call(document.querySelectorAll('[data-spark-zone]'));
+  if (!zones.length) return;
+
+  var MAX = 60;            // праздник, но не метель
+  var GOLD = [232, 183, 138];
+  var parts = [];
+  var mouse = { x: -999, y: -999 };
+  var raf = null, visible = true;
+
+  function fit() {
+    var r = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(innerWidth * r);
+    canvas.height = Math.round(innerHeight * r);
+    ctx.setTransform(r, 0, 0, r, 0, 0);
+  }
+
+  // Видимые на экране куски зон — искры не тратятся за кадром.
+  function bands() {
+    var out = [];
+    for (var i = 0; i < zones.length; i++) {
+      var b = zones[i].getBoundingClientRect();
+      var top = Math.max(0, b.top), bot = Math.min(innerHeight, b.bottom);
+      if (bot - top > 40) out.push({ top: top, bot: bot });
+    }
+    return out;
+  }
+
+  function spawn(band) {
+    return {
+      x: Math.random() * innerWidth,
+      y: band.top + Math.random() * (band.bot - band.top),
+      r: 0.8 + Math.random() * 2.1,
+      vx: (Math.random() - 0.5) * 0.09,
+      vy: -(0.05 + Math.random() * 0.16),   // медленное всплытие
+      ph: Math.random() * Math.PI * 2,      // фаза мерцания
+      sp: 0.006 + Math.random() * 0.012,
+      life: 0
+    };
+  }
+
+  function step() {
+    var bs = bands();
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+
+    if (!bs.length) { parts.length = 0; raf = requestAnimationFrame(step); return; }
+
+    while (parts.length < MAX) parts.push(spawn(bs[(Math.random() * bs.length) | 0]));
+
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+
+      // Расходятся от курсора — мягко, без рывка.
+      var dx = p.x - mouse.x, dy = p.y - mouse.y;
+      var d2 = dx * dx + dy * dy;
+      if (d2 < 19600) {
+        var f = (1 - Math.sqrt(d2) / 140) * 0.5;
+        p.vx += (dx / (Math.sqrt(d2) || 1)) * f;
+        p.vy += (dy / (Math.sqrt(d2) || 1)) * f;
+      }
+
+      p.vx *= 0.975; p.vy = p.vy * 0.975 - 0.0016;
+      p.x += p.vx; p.y += p.vy;
+      p.ph += p.sp;
+      p.life += 0.0022;
+
+      var inBand = false;
+      for (var j = 0; j < bs.length; j++) {
+        if (p.y > bs[j].top - 60 && p.y < bs[j].bot + 60) { inBand = true; break; }
+      }
+      if (!inBand || p.x < -40 || p.x > innerWidth + 40 || p.life > 1) {
+        parts[i] = spawn(bs[(Math.random() * bs.length) | 0]);
+        continue;
+      }
+
+      // Мерцание: синус по фазе, плюс затухание к концу жизни.
+      var tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(p.ph));
+      var fade = p.life < 0.12 ? p.life / 0.12 : (1 - p.life) / 0.88;
+      var a = tw * Math.max(0, Math.min(1, fade)) * 0.95;
+
+      ctx.globalAlpha = a;
+      ctx.fillStyle = 'rgb(' + GOLD[0] + ',' + GOLD[1] + ',' + GOLD[2] + ')';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Тонкий крестик у крупных искр — чтобы читались звёздочками.
+      if (p.r > 1.25) {
+        ctx.globalAlpha = a * 0.5;
+        ctx.strokeStyle = 'rgb(' + GOLD[0] + ',' + GOLD[1] + ',' + GOLD[2] + ')';
+        ctx.lineWidth = 0.6;
+        ctx.beginPath();
+        ctx.moveTo(p.x - p.r * 2.6, p.y); ctx.lineTo(p.x + p.r * 2.6, p.y);
+        ctx.moveTo(p.x, p.y - p.r * 2.6); ctx.lineTo(p.x, p.y + p.r * 2.6);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+    raf = requestAnimationFrame(step);
+  }
+
+  addEventListener('pointermove', function (e) { mouse.x = e.clientX; mouse.y = e.clientY; },
+                   { passive: true });
+  addEventListener('pointerleave', function () { mouse.x = mouse.y = -999; });
+  addEventListener('resize', fit);
+
+  // На скрытой вкладке цикл останавливается — не жжём батарею.
+  document.addEventListener('visibilitychange', function () {
+    visible = !document.hidden;
+    if (visible && !raf) raf = requestAnimationFrame(step);
+    if (!visible && raf) { cancelAnimationFrame(raf); raf = null; }
+  });
+
+  fit();
+  raf = requestAnimationFrame(step);
 })();
 </script>
 
