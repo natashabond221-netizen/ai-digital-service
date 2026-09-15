@@ -935,6 +935,9 @@ class SongDraft(Base):
     suno_task_id: Mapped[str | None] = mapped_column(String(64))
     suno_audio_id: Mapped[str | None] = mapped_column(String(64))
     title: Mapped[str | None] = mapped_column(String(80))       # название песни (LLM/фолбэк)
+    # Обложка релиза для дистрибуции. В БД, а не только на диске: она стоит
+    # кредитов, и человек, закрывший вкладку, иначе заказал бы вторую.
+    cover_path: Mapped[str | None] = mapped_column(Text)
     vocal_gender: Mapped[str | None] = mapped_column(String(8)) # m/f/mixed
     vocal_timbre: Mapped[str | None] = mapped_column(String(16))# normal/deep/raspy/smooth
     mood: Mapped[str | None] = mapped_column(Text)              # ветка «души»: настроение
