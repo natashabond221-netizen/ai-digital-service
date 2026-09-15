@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход — Studio Digital</title>
+<meta name="description" content="Вход в Studio Digital: песня и клип в подарок.">
+
+<!-- Страница входа не должна индексироваться: в поиске ей делать нечего,
+     а дубли служебных страниц размывают выдачу лендинга. -->
+<meta name="robots" content="noindex, nofollow">
+
+<link rel="preload" href="assets/fonts/PlayfairDisplay-500-cyrillic.woff2"
+      as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/Manrope-400-cyrillic.woff2"
+      as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/fonts.css">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body class="auth">
+
+<header class="header">
+  <div class="container header__inner">
+    <a class="logo" href="/">Studio&nbsp;<b>Digital</b></a>
+  </div>
+</header>
+
+<div class="auth__glow" aria-hidden="true"></div>
+
+<main class="auth__main">
+  <div class="card-3d" data-tilt>
+    <div class="auth-card">
+      <div class="auth-card__inner">
+        <h1>С возвращением</h1>
+        <p class="auth-card__lead">
+          Войдите, чтобы продолжить работу над подарком.
+        </p>
+
+        <!-- Метод POST и никаких данных в адресной строке: из query-строки
+             пароль утекает в логи nginx, историю браузера и реферер. -->
+        <form method="post" action="/auth/login" novalidate>
+          <div class="field">
+            <label for="email">Почта</label>
+            <input type="email" id="email" name="email"
+                   autocomplete="email" required
+                   placeholder="you@example.com">
+          </div>
+
+          <div class="field">
+            <label for="password">Пароль</label>
+            <input type="password" id="password" name="password"
+                   autocomplete="current-password" required
+                   placeholder="••••••••">
+          </div>
+
+          <button class="btn btn--primary" type="submit">Войти</button>
+        </form>
+
+        <p class="auth-card__foot">
+          Впервые здесь? <a href="signup.html">Создать аккаунт</a>
+        </p>
+      </div>
+    </div>
+  </div>
+</main>
+
+<p class="auth__note">
+  Нажимая «Войти», вы соглашаетесь с условиями сервиса.
+</p>
+
+<footer class="footer">
+  <div class="container footer__inner">
+    <span>Studio Digital</span>
+    <span>AI Digital Service</span>
+  </div>
+</footer>
+
+<script>
+// Наклон карточки за курсором и блик с той стороны, откуда падает свет.
+// Трогаем только transform и CSS-переменные — эти свойства браузер считает
+// на видеокарте, без пересчёта вёрстки, поэтому анимация не роняет FPS.
+(function () {
+  var wrap = document.querySelector('[data-tilt]');
+  if (!wrap) return;
+
+  var card = wrap.querySelector('.auth-card');
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var coarse = matchMedia('(pointer: coarse)').matches;
+
+  // На телефоне наклона нет: курсора нет, а палец закрывает карточку.
+  if (reduce || coarse) return;
+
+  var MAX = 6;          // градусы. Больше — и карточка «падает», читать неудобно.
+  var raf = null;
+  var next = null;
+
+  function apply() {
+    raf = null;
+    if (!next) return;
+    var r = wrap.getBoundingClientRect();
+    var px = (next.x - r.left) / r.width;    // 0..1 по горизонтали
+    var py = (next.y - r.top) / r.height;
+
+    card.style.transform =
+      'rotateY(' + ((px - 0.5) * MAX * 2).toFixed(2) + 'deg) ' +
+      'rotateX(' + ((0.5 - py) * MAX * 2).toFixed(2) + 'deg)';
+
+    card.style.setProperty('--mx', (px * 100).toFixed(1) + '%');
+    card.style.setProperty('--my', (py * 100).toFixed(1) + '%');
+  }
+
+  // Считаем в кадре отрисовки, а не на каждое движение мыши: событий
+  // приходит кратно больше, чем экран успевает показать.
+  wrap.addEventListener('pointermove', function (e) {
+    next = { x: e.clientX, y: e.clientY };
+    if (!raf) raf = requestAnimationFrame(apply);
+  }, { passive: true });
+
+  wrap.addEventListener('pointerleave', function () {
+    next = null;
+    if (raf) { cancelAnimationFrame(raf); raf = null; }
+    card.style.transform = '';
+    card.style.removeProperty('--mx');
+    card.style.removeProperty('--my');
+  });
+})();
+</script>
+
+</body>
+</html>

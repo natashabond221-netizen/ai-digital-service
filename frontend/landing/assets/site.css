@@ -794,3 +794,192 @@ a { color: inherit; }
 }
 .player--hero .player__play { width: 48px; height: 48px; }
 .player--hero .player__wave { height: 46px; }
+
+/* ═══ Страница входа ═══════════════════════════════════════════════
+   Референс Михаила: стеклянная карточка, светящаяся кромка, эффект при
+   наведении. Кромка — градиент ПО КОНТУРУ (§6 системы), а не заливка:
+   заливка градиентом на кнопке запрещена (§4) как метка ИИ. Свет один
+   на всю страницу — сверху слева. */
+
+.auth {
+  min-height: 100vh;
+  min-height: 100dvh;   /* dvh: на мобильном 100vh уезжает под адресную строку */
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+.auth__main {
+  display: grid;
+  place-items: center;
+  padding: 40px var(--pad) 64px;
+}
+
+/* Зарево за карточкой. Не фиолетовая заливка экрана (запрещена) —
+   пятно света на угольном фоне, от которого светится кромка стекла. */
+.auth__glow {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(closest-side, rgba(139, 92, 246, 0.18), transparent 70%)
+      50% 38% / 900px 620px no-repeat,
+    radial-gradient(closest-side, rgba(79, 168, 245, 0.10), transparent 70%)
+      18% 12% / 620px 520px no-repeat;
+}
+
+/* ─── Карточка ─────────────────────────────────────────────────── */
+
+.card-3d {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 440px;
+  /* Перспектива на обёртке, а не на самой панели: иначе наклон
+     считается от центра каждого элемента и карточка ломается. */
+  perspective: 1000px;
+}
+
+.auth-card {
+  position: relative;
+  padding: 40px 36px 32px;
+  border-radius: var(--radius);
+  background: rgba(26, 29, 35, 0.72);
+  border: 1px solid var(--glass-edge);
+  border-top-color: var(--glass-line);
+  backdrop-filter: blur(16px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 24px 60px rgba(0, 0, 0, 0.55);
+  transform-style: preserve-3d;
+  transition: transform 260ms var(--ease), box-shadow 260ms var(--ease);
+  will-change: transform;
+}
+
+/* Неоновая кромка (§6). Градиент по контуру через маску: рисуем рамку
+   толщиной 1px и вырезаем середину, ореола вокруг элемента нет. */
+.auth-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(140deg,
+    var(--cyan), transparent 42%, transparent 58%, var(--violet));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0.55;
+  transition: opacity 260ms var(--ease);
+}
+
+/* Блик — стекло ловит свет оттуда, где курсор. Позиция приходит из JS
+   переменными --mx/--my; без скрипта блик просто не виден. */
+.auth-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 0%),
+                              rgba(255, 255, 255, 0.10), transparent 60%);
+  opacity: 0;
+  transition: opacity 260ms var(--ease);
+  pointer-events: none;
+}
+
+.card-3d:hover .auth-card::after { opacity: 1; }
+.card-3d:hover .auth-card::before { opacity: 0.9; }
+
+/* ─── Содержимое ───────────────────────────────────────────────── */
+
+/* Содержимое приподнято над стеклом: без translateZ текст при наклоне
+     едет вместе с панелью и выглядит наклейкой, а не глубиной. */
+.auth-card__inner { transform: translateZ(28px); }
+
+.auth-card h1 {
+  margin: 0 0 8px;
+  font-size: clamp(1.625rem, 4vw, 2rem);
+  line-height: 1.2;
+}
+
+.auth-card__lead {
+  margin: 0 0 28px;
+  color: var(--ink-2);
+  font-size: 0.9375rem;
+}
+
+.field { margin-bottom: 18px; }
+
+.field label {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+.field input {
+  width: 100%;
+  min-height: 48px;
+  padding: 13px 16px;
+  border-radius: var(--radius-sm);
+  background: rgba(12, 13, 16, 0.55);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font: inherit;
+  transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+
+.field input::placeholder { color: var(--ink-3); }
+
+/* Фокус виден и мышью, и с клавиатуры. Тонкая рамка вместо ореола:
+   свечение принадлежит стеклу, не полю ввода. */
+.field input:focus {
+  outline: none;
+  border-color: var(--violet);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18);
+}
+
+.field input:focus-visible { outline: 2px solid transparent; }
+
+.auth-card .btn { width: 100%; margin-top: 6px; }
+
+.auth-card__foot {
+  margin: 22px 0 0;
+  text-align: center;
+  font-size: 0.9375rem;
+  color: var(--ink-2);
+}
+
+.auth-card__foot a { color: var(--ink); text-underline-offset: 4px; }
+
+.auth__note {
+  position: relative;
+  z-index: 1;
+  max-width: 440px;
+  margin: 20px auto 0;
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--ink-3);
+}
+
+/* ─── Уступки среде ────────────────────────────────────────────── */
+
+/* Прозрачность роняет контраст текста (мы уже ловили 1.1:1 на панелях
+   лендинга): при запрете прозрачности — сплошная поверхность. */
+@media (prefers-reduced-transparency: reduce) {
+  .auth-card { background: var(--surface); backdrop-filter: none; }
+  .auth__glow { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-card { transition: none; }
+  .auth-card__inner { transform: none; }
+}
+
+@media (max-width: 480px) {
+  .auth-card { padding: 32px 22px 26px; }
+  /* Наклон на телефоне не нужен — курсора нет, а палец закрывает карточку. */
+  .card-3d { perspective: none; }
+}
