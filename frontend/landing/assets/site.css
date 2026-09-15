@@ -778,7 +778,19 @@ a { color: inherit; }
 
 .showcase__dots + .player { margin-top: 8px; }
 
-/* Плеер под телефоном — компактнее секционного. */
-.player--hero { margin-top: 16px; padding: 14px 16px; gap: 14px; }
+/* Плеер под телефоном — компактнее секционного. На мобильном выходит
+   за ширину рамки: внутри неё имя и время обрезались. */
+.player--hero {
+  margin-top: 16px;
+  padding: 14px 16px;
+  gap: 14px;
+  width: 100vw;
+  max-width: calc(100vw - var(--pad) * 2);
+  margin-inline: calc(50% - 50vw + var(--pad));
+}
+
+@media (min-width: 900px) {
+  .player--hero { width: auto; max-width: none; margin-inline: 0; }
+}
 .player--hero .player__play { width: 48px; height: 48px; }
 .player--hero .player__wave { height: 46px; }
