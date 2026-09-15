@@ -712,9 +712,12 @@
   var zones = [].slice.call(document.querySelectorAll('[data-spark-zone]'));
   if (!zones.length) return;
 
-  var MAX = 60;            // праздник, но не метель
+  // Золотой дождь на нитях — по референсу Михаила: вертикальные
+  // светящиеся струны, по ним скользят искры, у горизонта тёплое зарево.
   var GOLD = [232, 183, 138];
-  var parts = [];
+  var THREADS = 42;        // нитей на экран
+  var PER = 4;             // искр на нити
+  var threads = [];
   var mouse = { x: -999, y: -999 };
   var raf = null, visible = true;
 
@@ -723,86 +726,110 @@
     canvas.width = Math.round(innerWidth * r);
     canvas.height = Math.round(innerHeight * r);
     ctx.setTransform(r, 0, 0, r, 0, 0);
+    build();
   }
 
-  // Видимые на экране куски зон — искры не тратятся за кадром.
+  // Видимые куски зон — считаем и рисуем только их.
   function bands() {
     var out = [];
     for (var i = 0; i < zones.length; i++) {
       var b = zones[i].getBoundingClientRect();
       var top = Math.max(0, b.top), bot = Math.min(innerHeight, b.bottom);
-      if (bot - top > 40) out.push({ top: top, bot: bot });
+      if (bot - top > 60) out.push({ top: top, bot: bot });
     }
     return out;
   }
 
-  function spawn(band) {
-    return {
-      x: Math.random() * innerWidth,
-      y: band.top + Math.random() * (band.bot - band.top),
-      r: 0.8 + Math.random() * 2.1,
-      vx: (Math.random() - 0.5) * 0.09,
-      vy: -(0.05 + Math.random() * 0.16),   // медленное всплытие
-      ph: Math.random() * Math.PI * 2,      // фаза мерцания
-      sp: 0.006 + Math.random() * 0.012,
-      life: 0
-    };
+  function build() {
+    threads = [];
+    for (var i = 0; i < THREADS; i++) {
+      var sparks = [];
+      for (var j = 0; j < PER; j++) {
+        sparks.push({
+          t: Math.random(),                        // положение вдоль нити
+          v: 0.0009 + Math.random() * 0.0022,      // скорость скольжения
+          r: 0.9 + Math.random() * 1.5,
+          ph: Math.random() * Math.PI * 2
+        });
+      }
+      threads.push({
+        // Нити стоят неравномерно: ровная сетка читается как забор.
+        x: (i + 0.5) / THREADS + (Math.random() - 0.5) * 0.028,
+        w: 0.5 + Math.random() * 0.7,
+        a: 0.10 + Math.random() * 0.20,            // яркость самой нити
+        sparks: sparks
+      });
+    }
   }
 
   function step() {
     var bs = bands();
     ctx.clearRect(0, 0, innerWidth, innerHeight);
+    if (!bs.length) { raf = requestAnimationFrame(step); return; }
 
-    if (!bs.length) { parts.length = 0; raf = requestAnimationFrame(step); return; }
+    for (var b = 0; b < bs.length; b++) {
+      var top = bs[b].top, bot = bs[b].bot, H = bot - top;
 
-    while (parts.length < MAX) parts.push(spawn(bs[(Math.random() * bs.length) | 0]));
+      // Зарево у нижней кромки зоны — «горизонт» из референса.
+      var glow = ctx.createLinearGradient(0, bot - H * 0.42, 0, bot);
+      glow.addColorStop(0, 'rgba(232,183,138,0)');
+      glow.addColorStop(1, 'rgba(232,183,138,0.16)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, bot - H * 0.42, innerWidth, H * 0.42);
 
-    for (var i = parts.length - 1; i >= 0; i--) {
-      var p = parts[i];
+      for (var i = 0; i < threads.length; i++) {
+        var th = threads[i];
+        var x = th.x * innerWidth;
 
-      // Расходятся от курсора — мягко, без рывка.
-      var dx = p.x - mouse.x, dy = p.y - mouse.y;
-      var d2 = dx * dx + dy * dy;
-      if (d2 < 19600) {
-        var f = (1 - Math.sqrt(d2) / 140) * 0.5;
-        p.vx += (dx / (Math.sqrt(d2) || 1)) * f;
-        p.vy += (dy / (Math.sqrt(d2) || 1)) * f;
-      }
+        // Нити расходятся от курсора — эффект «раздвинутой занавеси».
+        var dxm = x - mouse.x;
+        if (mouse.y > top - 80 && mouse.y < bot + 80 && Math.abs(dxm) < 190) {
+          x += (dxm / (Math.abs(dxm) || 1)) * (1 - Math.abs(dxm) / 190) * 26;
+        }
 
-      p.vx *= 0.975; p.vy = p.vy * 0.975 - 0.0016;
-      p.x += p.vx; p.y += p.vy;
-      p.ph += p.sp;
-      p.life += 0.0022;
-
-      var inBand = false;
-      for (var j = 0; j < bs.length; j++) {
-        if (p.y > bs[j].top - 60 && p.y < bs[j].bot + 60) { inBand = true; break; }
-      }
-      if (!inBand || p.x < -40 || p.x > innerWidth + 40 || p.life > 1) {
-        parts[i] = spawn(bs[(Math.random() * bs.length) | 0]);
-        continue;
-      }
-
-      // Мерцание: синус по фазе, плюс затухание к концу жизни.
-      var tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(p.ph));
-      var fade = p.life < 0.12 ? p.life / 0.12 : (1 - p.life) / 0.88;
-      var a = tw * Math.max(0, Math.min(1, fade)) * 0.95;
-
-      ctx.globalAlpha = a;
-      ctx.fillStyle = 'rgb(' + GOLD[0] + ',' + GOLD[1] + ',' + GOLD[2] + ')';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Тонкий крестик у крупных искр — чтобы читались звёздочками.
-      if (p.r > 1.25) {
-        ctx.globalAlpha = a * 0.5;
-        ctx.strokeStyle = 'rgb(' + GOLD[0] + ',' + GOLD[1] + ',' + GOLD[2] + ')';
-        ctx.lineWidth = 0.6;
+        // Сама нить: сверху гаснет, к низу разгорается.
+        var g = ctx.createLinearGradient(0, top, 0, bot);
+        g.addColorStop(0, 'rgba(232,183,138,0)');
+        g.addColorStop(0.45, 'rgba(232,183,138,' + th.a.toFixed(3) + ')');
+        g.addColorStop(1, 'rgba(232,183,138,' + (th.a * 0.35).toFixed(3) + ')');
+        ctx.strokeStyle = g;
+        ctx.lineWidth = th.w;
         ctx.beginPath();
-        ctx.moveTo(p.x - p.r * 2.6, p.y); ctx.lineTo(p.x + p.r * 2.6, p.y);
-        ctx.moveTo(p.x, p.y - p.r * 2.6); ctx.lineTo(p.x, p.y + p.r * 2.6);
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, bot);
         ctx.stroke();
+
+        // Искры скользят по нити вниз.
+        for (var j = 0; j < th.sparks.length; j++) {
+          var s = th.sparks[j];
+          if (b === 0) {                    // двигаем один раз за кадр
+            s.t += s.v;
+            s.ph += 0.03;
+            if (s.t > 1) { s.t = 0; s.r = 0.9 + Math.random() * 1.5; }
+          }
+          var y = top + s.t * H;
+          var tw = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(s.ph));
+          // Гаснут у краёв зоны, чтобы не обрубались на границе.
+          var edge = Math.min(1, Math.min(s.t, 1 - s.t) / 0.14);
+          var a = tw * edge * 0.95;
+          if (a <= 0.01) continue;
+
+          ctx.globalAlpha = a;
+          ctx.fillStyle = 'rgb(' + GOLD[0] + ',' + GOLD[1] + ',' + GOLD[2] + ')';
+          ctx.beginPath();
+          ctx.arc(x, y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Короткий шлейф вдоль нити — видно, что искра падает.
+          ctx.globalAlpha = a * 0.28;
+          ctx.strokeStyle = 'rgb(' + GOLD[0] + ',' + GOLD[1] + ',' + GOLD[2] + ')';
+          ctx.lineWidth = s.r * 0.85;
+          ctx.beginPath();
+          ctx.moveTo(x, y - s.r * 7);
+          ctx.lineTo(x, y);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
       }
     }
     ctx.globalAlpha = 1;
