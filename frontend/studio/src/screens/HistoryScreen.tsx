@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import * as studioApi from "@/api/studio";
+import { CoverMaker } from "@/components/CoverMaker";
 import { Button } from "@/components/ui/button";
 import { getHistory } from "@/lib/history";
 
@@ -97,6 +98,11 @@ export default function HistoryScreen() {
             <a href={`/song/${c.draft_id}?clip=1`} className="block mt-2">
               <Button className="w-full">🎬 Сделать клип</Button>
             </a>
+          )}
+          {/* Обложка — последний шаг перед выкладкой на площадки, поэтому
+              живёт рядом с готовым треком, а не на экране мастера. */}
+          {c.track_path && (
+            <CoverMaker draftId={c.draft_id} songTitle={c.title} />
           )}
         </div>
       ))}

@@ -236,3 +236,29 @@ export function mediaUrl(trackPath: string | null): string {
   const i = trackPath.indexOf("/media/");
   return i >= 0 ? trackPath.slice(i) : "";
 }
+
+/** Готовая обложка релиза: путь, ФАКТИЧЕСКИЙ размер и списанная цена.
+ *
+ * Размер приходит с сервера, а не задаётся тут константой: апскейл до
+ * «красивых» 3000 правила площадок запрещают и ловят по мылу, поэтому
+ * человеку показывается ровно то, что нарисовала модель. */
+export interface Cover {
+  cover_path: string;
+  width: number;
+  height: number;
+  cost_credits: number;
+}
+
+/** Цена обложки в кредитах — показывается ДО траты. */
+export const COVER_COST_CREDITS = 4;
+
+/** Заказывает обложку к готовой песне.
+ *
+ * Название и артист необязательны: правила площадок текста не требуют, и
+ * по умолчанию обложка выходит чистой. Если их передали — буквы рисует
+ * сервер шрифтом, а не модель (кириллица у моделей выходит кривой). */
+export function makeCover(draftId: string, opts: { title?: string; artist?: string } = {}) {
+  return post<Cover>(`/studio/song/${draftId}/cover`, {
+    title: opts.title ?? "", artist: opts.artist ?? "",
+  });
+}

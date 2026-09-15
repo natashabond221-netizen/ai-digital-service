@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import subprocess
 import uuid
 from datetime import datetime
@@ -10,10 +11,13 @@ from pathlib import Path
 
 from typing import Annotated, Literal
 
+import httpx
+
 from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
                      UploadFile)
 from fastapi.responses import StreamingResponse
 from loguru import logger
+from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,6 +27,7 @@ from backend.agents.content.factory.song_agent import (
     fallback_title, song_lyrics_node)
 from backend.agents.content.factory.photo_portrait import describe_person
 from backend.agents.content.factory.song_job import create_song_job, run_song_job
+from backend.agents.content.factory import song_cover
 from backend.agents.content.factory.stt_client import transcribe
 from backend.core import clip_signing
 from backend.core.image_validation import (EXT_BY_FORMAT, PhotoRejected,
@@ -30,6 +35,7 @@ from backend.core.image_validation import (EXT_BY_FORMAT, PhotoRejected,
 from backend.core.llm_router import LLMChainExhaustedError, router as default_router
 from backend.db import session as _session_module
 from backend.db.models import SongDraft, SongJob
+from backend.services.kie_client import KieClient
 
 router = APIRouter(prefix="/studio", tags=["studio"])
 
@@ -38,6 +44,9 @@ router = APIRouter(prefix="/studio", tags=["studio"])
 # героя ещё до того, как черновик песни вообще создан. Уборка своя, по
 # возрасту (`sanate_song_photos`).
 SONG_PHOTO_DIR = cfg.MEDIA_DIR / "song_photo"
+# Обложки релизов. Рядом с треками под /media-mount: обложка не содержит ПДн
+# (лиц на ней нет по решению задания), и отдаётся она так же, как трек.
+COVER_DIR = cfg.MEDIA_DIR / "song_cover"
 
 
 def get_db() -> Session:
@@ -468,3 +477,101 @@ async def photo_portrait(body: PortraitIn) -> PortraitOut:
     return PortraitOut(bio=await describe_person(str(resolved),
                                                  router=default_router,
                                                  mood=body.mood))
+
+
+class CoverIn(BaseModel):
+    """Заказ обложки: нужен ли текст и какой именно.
+
+    Текст необязателен и по умолчанию выключен: правила площадок его не
+    требуют, а чистая картинка проходит всегда. Если человек его заказал —
+    буквы рисует Pillow, а не модель (кириллица у генеративных моделей
+    выходит кривой, и релиз отклонят).
+    """
+
+    # Правила допускают на обложке ТОЛЬКО название релиза и имя артиста,
+    # слово в слово. Длину режем по полю названия в БД.
+    title: str = Field(default="", max_length=80)
+    artist: str = Field(default="", max_length=80)
+
+
+class CoverOut(BaseModel):
+    """Готовая обложка: путь, фактический размер и цена прогона."""
+
+    cover_path: str
+    width: int
+    height: int
+    cost_credits: int
+
+
+@router.post("/song/{draft_id}/cover", response_model=CoverOut)
+async def make_cover(draft_id: str, body: CoverIn,
+                     db: Session = Depends(get_db)) -> CoverOut:
+    """Рисует обложку релиза для дистрибуции по готовой песне.
+
+    Обложка нужна дистрибьютору (Яндекс.Музыка, ВК, МТС), и без неё
+    человек с готовой песней упирается в стену на последнем шаге.
+
+    Генерация платная (`song_cover.COVER_COST_CREDITS`), поэтому результат
+    пишется в БД: повторный заказ на той же песне ОТДАЁТ УЖЕ ОПЛАЧЕННУЮ
+    обложку, а не покупает вторую. Перерисовать — только явным `force`,
+    которого здесь намеренно нет: он заводится тогда, когда человек этого
+    попросит, а не «на всякий случай».
+
+    Args:
+        draft_id: UUID черновика песни.
+        body: нужен ли текст на обложке и какой.
+        db: сессия БД (FastAPI-зависимость).
+
+    Returns:
+        Путь к JPG, его фактические габариты и списанную цену.
+
+    Raises:
+        HTTPException: 404 — черновика нет; 409 — песня ещё не готова;
+            502 — модель не ответила.
+    """
+    try:
+        did = uuid.UUID(draft_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Черновик не найден")
+    draft = db.get(SongDraft, did)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Черновик не найден")
+    # Обложка делается к ГОТОВОЙ песне: заказывать её к черновику без
+    # трека незачем, а деньги спишутся настоящие.
+    if not draft.track_path:
+        raise HTTPException(status_code=409,
+                            detail="Песня ещё не готова — обложку делаем к готовой")
+    if draft.cover_path and Path(draft.cover_path).is_file():
+        with Image.open(draft.cover_path) as img:
+            w, h = img.size
+        return CoverOut(cover_path=draft.cover_path, width=w, height=h,
+                        cost_credits=0)
+
+    prompt = song_cover.build_cover_prompt(
+        event=draft.event or "", mood=draft.mood or "",
+        genre=draft.genre or "", theme=draft.theme or draft.about or "")
+    client = KieClient(base_url=cfg.KIE_BASE_URL,
+                       api_key=os.environ["KIE_API_KEY"])
+    try:
+        url, _ = await client.create_and_wait(
+            model=song_cover.COVER_MODEL,
+            input={"prompt": prompt, **song_cover.COVER_INPUT_EXTRA},
+            max_wait=cfg.REF_MAX_WAIT, poll_interval=cfg.REF_POLL)
+        async with httpx.AsyncClient(
+                timeout=120, headers={"User-Agent": cfg.DOWNLOAD_UA}) as http:
+            resp = await http.get(url)
+            resp.raise_for_status()
+            raw = resp.content
+    except Exception as exc:  # noqa: BLE001 — сторонний сбой не роняет сервис
+        logger.warning("обложка: генерация не удалась — {}", exc)
+        raise HTTPException(status_code=502,
+                            detail="Обложка не нарисовалась — попробуйте ещё раз")
+
+    dest = COVER_DIR / f"{did.hex}.jpg"
+    w, h = song_cover.postprocess_cover(raw, str(dest), title=body.title,
+                                        artist=body.artist)
+    draft.cover_path = str(dest)
+    db.commit()
+    logger.info("обложка песни {}: {}×{} → {}", did, w, h, dest)
+    return CoverOut(cover_path=str(dest), width=w, height=h,
+                    cost_credits=song_cover.COVER_COST_CREDITS)
