@@ -53,22 +53,83 @@
         </p>
       </div>
 
-      <div class="showcase rise rise--3">
+      <!-- Карусель работ: клип и песня переключаются ВМЕСТЕ. Всё
+           настоящее — собрано нашим Studio, не мокапы. По мере
+           появления клиентов сюда добавляются новые работы. -->
+      <div class="showcase rise rise--3" data-works>
         <div class="showcase__frame">
           <div class="showcase__screen">
-            <!-- Настоящий фрагмент клипа, собранного нашим Studio
-                 (прогон 14.09.2026), сцена с финальным припевом.
-                 Не мокап и не рисованный интерфейс:
-                 на первом экране показываем сам продукт. -->
-            <video src="assets/hero-clip.mp4"
+            <video class="work-video is-on"
+                   data-work="0"
+                   src="assets/hero-clip.mp4"
                    poster="assets/hero-poster.webp"
                    width="540" height="960"
-                   autoplay muted loop playsinline
-                   preload="metadata"
-                   aria-label="Фрагмент клипа, собранного в Studio Digital"></video>
+                   autoplay muted loop playsinline preload="metadata"
+                   aria-label="Фрагмент клипа для Ани и Максима"></video>
+            <video class="work-video"
+                   data-work="1"
+                   src="assets/hero-clip-ruslan.mp4"
+                   poster="assets/hero-poster-ruslan.webp"
+                   width="540" height="960"
+                   muted loop playsinline preload="none"
+                   aria-label="Фрагмент клипа для Руслана"></video>
           </div>
+
+          <button class="showcase__nav showcase__nav--prev" type="button"
+                  aria-label="Предыдущая работа">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"
+              fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="showcase__nav showcase__nav--next" type="button"
+                  aria-label="Следующая работа">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"
+              fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </div>
-        <p class="showcase__caption">Клип для Ани и Максима, 2:34</p>
+
+        <p class="showcase__caption" data-work-caption>Клип для Ани и Максима, 2:34</p>
+
+        <div class="showcase__dots" role="tablist" aria-label="Работы">
+          <button class="dot is-on" type="button" role="tab"
+                  aria-selected="true" aria-label="Аня и Максим"></button>
+          <button class="dot" type="button" role="tab"
+                  aria-selected="false" aria-label="Руслан"></button>
+        </div>
+
+        <!-- Плеер под телефоном: песня переключается вместе с клипом. -->
+        <div class="player player--hero" data-player>
+          <audio preload="none" aria-label="Песня из показанного клипа">
+            <source src="assets/song-anya-maxim.webm" type="audio/webm; codecs=opus">
+            <source src="assets/song-anya-maxim.m4a" type="audio/mp4">
+          </audio>
+
+          <button class="player__play" type="button" aria-label="Слушать песню">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path class="player__icon-play" d="M8 5.5v13l11-6.5z"/>
+              <g class="player__icon-pause" hidden>
+                <rect x="8" y="5.5" width="3.2" height="13" rx="1"/>
+                <rect x="14" y="5.5" width="3.2" height="13" rx="1"/>
+              </g>
+            </svg>
+          </button>
+
+          <div class="player__body">
+            <div class="player__top">
+              <span class="player__title" data-work-song>Аня и Максим</span>
+              <span class="player__time" aria-hidden="true">2:34</span>
+            </div>
+            <canvas class="player__wave" width="900" height="120"
+                    role="slider" tabindex="0" aria-label="Перемотка песни"
+                    aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
+          </div>
+
+          <p class="player__fallback">
+            Браузер не умеет проигрывать звук —
+            <a href="assets/song-anya-maxim.m4a">скачайте файл</a>.
+          </p>
+        </div>
       </div>
 
     </div>
@@ -79,16 +140,16 @@
     <div class="container">
       <div class="split">
         <div>
-          <h2 class="reveal">Вот что получилось<br>у Ани и Максима</h2>
+          <h2 class="reveal">Клип, который<br>смотрели всей семьёй</h2>
           <p class="section__lead reveal">
-            Они рассказали, как познакомились в очереди за кофе, что он
-            чинит всё в доме, а она поёт на кухне. Загрузили четыре
-            фотографии. Всё остальное сделала студия.
+            Мы сделали песню и клип для Руслана и подарили — просто так,
+            чтобы посмотреть, как это работает на живом человеке.
+            Он показал клип дома, всей семьёй.
           </p>
           <dl class="facts reveal">
             <div class="facts__row">
               <dt>Что загрузили</dt>
-              <dd>4 фотографии и короткий рассказ</dd>
+              <dd>несколько фотографий и рассказ о человеке</dd>
             </div>
             <div class="facts__row">
               <dt>Сколько ждали</dt>
@@ -96,55 +157,20 @@
             </div>
             <div class="facts__row">
               <dt>Что получили</dt>
-              <dd>песню 2:34 и клип из девяти сцен</dd>
+              <dd>песню и клип — послушать можно выше</dd>
             </div>
           </dl>
-
-          <div class="player reveal" data-player>
-            <audio preload="none"
-                   aria-label="Песня, написанная для Ани и Максима">
-              <source src="assets/song-anya-maxim.webm" type="audio/webm; codecs=opus">
-              <source src="assets/song-anya-maxim.m4a" type="audio/mp4">
-            </audio>
-
-            <button class="player__play" type="button"
-                    aria-label="Слушать песню">
-              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                <path class="player__icon-play" d="M8 5.5v13l11-6.5z"/>
-                <g class="player__icon-pause" hidden>
-                  <rect x="8" y="5.5" width="3.2" height="13" rx="1"/>
-                  <rect x="14" y="5.5" width="3.2" height="13" rx="1"/>
-                </g>
-              </svg>
-            </button>
-
-            <div class="player__body">
-              <div class="player__top">
-                <span class="player__title">Аня и Максим</span>
-                <span class="player__time" aria-hidden="true">2:34</span>
-              </div>
-              <!-- Дорожка и есть полоса перемотки: спектр рисуется по
-                   настоящим частотам песни, клик по нему перематывает. -->
-              <canvas class="player__wave" width="900" height="120"
-                      role="slider" tabindex="0"
-                      aria-label="Перемотка песни"
-                      aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
-            </div>
-
-            <p class="player__fallback">
-              Браузер не умеет проигрывать звук —
-              <a href="assets/song-anya-maxim.m4a">скачайте файл</a>.
-            </p>
-          </div>
         </div>
+
 
         <figure class="quote reveal">
           <blockquote>
-            «Разберёмся» — шепчет он в объятьях их.
+            Смотрели всей семьёй. Эмоции зашкаливали — никто не ожидал,
+            что получится настолько про нас.
           </blockquote>
           <figcaption>
-            Строчка из припева. «Разберёмся» Максим говорит в жизни. Они вписали фразу в анкету,
-            и песня забрала её себе.
+            <strong>Руслан</strong>, друг основателя. Клип мы подарили —
+            он ни за что не платил.
           </figcaption>
         </figure>
       </div>
@@ -414,6 +440,81 @@
 </script>
 
 <script>
+// Карусель работ: клип и песня переключаются ВМЕСТЕ. Новые работы
+// добавляются сюда — разметкой video + строкой в WORKS.
+(function () {
+  var box = document.querySelector('[data-works]');
+  if (!box) return;
+
+  var WORKS = [
+    { caption: 'Клип для Ани и Максима, 2:34', song: 'Аня и Максим',
+      webm: 'assets/song-anya-maxim.webm', m4a: 'assets/song-anya-maxim.m4a' },
+    { caption: 'Клип для Руслана, 2:11', song: 'Руслан',
+      webm: 'assets/song-ruslan.webm', m4a: 'assets/song-ruslan.m4a' }
+  ];
+
+  var videos = [].slice.call(box.querySelectorAll('.work-video'));
+  var dots = [].slice.call(box.querySelectorAll('.dot'));
+  var caption = box.querySelector('[data-work-caption]');
+  var songName = box.querySelector('[data-work-song]');
+  var audio = box.querySelector('audio');
+  var cur = 0;
+
+  function show(i) {
+    i = (i + WORKS.length) % WORKS.length;
+    if (i === cur) return;
+
+    videos[cur].classList.remove('is-on');
+    videos[cur].pause();
+    videos[i].classList.add('is-on');
+    // play() отклоняется, если вкладка скрыта — глушим, это не ошибка.
+    videos[i].play().catch(function () {});
+
+    dots[cur].classList.remove('is-on');
+    dots[cur].setAttribute('aria-selected', 'false');
+    dots[i].classList.add('is-on');
+    dots[i].setAttribute('aria-selected', 'true');
+
+    caption.textContent = WORKS[i].caption;
+    songName.textContent = WORKS[i].song;
+
+    // Песня меняется вместе с клипом: играющую останавливаем, иначе
+    // старая продолжила бы звучать под новым видео.
+    var wasPlaying = !audio.paused;
+    audio.pause();
+    audio.querySelectorAll('source')[0].src = WORKS[i].webm;
+    audio.querySelectorAll('source')[1].src = WORKS[i].m4a;
+    audio.load();
+    if (wasPlaying) audio.play().catch(function () {});
+
+    cur = i;
+  }
+
+  box.querySelector('.showcase__nav--prev')
+     .addEventListener('click', function () { show(cur - 1); });
+  box.querySelector('.showcase__nav--next')
+     .addEventListener('click', function () { show(cur + 1); });
+
+  dots.forEach(function (d, i) {
+    d.addEventListener('click', function () { show(i); });
+  });
+
+  // Свайп на телефоне, где стрелок нет.
+  var x0 = null;
+  box.addEventListener('touchstart', function (e) {
+    x0 = e.changedTouches[0].clientX;
+  }, { passive: true });
+
+  box.addEventListener('touchend', function (e) {
+    if (x0 === null) return;
+    var dx = e.changedTouches[0].clientX - x0;
+    if (Math.abs(dx) > 48) show(cur + (dx < 0 ? 1 : -1));
+    x0 = null;
+  }, { passive: true });
+})();
+</script>
+
+<script>
 // Плеер со спектром по настоящим частотам песни. Web Audio анализирует
 // поток, canvas рисует столбики; на пиках вверх летят искры.
 (function () {
@@ -489,8 +590,11 @@
     ctx2d.clearRect(0, 0, w, h);
 
     var played = Math.min(1, audio.currentTime / dur());
-    var gap = 3;
-    var bw = (w - gap * (BARS - 1)) / BARS;
+    // На узком экране 64 столбика с зазором 3px не помещаются, ширина
+    // уходит в минус и roundRect падает на отрицательном радиусе.
+    // Зазор сжимается, ширина не опускается ниже 1px.
+    var gap = w / BARS > 6 ? 3 : 1;
+    var bw = Math.max(1, (w - gap * (BARS - 1)) / BARS);
 
     if (analyser) analyser.getByteFrequencyData(bins);
 
