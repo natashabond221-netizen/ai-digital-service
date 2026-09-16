@@ -65,24 +65,31 @@
   "offers": [
     {
       "@type": "Offer",
-      "name": "Один подарок — песня",
-      "price": "199",
+      "name": "Песня",
+      "price": "490",
       "priceCurrency": "RUB",
       "category": "Разовая покупка"
     },
     {
       "@type": "Offer",
       "name": "Песня и клип",
-      "price": "2490",
+      "price": "3490",
       "priceCurrency": "RUB",
       "category": "Разовая покупка"
     },
     {
       "@type": "Offer",
-      "name": "Автор — подписка",
+      "name": "Клип к готовой песне",
       "price": "1490",
       "priceCurrency": "RUB",
-      "category": "Подписка на месяц"
+      "category": "Разовая покупка"
+    },
+    {
+      "@type": "Offer",
+      "name": "Для ведущих — 8 песен и 8 клипов в месяц",
+      "price": "7900",
+      "priceCurrency": "RUB",
+      "category": "Пакет на месяц"
     }
   ]
 }
@@ -362,19 +369,19 @@
     <div class="container">
       <h2 class="reveal">Сколько стоит</h2>
       <p class="section__lead reveal">
-        Разово, если подарок один. Подписка, если поздравляете часто:
-        ведущим, фотографам, агентствам.
+        Платите за подарок, а не за месяц. Пакет — только тем, кто
+        поздравляет каждые выходные.
       </p>
 
       <div class="plans">
         <div class="plan reveal">
-          <h3>Один подарок</h3>
-          <p class="plan__price">199 <span>₽</span></p>
-          <p class="plan__note">Только песня</p>
+          <h3>Песня</h3>
+          <p class="plan__price">490 <span>₽</span></p>
+          <p class="plan__note">Один подарок</p>
           <ul class="plan__list">
             <li>Текст по вашему рассказу</li>
             <li>Вокал на выбор</li>
-            <li>Файл остаётся у вас</li>
+            <li>Файл остаётся у вас навсегда</li>
           </ul>
           <a class="btn btn--ghost plan__btn" data-track="plan_song"
              href="signup.html">Сделать песню</a>
@@ -382,8 +389,8 @@
 
         <div class="plan plan--lead reveal">
           <h3>Песня и клип</h3>
-          <p class="plan__price">2 490 <span>₽</span></p>
-          <p class="plan__note">Разово, без подписки</p>
+          <p class="plan__price">3 490 <span>₽</span></p>
+          <p class="plan__note">Полный подарок</p>
           <ul class="plan__list">
             <li>Песня по вашей истории</li>
             <li>Клип с лицами из ваших фотографий</li>
@@ -395,22 +402,23 @@
         </div>
 
         <div class="plan reveal">
-          <h3>Автор</h3>
-          <p class="plan__price">1 490 <span>₽</span><small>/мес</small></p>
-          <p class="plan__note">Для тех, кто поздравляет часто</p>
+          <h3>Для ведущих</h3>
+          <p class="plan__price">7 900 <span>₽</span><small>/мес</small></p>
+          <p class="plan__note">Праздник за праздником</p>
           <ul class="plan__list">
-            <li>10 песен в месяц</li>
-            <li>Один клип в месяц</li>
-            <li>Каждый следующий клип 690 ₽</li>
+            <li>8 песен и 8 клипов в месяц</li>
+            <li>Хватает на все выходные сезона</li>
+            <li>Сверх пакета — по половине цены</li>
           </ul>
-          <a class="btn btn--ghost plan__btn" data-track="plan_author"
-             href="signup.html">Оформить</a>
+          <a class="btn btn--ghost plan__btn" data-track="plan_host"
+             href="signup.html">Выбрать</a>
         </div>
       </div>
 
       <p class="plans__note reveal">
-        Есть тарифы «Студия» и «Тамада» — для агентств и ведущих,
-        50 и 100 песен в месяц. Расскажем на входе в студию.
+        Клип отдельно к готовой песне — 1 490 ₽.
+        Ведущим и агентствам, кому нужно больше, подберём объём
+        на входе в студию.
       </p>
     </div>
   </section>
