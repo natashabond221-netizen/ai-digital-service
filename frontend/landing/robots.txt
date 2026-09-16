@@ -1,0 +1,10 @@
+# Домен-заглушка: перед выкатом заменить на настоящий.
+User-agent: *
+Allow: /
+
+# Личный кабинет и вход в поиске не нужны — там нет содержимого для
+# читателя, а страница входа в выдаче только путает.
+Disallow: /login.html
+Disallow: /signup.html
+
+Sitemap: https://studio.aidigitalservice.ru/sitemap.xml

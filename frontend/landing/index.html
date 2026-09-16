@@ -6,6 +6,30 @@
 <title>Studio Digital — песня и клип в подарок</title>
 <meta name="description" content="Загрузите фотографии и расскажите о человеке — получите песню и клип, которые существуют в одном экземпляре.">
 
+<!-- Карточка ссылки в мессенджерах и соцсетях. Для нас это не
+     «SEO-галочка», а главный канал: продукт дарят и пересылают в чат,
+     и ссылка обязана выглядеть подарком, а не серым прямоугольником.
+
+     ⚠ ДОМЕН-ЗАГЛУШКА. Перед выкатом заменить на настоящий во ВСЕХ
+     четырёх местах ниже — og:url, og:image, twitter:image, canonical.
+     Адреса обязаны быть полными (https://…): относительный путь
+     мессенджеры не разворачивают. -->
+<link rel="canonical" href="https://studio.aidigitalservice.ru/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Studio Digital">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:url" content="https://studio.aidigitalservice.ru/">
+<meta property="og:title" content="Песня, которой ни у кого больше не будет">
+<meta property="og:description" content="Расскажите о человеке и загрузите фотографии — через двадцать минут готовы песня и клип про него: по имени, с его привычками и любимыми фразами.">
+<meta property="og:image" content="https://studio.aidigitalservice.ru/assets/og-cover.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Песня, которой ни у кого больше не будет — Studio Digital">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Песня, которой ни у кого больше не будет">
+<meta name="twitter:description" content="Расскажите о человеке и загрузите фотографии — через двадцать минут готовы песня и клип.">
+<meta name="twitter:image" content="https://studio.aidigitalservice.ru/assets/og-cover.jpg">
+
 <!-- Шрифты локальные, не с Google: их загрузка занимала 2.3 секунды и
      держала LCP на 2.86с при цели 2.5. Оставлены только кириллица и
      латиница — греческий и вьетнамский нам не нужны. -->
@@ -16,13 +40,64 @@
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/fonts.css">
 <link rel="stylesheet" href="assets/site.css">
+
+<!-- Структурированные данные: из чего складывается карточка услуги в
+     поиске. Цены здесь обязаны совпадать с блоком тарифов на странице —
+     расхождение поисковики считают обманом и снимают разметку.
+
+     Отзыв Руслана НАМЕРЕННО не размечен как Review: клип ему подарили,
+     он не платил. Разметка Review рисует в выдаче звёзды покупателя —
+     мы бы выдали подарок за покупку. На странице отзыв остаётся, там
+     прямо написано, что это подарок. -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Service",
+  "name": "Песня и клип в подарок",
+  "serviceType": "Персональная песня и видеоклип по фотографиям",
+  "description": "Песня и клип про конкретного человека: по имени, с его привычками и любимыми фразами. Создаются по вашему рассказу и фотографиям за двадцать минут.",
+  "provider": {
+    "@type": "Organization",
+    "name": "Studio Digital",
+    "url": "https://studio.aidigitalservice.ru/"
+  },
+  "areaServed": { "@type": "Country", "name": "Россия" },
+  "offers": [
+    {
+      "@type": "Offer",
+      "name": "Один подарок — песня",
+      "price": "199",
+      "priceCurrency": "RUB",
+      "category": "Разовая покупка"
+    },
+    {
+      "@type": "Offer",
+      "name": "Песня и клип",
+      "price": "2490",
+      "priceCurrency": "RUB",
+      "category": "Разовая покупка"
+    },
+    {
+      "@type": "Offer",
+      "name": "Автор — подписка",
+      "price": "1490",
+      "priceCurrency": "RUB",
+      "category": "Подписка на месяц"
+    }
+  ]
+}
+</script>
+
+<!-- Счётчик. Грузится сам, отложенно, после первого касания страницы:
+     внешний скрипт в head съел бы весь запас LCP (сейчас 192 мс). -->
+<script src="assets/analytics.js" defer></script>
 </head>
 <body>
 
 <header class="header">
   <div class="container header__inner">
     <a class="logo" href="/">Studio&nbsp;<b>Digital</b></a>
-    <a class="btn btn--ghost" href="login.html">Войти</a>
+    <a class="btn btn--ghost" href="login.html" data-track="login">Войти</a>
   </div>
 </header>
 
@@ -48,7 +123,7 @@
         </p>
 
         <div class="hero__actions rise rise--2">
-          <a class="btn btn--primary" href="signup.html">
+          <a class="btn btn--primary" href="signup.html" data-track="signup_hero">
             Сделать подарок
           </a>
           <button class="btn btn--ghost" type="button" data-play-hero>Послушать песню</button>
@@ -301,7 +376,7 @@
             <li>Вокал на выбор</li>
             <li>Файл остаётся у вас</li>
           </ul>
-          <a class="btn btn--ghost plan__btn"
+          <a class="btn btn--ghost plan__btn" data-track="plan_song"
              href="signup.html">Сделать песню</a>
         </div>
 
@@ -315,7 +390,7 @@
             <li>Субтитры по словам песни</li>
             <li>Вертикальный формат для телефона</li>
           </ul>
-          <a class="btn btn--primary plan__btn"
+          <a class="btn btn--primary plan__btn" data-track="plan_song_clip"
              href="signup.html">Сделать подарок</a>
         </div>
 
@@ -328,7 +403,7 @@
             <li>Один клип в месяц</li>
             <li>Каждый следующий клип 690 ₽</li>
           </ul>
-          <a class="btn btn--ghost plan__btn"
+          <a class="btn btn--ghost plan__btn" data-track="plan_author"
              href="signup.html">Оформить</a>
         </div>
       </div>
@@ -403,7 +478,7 @@
         Через двадцать минут у вас будет песня, которой больше
         ни у кого нет.
       </p>
-      <a class="btn btn--primary reveal"
+      <a class="btn btn--primary reveal" data-track="signup_final"
          href="signup.html">Начать</a>
     </div>
   </section>
@@ -869,6 +944,59 @@
 
   fit();
   raf = requestAnimationFrame(step);
+})();
+</script>
+
+<script>
+/*
+ * Счётчик событий. Живёт отдельным блоком в конце: если что-то здесь
+ * сломается, карусель и плеер выше уже отработали.
+ *
+ * track() приходит из analytics.js. Проверка на функцию — на случай,
+ * если файл не догрузился: страница обязана работать без счётчика.
+ */
+(function () {
+  var send = window.track || function () {};
+
+  // Кнопки и ссылки, помеченные data-track. Один обработчик на документ:
+  // новая кнопка с атрибутом подхватится сама, без правки этого кода.
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-track]');
+    if (el) send(el.getAttribute('data-track'));
+  });
+
+  // Запуск песни. Считаем ОДИН раз за посещение: человек может ставить
+  // на паузу и обратно десять раз, нам важен сам факт «дослушал до кнопки».
+  var played = false;
+  document.addEventListener('click', function (e) {
+    if (played) return;
+    if (!e.target.closest('.player__play') && !e.target.closest('[data-play-hero]')) return;
+    played = true;
+    send('song_play');
+  });
+
+  // Переключение карусели работ — признак, что человек смотрит примеры,
+  // а не проскочил первый экран.
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('.showcase__nav') || e.target.closest('.dot')) {
+      send('works_switch');
+    }
+  });
+
+  // Глубина прокрутки. Без неё непонятно, доходят ли вообще до цен:
+  // клик по тарифу считается, а «дошёл и не кликнул» — нет.
+  var marks = [25, 50, 75, 100];
+  var hit = {};
+  addEventListener('scroll', function () {
+    var h = document.documentElement;
+    var max = h.scrollHeight - innerHeight;
+    if (max <= 0) return;
+    var pct = (h.scrollTop / max) * 100;
+    for (var i = 0; i < marks.length; i++) {
+      var m = marks[i];
+      if (pct >= m && !hit[m]) { hit[m] = true; send('scroll_' + m); }
+    }
+  }, { passive: true });
 })();
 </script>
 
