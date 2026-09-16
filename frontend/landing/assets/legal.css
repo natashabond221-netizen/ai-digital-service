@@ -1,0 +1,206 @@
+/* Оферта и политика — длинный юридический текст.
+ *
+ * Отдельный файл, потому что задача противоположна лендингу: там
+ * убеждаем, здесь дают прочитать. Никаких искр, стекла и анимаций —
+ * человек пришёл за фактами, и всё, что отвлекает, здесь вредит.
+ *
+ * Колонка узкая намеренно: строка длиннее ~70 символов заставляет
+ * глаз терять место при переносе, а этот текст и так тяжёлый.
+ */
+
+.legal {
+  padding-block: 48px 96px;
+}
+
+.legal__inner {
+  max-width: 68ch;
+}
+
+.legal h1 {
+  font-family: var(--font-display);
+  font-size: clamp(1.9rem, 1.4rem + 2vw, 2.6rem);
+  font-weight: 500;
+  line-height: 1.15;
+  margin: 0 0 16px;
+  color: var(--ink);
+}
+
+.legal__lead {
+  font-size: 1.05rem;
+  line-height: 1.5;
+  color: var(--ink-2);
+  margin: 0 0 8px;
+}
+
+.legal__date {
+  font-size: 0.9rem;
+  color: var(--ink-3);
+  margin: 0 0 40px;
+}
+
+.legal section {
+  margin-block: 40px;
+}
+
+.legal h2 {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 500;
+  line-height: 1.25;
+  margin: 0 0 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.legal p {
+  font-size: 1rem;
+  line-height: 1.65;
+  color: var(--ink-2);
+  margin: 0 0 14px;
+}
+
+.legal strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.legal a {
+  color: var(--cyan);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.legal a:hover {
+  color: var(--ink);
+}
+
+.legal ul {
+  margin: 0 0 14px;
+  padding-left: 22px;
+}
+
+.legal li {
+  font-size: 1rem;
+  line-height: 1.65;
+  color: var(--ink-2);
+  margin-bottom: 8px;
+}
+
+/* Блок «коротко» в политике. Человек почти никогда не читает такие
+ * документы целиком — пусть хотя бы главное дойдёт с первого экрана. */
+.legal__summary {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 24px 28px;
+}
+
+.legal__summary h2 {
+  border-bottom: none;
+  padding-bottom: 0;
+  margin-bottom: 12px;
+}
+
+.legal__summary ul {
+  margin-bottom: 10px;
+}
+
+/* Таблицы: на узком экране уезжают горизонтально в своём контейнере,
+ * страница при этом не едет. */
+.legal__table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 18px;
+  font-size: 0.94rem;
+  display: block;
+  overflow-x: auto;
+}
+
+.legal__table th,
+.legal__table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.5;
+}
+
+.legal__table th {
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+  border-bottom-color: var(--ink-3);
+}
+
+.legal__table td {
+  color: var(--ink-2);
+  min-width: 120px;
+}
+
+.legal__table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* Предупреждение — то, что человек должен заметить, даже пролистывая:
+ * трансграничная передача, отсутствие данных карт. */
+.legal__warn {
+  border-left: 3px solid var(--warm);
+  padding: 14px 18px;
+  background: var(--bg-2);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  margin-block: 18px;
+}
+
+.legal__note {
+  font-size: 0.93rem;
+  color: var(--ink-3);
+  line-height: 1.6;
+}
+
+/* Реквизиты: колонки на просторе, одна колонка на телефоне. */
+.legal__req {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 18px 28px;
+  padding: 22px 24px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin-bottom: 18px;
+}
+
+.legal__req p {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.legal__req strong {
+  display: block;
+  font-size: 0.84rem;
+  color: var(--ink-3);
+  font-weight: 500;
+  margin-bottom: 3px;
+}
+
+.footer__inner a {
+  color: var(--ink-3);
+  text-decoration: none;
+}
+
+.footer__inner a:hover {
+  color: var(--ink-2);
+  text-decoration: underline;
+}
+
+@media (max-width: 640px) {
+  .legal {
+    padding-block: 32px 64px;
+  }
+
+  .legal__summary,
+  .legal__req {
+    padding: 18px 20px;
+  }
+}
