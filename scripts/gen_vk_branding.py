@@ -34,6 +34,10 @@ OUT = Path.home() / "Desktop" / "Studio-документы" / "вк-группа
 # кадрирует её под мобильный по центру, поэтому всё важное держим в
 # середине по вертикали. Аватар квадратный, отображается кругом.
 COVER = (1590, 400)
+# Мобильная обложка вертикальная, сторис-формат. Нижние ~250 px ВК
+# перекрывает аватаром, названием сообщества и кнопками — там ничего
+# важного не размещаем.
+MOBILE = (1080, 1920)
 AVATAR = (1000, 1000)
 
 # Палитра дизайн-системы лендинга (docs/design/landing-design-system.md).
@@ -162,7 +166,7 @@ def build_cover() -> Path:
     w, h = COVER
 
     # Фотолента занимает правые две трети.
-    strip_x = int(w * 0.36)
+    strip_x = int(w * 0.62)
     strip = photo_strip(w - strip_x, h, ["hug", "toast", "wedding", "family"])
     img.paste(strip, (strip_x, 0))
 
@@ -179,24 +183,29 @@ def build_cover() -> Path:
 
     d = ImageDraw.Draw(img)
 
+    # Левый отступ текста. ВК кадрирует обложку под телефон и под
+    # компьютер по-разному и режет именно края — текст у самого края
+    # обрезается (проверено в редакторе обложки ВК).
+    SAFE_X = 452
+
     # Название. Playfair — антиква из дизайн-системы, тёплая часть пары.
-    d.text((64, 78), "До мурашек", font=font("playfair.ttf", 72), fill=INK)
+    d.text((SAFE_X, 84), "До мурашек", font=font("playfair.ttf", 60), fill=INK)
     d.text(
-        (64, 178),
+        (SAFE_X, 176),
         "Песня и клип в подарок",
-        font=font("manrope.ttf", 30),
+        font=font("manrope.ttf", 27),
         fill=WARM,
     )
     d.text(
-        (64, 246),
+        (SAFE_X, 242),
         "Про конкретного человека:",
-        font=font("manrope.ttf", 22),
+        font=font("manrope.ttf", 20),
         fill=INK_2,
     )
     d.text(
-        (64, 278),
+        (SAFE_X, 274),
         "его имя, ваша история, ваши фото",
-        font=font("manrope.ttf", 22),
+        font=font("manrope.ttf", 20),
         fill=INK_2,
     )
 
@@ -204,7 +213,7 @@ def build_cover() -> Path:
     glow = Image.new("RGB", (w, 3), VIOLET)
     img.paste(glow, (0, h - 3))
 
-    draw_player(img, (strip_x + 60, h - 138, w - 60, h - 34))
+    draw_player(img, (strip_x + 40, h - 132, w - 56, h - 32))
 
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / "обложка-1590x400.png"
@@ -267,6 +276,98 @@ def build_avatar() -> Path:
     return path
 
 
+def build_mobile_cover() -> Path:
+    """Собрать вертикальную обложку для мобильного приложения 1080x1920.
+
+    Показывается только на телефонах. ВКонтакте кадрирует края и
+    перекрывает нижнюю часть своим интерфейсом — аватаром, названием
+    сообщества и кнопками. Поэтому весь смысл держим в верхних двух
+    третях и по центру, а низ отдаём под перекрытие: там только
+    фотография без текста.
+
+    Returns:
+        Путь к сохранённому файлу.
+    """
+    w, h = MOBILE
+    img = Image.new("RGB", (w, h), BG)
+
+    # Фотография занимает низ: лица тёплые, они и продают.
+    photo_top = int(h * 0.36)
+    src = Image.open(PHOTOS / "hug.webp").convert("RGB")
+    ph = h - photo_top
+    scale = max(w / src.width, ph / src.height)
+    src = src.resize((int(src.width * scale) + 1, int(src.height * scale) + 1))
+    left = (src.width - w) // 2
+    img.paste(src.crop((left, 0, left + w, ph)), (0, photo_top))
+
+    # Растушёвка сверху вниз: текст стоит на тёмном, фотография
+    # проступает ниже без видимого шва.
+    veil = Image.new("L", (w, ph), 0)
+    vd = ImageDraw.Draw(veil)
+    for y in range(ph):
+        vd.line((0, y, w, y), fill=max(60, 255 - int(y * 1.0)))
+    img.paste(Image.new("RGB", (w, ph), BG), (0, photo_top), veil)
+
+    d = ImageDraw.Draw(img)
+
+    # Знак-волна вверху — та же метафора, что на аватаре.
+    heights = [0.22, 0.45, 0.72, 1.0, 0.72, 0.45, 0.22]
+    bar_w, gap, peak = 20, 18, 56
+    total = len(heights) * bar_w + (len(heights) - 1) * gap
+    x = (w - total) // 2
+    cy = int(h * 0.12)
+    for i, k in enumerate(heights):
+        color = CYAN if abs(i - len(heights) // 2) <= 1 else VIOLET
+        d.rounded_rectangle(
+            (x, cy - peak * k, x + bar_w, cy + peak * k),
+            radius=bar_w // 2,
+            fill=color,
+        )
+        x += bar_w + gap
+
+    d.text(
+        (w // 2, int(h * 0.20)),
+        "До мурашек",
+        font=font("playfair.ttf", 100),
+        fill=INK,
+        anchor="mm",
+    )
+    d.text(
+        (w // 2, int(h * 0.255)),
+        "Песня и клип в подарок",
+        font=font("manrope.ttf", 40),
+        fill=WARM,
+        anchor="mm",
+    )
+
+    # Цены крупно: на телефоне мелкий текст не читают.
+    y = int(h * 0.335)
+    for line in ("Песня — 490 ₽", "Клип — 1 490 ₽", "Песня + клип — 3 490 ₽"):
+        d.text((w // 2, y), line, font=font("manrope.ttf", 42), fill=INK, anchor="mm")
+        y += 66
+
+    d.text(
+        (w // 2, int(h * 0.472)),
+        "Про конкретного человека:",
+        font=font("manrope.ttf", 32),
+        fill=INK,
+        anchor="mm",
+    )
+    d.text(
+        (w // 2, int(h * 0.502)),
+        "его имя, ваша история, ваши фото",
+        font=font("manrope.ttf", 32),
+        fill=INK,
+        anchor="mm",
+    )
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    path = OUT / "обложка-мобильная-1080x1920.png"
+    img.save(path)
+    logger.info("Мобильная обложка: %s", path)
+    return path
+
 if __name__ == "__main__":
     build_cover()
     build_avatar()
+    build_mobile_cover()
