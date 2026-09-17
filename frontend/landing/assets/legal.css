@@ -53,6 +53,13 @@
   color: var(--ink);
 }
 
+.legal h3 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 26px 0 12px;
+}
+
 .legal p {
   font-size: 1rem;
   line-height: 1.65;
