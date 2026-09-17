@@ -1,0 +1,13 @@
+User-agent: *
+Allow: /
+
+# Личный кабинет и вход в поиске не нужны — там нет содержимого для
+# читателя, а страница входа в выдаче только путает.
+Disallow: /login.html
+Disallow: /signup.html
+
+# Studio живёт под /app/ за basic-auth: робот туда всё равно не войдёт,
+# а 401 в логах индексации ни к чему.
+Disallow: /app/
+
+Sitemap: https://studio.aidigitalservice.ru/sitemap.xml
