@@ -575,6 +575,68 @@ a { color: inherit; }
   font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
 }
 
+/* ─── Форма заявки в финале ──────────────────────────────────────── */
+/* Поля повторяют язык страницы входа (.field), но лежат в ряд: на
+   лендинге форма — не отдельный экран, а последний шаг прокрутки. */
+.request {
+  max-width: 560px;
+  margin: 0 auto;
+  text-align: left;
+}
+
+.request__row {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+/* Два поля в строку только когда рядом с ними не тесно: на телефоне
+   имя и почта в одну линию сжались бы до нечитаемых. */
+@media (min-width: 560px) {
+  .request__row { grid-template-columns: 1fr 1fr; }
+}
+
+.request__field span {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+.request__field input {
+  width: 100%;
+  min-height: 48px;
+  padding: 13px 16px;
+  border-radius: var(--radius-sm);
+  background: rgba(12, 13, 16, 0.55);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font: inherit;
+  transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.request__field input::placeholder { color: var(--ink-3); }
+.request__field input:focus {
+  outline: none;
+  border-color: var(--violet);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18);
+}
+.request__field input:focus-visible { outline: 2px solid transparent; }
+
+.request .btn { width: 100%; }
+.request .btn[disabled] { opacity: 0.6; cursor: default; }
+
+/* Строка ответа. Место под неё держится всегда (min-height), иначе
+   кнопка подпрыгивала бы в момент отправки. */
+.request__note {
+  min-height: 1.5em;
+  margin: 14px 0 0;
+  font-size: 0.9375rem;
+  color: var(--ink-2);
+}
+/* Цвета проверены на фоне финала: оба дают AA. Ответ не только цветом —
+   текст говорит сам за себя, поэтому дальтонику ничего не теряется. */
+.request__note--ok { color: #7fd4a8; }
+.request__note--bad { color: #f0a58c; }
+.request__note a { color: inherit; }
+
 /* ─── Подвал ─────────────────────────────────────────────────────── */
 .footer {
   border-top: 1px solid var(--line);

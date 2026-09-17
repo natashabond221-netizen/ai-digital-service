@@ -10,8 +10,8 @@
      «SEO-галочка», а главный канал: продукт дарят и пересылают в чат,
      и ссылка обязана выглядеть подарком, а не серым прямоугольником.
 
-     ⚠ ДОМЕН-ЗАГЛУШКА. Перед выкатом заменить на настоящий во ВСЕХ
-     четырёх местах ниже — og:url, og:image, twitter:image, canonical.
+     Домен подтверждён 17.09.2026: лендинг занимает КОРЕНЬ
+     studio.aidigitalservice.ru, сама Studio съехала под /app/ за пароль.
      Адреса обязаны быть полными (https://…): относительный путь
      мессенджеры не разворачивают. -->
 <link rel="canonical" href="https://studio.aidigitalservice.ru/">
@@ -104,7 +104,9 @@
 <header class="header">
   <div class="container header__inner">
     <a class="logo" href="/">Studio&nbsp;<b>Digital</b></a>
-    <a class="btn btn--ghost" href="login.html" data-track="login">Войти</a>
+    <!-- «Войти» вернётся, когда появится настоящая регистрация: сейчас
+         входить некуда — доступ открывается вручную после заявки. -->
+    <a class="btn btn--ghost" href="#request" data-track="login">Узнать о запуске</a>
   </div>
 </header>
 
@@ -130,8 +132,8 @@
         </p>
 
         <div class="hero__actions rise rise--2">
-          <a class="btn btn--primary" href="signup.html" data-track="signup_hero">
-            Сделать подарок
+          <a class="btn btn--primary" href="#request" data-track="signup_hero">
+            Узнать о запуске
           </a>
           <button class="btn btn--ghost" type="button" data-play-hero>Послушать песню</button>
         </div>
@@ -384,7 +386,7 @@
             <li>Файл остаётся у вас навсегда</li>
           </ul>
           <a class="btn btn--ghost plan__btn" data-track="plan_song"
-             href="signup.html">Сделать песню</a>
+             href="#request">Узнать о запуске</a>
         </div>
 
         <div class="plan plan--lead reveal">
@@ -398,7 +400,7 @@
             <li>Вертикальный формат для телефона</li>
           </ul>
           <a class="btn btn--primary plan__btn" data-track="plan_song_clip"
-             href="signup.html">Сделать подарок</a>
+             href="#request">Узнать о запуске</a>
         </div>
 
         <div class="plan reveal">
@@ -411,7 +413,7 @@
             <li>Сверх пакета — по половине цены</li>
           </ul>
           <a class="btn btn--ghost plan__btn" data-track="plan_host"
-             href="signup.html">Выбрать</a>
+             href="#request">Узнать о запуске</a>
         </div>
       </div>
 
@@ -478,16 +480,40 @@
     </div>
   </section>
 
-  <!-- ─── Финал ────────────────────────────────────────────────── -->
-  <section class="final" data-spark-zone>
+  <!-- ─── Финал: заявка ────────────────────────────────────────── -->
+  <!-- Форма живёт прямо здесь, а не на отдельной странице: человеку
+       понятнее, а до заявки остаётся один клик вместо двух.
+       Регистрации пока нет — ни входа, ни паролей, поэтому и не
+       спрашиваем их: обещать доступ, которого нет, нечестно. Приходит
+       имя и почта, отвечает живой человек. -->
+  <section class="final" id="request" data-spark-zone>
     <div class="container final__inner">
       <h2 class="reveal">Подарок, который<br>нельзя купить дважды</h2>
       <p class="reveal">
-        Через двадцать минут у вас будет песня, которой больше
-        ни у кого нет.
+        Мы открываем доступ по одному — чтобы каждой песней успеть
+        заняться вручную. Оставьте почту, и мы напишем, когда подойдёт
+        ваша очередь.
       </p>
-      <a class="btn btn--primary reveal" data-track="signup_final"
-         href="signup.html">Начать</a>
+
+      <form class="request reveal" id="request-form" novalidate>
+        <div class="request__row">
+          <label class="request__field">
+            <span>Как вас зовут</span>
+            <input type="text" name="name" required autocomplete="given-name"
+                   placeholder="Михаил">
+          </label>
+          <label class="request__field">
+            <span>Почта</span>
+            <input type="email" name="email" required autocomplete="email"
+                   placeholder="you@example.com">
+          </label>
+        </div>
+        <button class="btn btn--primary" type="submit"
+                data-track="signup_final">Узнать о запуске</button>
+        <!-- role=status: экранный диктор прочитает ответ сам, без
+             перевода фокуса — человек не теряет место в форме. -->
+        <p class="request__note" id="request-note" role="status"></p>
+      </form>
     </div>
   </section>
 </main>
@@ -1032,6 +1058,57 @@
       if (pct >= m && !hit[m]) { hit[m] = true; send('scroll_' + m); }
     }
   }, { passive: true });
+})();
+</script>
+
+<script>
+/*
+ * Отправка заявки. Отдельным блоком в конце, как и счётчик: если здесь
+ * что-то сломается, всё остальное на странице уже отработало.
+ *
+ * Без перезагрузки страницы — человек остаётся там, где стоял, и сразу
+ * видит ответ. Если JS почему-то не сработал, форма не отправится
+ * вообще: пустой переход на главную выглядел бы как «всё пропало».
+ */
+(function () {
+  var form = document.getElementById('request-form');
+  if (!form) return;
+  var note = document.getElementById('request-note');
+  var btn = form.querySelector('button[type=submit]');
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var name = form.elements.name.value.trim();
+    var email = form.elements.email.value.trim();
+    if (!name || !email) {
+      note.textContent = 'Заполните имя и почту.';
+      note.className = 'request__note request__note--bad';
+      return;
+    }
+
+    btn.disabled = true;
+    note.textContent = 'Отправляем…';
+    note.className = 'request__note';
+
+    fetch('/auth/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, email: email })
+    }).then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      form.reset();
+      note.textContent = 'Спасибо! Напишем на почту, когда подойдёт ваша очередь.';
+      note.className = 'request__note request__note--ok';
+    }).catch(function () {
+      // Адрес почты в запасном пути — чтобы человек не остался ни с чем,
+      // если сервер недоступен.
+      note.innerHTML = 'Не получилось отправить. Напишите нам: ' +
+        '<a href="mailto:m.gorbunov@aidigitalservice.ru">m.gorbunov@aidigitalservice.ru</a>';
+      note.className = 'request__note request__note--bad';
+    }).then(function () {
+      btn.disabled = false;
+    });
+  });
 })();
 </script>
 
