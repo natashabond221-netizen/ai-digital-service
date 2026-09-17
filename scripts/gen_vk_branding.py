@@ -38,6 +38,9 @@ COVER = (1590, 400)
 # перекрывает аватаром, названием сообщества и кнопками — там ничего
 # важного не размещаем.
 MOBILE = (1080, 1920)
+# Картинка к посту. 1200x675 (16:9) — ВК показывает её в ленте целиком,
+# не обрезая по бокам, в отличие от квадрата.
+POST = (1200, 675)
 AVATAR = (1000, 1000)
 
 # Палитра дизайн-системы лендинга (docs/design/landing-design-system.md).
@@ -367,7 +370,89 @@ def build_mobile_cover() -> Path:
     logger.info("Мобильная обложка: %s", path)
     return path
 
+def build_pinned_post() -> Path:
+    """Собрать картинку к закреплённому посту 1200x675.
+
+    Текст поста уже всё рассказывает и перечисляет цены, поэтому
+    картинка их не дублирует — она показывает продукт: обложку песни,
+    которая у человека появится. Главная мысль поста — «не шаблон, где
+    меняется имя» — вынесена одной фразой, остальное отдано лицам.
+
+    Returns:
+        Путь к сохранённому файлу.
+    """
+    w, h = POST
+    img = Image.new("RGB", (w, h), BG)
+
+    # Фотография занимает правую половину: слева говорим, справа
+    # показываем, ради кого всё это делается.
+    photo_x = int(w * 0.52)
+    src = Image.open(PHOTOS / "toast.webp").convert("RGB")
+    pw = w - photo_x
+    scale = max(pw / src.width, h / src.height)
+    src = src.resize((int(src.width * scale) + 1, int(src.height * scale) + 1))
+    left = (src.width - pw) // 2
+    top = (src.height - h) // 2
+    img.paste(src.crop((left, top, left + pw, top + h)), (photo_x, 0))
+
+    # Растушёвка слева направо, чтобы текст стоял на тёмном, а
+    # фотография проступала без видимого шва.
+    veil = Image.new("L", (pw, h), 0)
+    vd = ImageDraw.Draw(veil)
+    for i in range(pw):
+        vd.line((i, 0, i, h), fill=max(55, 255 - int(i * 1.5)))
+    img.paste(Image.new("RGB", (pw, h), BG), (photo_x, 0), veil)
+
+    d = ImageDraw.Draw(img)
+    x = 72
+
+    # Знак-волна — та же метафора, что на аватаре и обложке.
+    heights = [0.3, 0.6, 1.0, 0.6, 0.3]
+    bar_w, gap, peak = 11, 10, 26
+    bx = x
+    cy = 92
+    for i, k in enumerate(heights):
+        color = CYAN if abs(i - 2) <= 1 else VIOLET
+        d.rounded_rectangle(
+            (bx, cy - peak * k, bx + bar_w, cy + peak * k),
+            radius=bar_w // 2,
+            fill=color,
+        )
+        bx += bar_w + gap
+
+    d.text((x, 150), "Песня про", font=font("playfair.ttf", 62), fill=INK)
+    d.text((x, 222), "конкретного", font=font("playfair.ttf", 62), fill=INK)
+    d.text((x, 294), "человека", font=font("playfair.ttf", 62), fill=WARM)
+
+    d.text(
+        (x, 392),
+        "Не шаблон, где меняется имя.",
+        font=font("manrope.ttf", 25),
+        fill=INK_2,
+    )
+    d.text(
+        (x, 428),
+        "Вы рассказываете про него —",
+        font=font("manrope.ttf", 25),
+        fill=INK_2,
+    )
+    d.text(
+        (x, 464),
+        "и из этого рождается песня.",
+        font=font("manrope.ttf", 25),
+        fill=INK_2,
+    )
+
+    draw_player(img, (x, h - 138, photo_x + 150, h - 46))
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    path = OUT / "пост-закреп-1200x675.png"
+    img.save(path)
+    logger.info("Картинка к посту: %s", path)
+    return path
+
 if __name__ == "__main__":
     build_cover()
     build_avatar()
     build_mobile_cover()
+    build_pinned_post()
