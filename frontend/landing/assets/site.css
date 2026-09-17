@@ -1,0 +1,1121 @@
+/* Studio Digital — лендинг.
+   Система: docs/design/landing-design-system.md
+   Свечение принадлежит стеклу, не интерфейсу. Кнопки без градиента. */
+
+/* ─── Токены ─────────────────────────────────────────────────────── */
+:root {
+  --bg: #0c0d10;
+  --bg-2: #131519;
+  --surface: #1a1d23;
+
+  --glass: rgba(255, 255, 255, 0.04);
+  --glass-line: rgba(255, 255, 255, 0.1);
+  --glass-edge: rgba(255, 255, 255, 0.06);
+
+  --ink: #f2f4f8;
+  --ink-2: #a8afbc;
+  --ink-3: #868f9d;  /* 5.95:1 на фоне, 4.93:1 на стекле — AA везде */
+  --line: #262a31;
+
+  --violet: #8b5cf6;      /* свет: свечение стекла, линии */
+  --violet-btn: #6d3bc4;  /* заливка кнопки, белый текст = 6.83:1 */
+  --cyan: #4fa8f5;
+  --warm: #e8b78a;
+
+  --font-display: "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-text: "Manrope", system-ui, -apple-system, sans-serif;
+
+  --radius: 16px;
+  --radius-sm: 10px;
+
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+
+  --container: 1240px;
+  --pad: 20px;
+}
+
+@media (min-width: 768px) { :root { --pad: 48px; } }
+@media (min-width: 1200px) { :root { --pad: 80px; } }
+
+/* ─── Основа ─────────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-text);
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+
+img, video { max-width: 100%; display: block; }
+
+h1, h2, h3 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.08;
+  margin: 0;
+}
+
+p { margin: 0; max-width: 68ch; }
+
+a { color: inherit; }
+
+.container {
+  max-width: var(--container);
+  margin: 0 auto;
+  padding-inline: var(--pad);
+}
+
+/* ─── Шапка ──────────────────────────────────────────────────────── */
+.header {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 10;
+  padding-block: 24px;
+}
+
+.header__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.logo {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.logo b { font-weight: 600; }
+
+/* ─── Кнопки ─────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 14px 30px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease), transform 120ms var(--ease);
+}
+
+.btn--primary { background: var(--violet-btn); color: #fff; }
+.btn--primary:hover { background: #7d48d6; }
+.btn:active { transform: translateY(1px); }
+
+.btn--ghost {
+  background: var(--glass);
+  color: var(--ink);
+  border: 1px solid var(--glass-edge);
+  border-top-color: var(--glass-line);
+  backdrop-filter: blur(12px);
+}
+.btn--ghost:hover { background: rgba(255, 255, 255, 0.07); }
+
+/* ─── Первый экран ───────────────────────────────────────────────── */
+.hero {
+  position: relative;
+  min-height: 100svh;
+  display: flex;
+  align-items: center;
+  padding-block: 96px 48px;
+  overflow: hidden;
+}
+
+@media (min-width: 900px) {
+  .hero { padding-block: 120px 64px; }
+  .showcase { width: min(320px, 76vw); }
+}
+
+/* Источник света — один на всю страницу, сверху слева.
+   Это фон сцены, а не ореол вокруг элемента. */
+.hero::before {
+  content: "";
+  position: absolute;
+  top: -20%;
+  left: -10%;
+  width: 70%;
+  height: 90%;
+  background: radial-gradient(closest-side,
+    rgba(139, 92, 246, 0.16), transparent);
+  pointer-events: none;
+}
+
+.hero::after {
+  content: "";
+  position: absolute;
+  right: -15%;
+  bottom: -30%;
+  width: 60%;
+  height: 80%;
+  background: radial-gradient(closest-side,
+    rgba(79, 168, 245, 0.1), transparent);
+  pointer-events: none;
+}
+
+.hero__inner {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 32px;
+  align-items: center;
+}
+
+/* На мобильном продукт идёт ПЕРВЫМ: заголовок с кнопками занимал весь
+   экран, и клип оказывался за сгибом — человек не видел, что покупает. */
+.hero__copy { order: 2; }
+.showcase { order: 1; }
+
+@media (min-width: 900px) {
+  /* Асимметрия обязательна: 40/60, не пополам. */
+  .hero__inner { grid-template-columns: 52fr 48fr; gap: 72px; }
+  .hero__copy { order: 1; }
+  .showcase { order: 2; }
+}
+
+.hero__title {
+  /* Потолок 3.5rem, не 5rem: заголовок в 40 знаков на 80px занимал
+     половину экрана и не оставлял места ни на что другое. */
+  font-size: clamp(2.125rem, 4.4vw, 3.5rem);
+  text-transform: uppercase;
+}
+
+.hero__title em {
+  font-style: italic;
+  color: var(--warm);
+  /* Запас под выносные элементы курсива — иначе «у» подрезается. */
+  line-height: 1.12;
+  padding-bottom: 0.06em;
+}
+
+.hero__lead {
+  margin-top: 20px;
+  font-size: clamp(1.0625rem, 1.7vw, 1.3125rem);
+  color: var(--ink-2);
+  max-width: 46ch;
+}
+
+.hero__actions {
+  margin-top: 32px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.hero__note {
+  margin-top: 24px;
+  font-size: 0.9375rem;
+  color: var(--ink-3);
+}
+
+/* ─── Телефон в руке ─────────────────────────────────────────────── */
+.showcase {
+  position: relative;
+  justify-self: center;
+  width: min(320px, 62vw);
+}
+
+/* Кромка стекла ловит свет сверху слева — градиент ПО КОНТУРУ,
+   не ореол вокруг. */
+.showcase__frame {
+  position: relative;
+  /* Без наклона. Пробовали -2.5° ради «телефона в руке» из референсов,
+     но субтитры вшиты в видео и заваливались вместе с рамкой — кривой
+     текст в кадре хуже, чем прямая рамка. Объём даёт кромка и тень. */
+  border-radius: 38px;
+  padding: 10px;
+  background: linear-gradient(150deg,
+    rgba(79, 168, 245, 0.5), rgba(255, 255, 255, 0.06) 42%,
+    rgba(255, 255, 255, 0.04) 58%, rgba(139, 92, 246, 0.55));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 24px 70px rgba(0, 0, 0, 0.6);
+}
+
+.showcase__screen {
+  position: relative;
+  aspect-ratio: 9 / 16;
+  border-radius: 30px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.showcase__screen img,
+.showcase__screen video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Подпись под телефоном — «что это играет» */
+.showcase__caption {
+  margin-top: 20px;
+  text-align: center;
+  font-size: 0.9375rem;
+  color: var(--ink-3);
+}
+
+/* ─── Появление ──────────────────────────────────────────────────── */
+/* Всплытие из глубины: элемент выходит из темноты, как стекло из тени. */
+.rise {
+  opacity: 0;
+  transform: translateY(24px) scale(0.985);
+  animation: rise 600ms var(--ease) forwards;
+}
+
+.rise--1 { animation-delay: 60ms; }
+.rise--2 { animation-delay: 160ms; }
+.rise--3 { animation-delay: 260ms; }
+
+@keyframes rise {
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise { animation: none; opacity: 1; transform: none; }
+}
+
+/* ─── Запасной вариант без прозрачности ──────────────────────────── */
+@media (prefers-reduced-transparency: reduce) {
+  .btn--ghost { background: var(--surface); backdrop-filter: none; }
+}
+
+/* ─── Секции ─────────────────────────────────────────────────────── */
+.section { padding-block: 96px; }
+.section--alt { background: var(--bg-2); }
+
+@media (min-width: 900px) {
+  .section { padding-block: 160px; }
+}
+
+.section h2 {
+  font-size: clamp(1.875rem, 4vw, 3rem);
+  text-transform: uppercase;
+}
+
+.section__lead {
+  margin-top: 24px;
+  font-size: clamp(1.0625rem, 1.5vw, 1.1875rem);
+  color: var(--ink-2);
+}
+
+/* ─── Живой пример ───────────────────────────────────────────────── */
+.split { display: grid; gap: 48px; }
+
+@media (min-width: 900px) {
+  /* 55/45 — не пополам, как требует система. */
+  .split { grid-template-columns: 55fr 45fr; gap: 80px; align-items: center; }
+}
+
+.facts { margin: 40px 0 0; }
+
+.facts__row {
+  display: grid;
+  gap: 4px;
+  padding-block: 16px;
+  border-top: 1px solid var(--line);
+}
+
+@media (min-width: 600px) {
+  .facts__row { grid-template-columns: 200px 1fr; gap: 24px; align-items: baseline; }
+}
+
+.facts dt { color: var(--ink-3); font-size: 0.9375rem; }
+.facts dd { margin: 0; color: var(--ink); }
+
+.quote {
+  margin: 0;
+  padding: 32px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--glass-edge);
+  border-top-color: var(--glass-line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07),
+              0 8px 32px rgba(0, 0, 0, 0.5);
+}
+
+.quote blockquote {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.375rem, 2.4vw, 1.75rem);
+  font-style: italic;
+  line-height: 1.35;
+  color: var(--warm);
+}
+
+.quote figcaption {
+  margin-top: 20px;
+  font-size: 0.9375rem;
+  color: var(--ink-3);
+  line-height: 1.6;
+}
+
+/* ─── Шаги ───────────────────────────────────────────────────────── */
+/* Зигзаг, а не три одинаковые карточки в ряд — это запрещённый шаблон. */
+.steps { margin: 56px 0 0; padding: 0; list-style: none; display: grid; gap: 56px; }
+
+@media (min-width: 900px) {
+  .steps { gap: 96px; }
+}
+
+.step { display: grid; gap: 28px; align-items: center; }
+
+@media (min-width: 760px) {
+  .step { grid-template-columns: 1fr 1fr; gap: 56px; }
+  .step--flip .step__body { order: 2; }
+}
+
+.step__num {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 2rem;
+  color: var(--violet);
+  margin-bottom: 12px;
+}
+
+.step h3 {
+  font-size: clamp(1.25rem, 2.2vw, 1.625rem);
+  margin-bottom: 12px;
+}
+
+.step p { color: var(--ink-2); }
+
+.step__img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--radius);
+}
+
+@media (min-width: 760px) {
+  .step__img { aspect-ratio: 1; }
+}
+
+/* ─── Поводы ─────────────────────────────────────────────────────── */
+.cards {
+  margin-top: 56px;
+  display: grid;
+  gap: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.card {
+  margin: 0;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.card img { width: 100%; height: auto; aspect-ratio: 3 / 4; object-fit: cover; }
+.card figcaption { padding: 20px; }
+.card h3 { font-size: 1.25rem; margin-bottom: 8px; }
+.card p { font-size: 0.9375rem; color: var(--ink-2); }
+
+/* ─── Цены ───────────────────────────────────────────────────────── */
+.plans {
+  margin-top: 56px;
+  display: grid;
+  gap: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  align-items: start;
+}
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  padding: 32px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+/* Ведущий тариф выделен кромкой стекла, а не свечением. */
+.plan--lead {
+  background: var(--surface);
+  border-color: var(--glass-edge);
+  border-top-color: var(--glass-line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07),
+              0 8px 32px rgba(0, 0, 0, 0.5);
+}
+
+.plan h3 { font-size: 1.25rem; }
+
+.plan__price {
+  margin-top: 16px;
+  font-family: var(--font-display);
+  font-size: 2.5rem;
+  line-height: 1;
+}
+
+.plan__price span { font-size: 1.5rem; }
+.plan__price small { font-size: 1rem; color: var(--ink-3); font-family: var(--font-text); }
+
+.plan__note { margin-top: 8px; font-size: 0.9375rem; color: var(--ink-3); }
+
+.plan__list {
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  font-size: 0.9375rem;
+  color: var(--ink-2);
+}
+
+.plan__list li { padding-left: 20px; position: relative; }
+
+.plan__list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--violet);
+}
+
+.plan__btn { margin-top: 28px; align-self: stretch; }
+
+.plans__note {
+  margin-top: 32px;
+  font-size: 0.9375rem;
+  color: var(--ink-3);
+}
+
+/* ─── Вопросы ────────────────────────────────────────────────────── */
+.faq { margin-top: 48px; max-width: 760px; }
+
+.faq__item { border-top: 1px solid var(--line); padding-block: 8px; }
+.faq__item:last-child { border-bottom: 1px solid var(--line); }
+
+.faq__item summary {
+  padding-block: 14px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 48px;
+  align-items: center;
+}
+
+.faq__item summary::-webkit-details-marker { display: none; }
+
+.faq__item summary::after {
+  content: "+";
+  color: var(--violet);
+  font-size: 1.375rem;
+  line-height: 1;
+  flex: none;
+}
+
+.faq__item[open] summary::after { content: "–"; }
+
+.faq__item p {
+  padding-bottom: 24px;
+  color: var(--ink-2);
+  max-width: 68ch;
+}
+
+/* ─── Финал ──────────────────────────────────────────────────────── */
+.final {
+  position: relative;
+  padding-block: 112px;
+  overflow: hidden;
+  text-align: center;
+}
+
+@media (min-width: 900px) {
+  .final { padding-block: 176px; }
+}
+
+/* Один источник света, как на первом экране: страница смыкается. */
+.final::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -40%;
+  width: 80%;
+  height: 140%;
+  transform: translateX(-50%);
+  background: radial-gradient(closest-side,
+    rgba(139, 92, 246, 0.14), transparent);
+  pointer-events: none;
+}
+
+.final__inner { position: relative; z-index: 1; }
+
+.final h2 {
+  font-size: clamp(1.875rem, 4.4vw, 3.25rem);
+  text-transform: uppercase;
+}
+
+.final p {
+  margin: 24px auto 40px;
+  color: var(--ink-2);
+  font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
+}
+
+/* ─── Форма заявки в финале ──────────────────────────────────────── */
+/* Поля повторяют язык страницы входа (.field), но лежат в ряд: на
+   лендинге форма — не отдельный экран, а последний шаг прокрутки. */
+.request {
+  max-width: 560px;
+  margin: 0 auto;
+  text-align: left;
+}
+
+.request__row {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+/* Два поля в строку только когда рядом с ними не тесно: на телефоне
+   имя и почта в одну линию сжались бы до нечитаемых. */
+@media (min-width: 560px) {
+  .request__row { grid-template-columns: 1fr 1fr; }
+}
+
+.request__field span {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+.request__field input {
+  width: 100%;
+  min-height: 48px;
+  padding: 13px 16px;
+  border-radius: var(--radius-sm);
+  background: rgba(12, 13, 16, 0.55);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font: inherit;
+  transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.request__field input::placeholder { color: var(--ink-3); }
+.request__field input:focus {
+  outline: none;
+  border-color: var(--violet);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18);
+}
+.request__field input:focus-visible { outline: 2px solid transparent; }
+
+.request .btn { width: 100%; }
+.request .btn[disabled] { opacity: 0.6; cursor: default; }
+
+/* Строка ответа. Место под неё держится всегда (min-height), иначе
+   кнопка подпрыгивала бы в момент отправки. */
+.request__note {
+  min-height: 1.5em;
+  margin: 14px 0 0;
+  font-size: 0.9375rem;
+  color: var(--ink-2);
+}
+/* Цвета проверены на фоне финала: оба дают AA. Ответ не только цветом —
+   текст говорит сам за себя, поэтому дальтонику ничего не теряется. */
+.request__note--ok { color: #7fd4a8; }
+.request__note--bad { color: #f0a58c; }
+.request__note a { color: inherit; }
+
+/* ─── Подвал ─────────────────────────────────────────────────────── */
+.footer {
+  border-top: 1px solid var(--line);
+  padding-block: 32px;
+  font-size: 0.9375rem;
+  color: var(--ink-3);
+}
+
+.footer__inner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  justify-content: space-between;
+}
+
+/* Развёрнутый подвал лендинга: реквизиты, документы, контакты.
+ * Требование модерации платёжного сервиса — покупатель должен видеть,
+ * с кем имеет дело, до того как заплатит. */
+.footer--full {
+  padding-block: 44px 28px;
+}
+
+.footer__grid {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 1.4fr;
+  gap: 32px;
+  margin-bottom: 28px;
+}
+
+.footer__col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.footer__brand {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  color: var(--ink);
+}
+
+.footer__col h3 {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+  margin: 0 0 2px;
+}
+
+.footer__col p {
+  margin: 0;
+  line-height: 1.55;
+  max-width: 30ch;
+}
+
+.footer__col a {
+  color: var(--ink-3);
+  text-decoration: none;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.footer__col a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.footer__hours {
+  font-size: 0.875rem;
+  color: var(--ink-3);
+}
+
+.footer__legal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+
+@media (max-width: 760px) {
+  .footer__grid {
+    grid-template-columns: 1fr;
+    gap: 26px;
+  }
+}
+
+/* ─── Проявление при прокрутке ───────────────────────────────────── */
+.reveal {
+  opacity: 0;
+  transform: translateY(20px);
+  transition: opacity 600ms var(--ease), transform 600ms var(--ease);
+}
+
+.reveal.is-in { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal { opacity: 1; transform: none; transition: none; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .quote, .plan--lead { background: var(--surface); backdrop-filter: none; }
+}
+
+/* ─── Плеер ──────────────────────────────────────────────────────── */
+/* Свой плеер вместо системного: спектр рисуется по настоящим частотам
+   песни. Доступность держим руками — кнопка, роль slider на дорожке,
+   управление с клавиатуры, честные aria-подписи. */
+.player {
+  margin-top: 32px;
+  padding: 18px 20px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.player__play {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--violet-btn);
+  color: #fff;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background-color 160ms var(--ease), transform 120ms var(--ease);
+}
+
+.player__play:hover { background: #7d48d6; }
+.player__play:active { transform: translateY(1px); }
+.player__play svg { width: 26px; height: 26px; fill: currentColor; }
+
+.player__body { flex: 1; min-width: 0; }
+
+.player__top {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 0.9375rem;
+  margin-bottom: 8px;
+}
+
+.player__title { color: var(--ink-2); }
+.player__time { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+.player__wave {
+  display: block;
+  width: 100%;
+  height: 60px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.player__wave:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+}
+
+/* Показывается, только если браузер не осилил звук. */
+.player__fallback { display: none; font-size: 0.9375rem; color: var(--ink-3); }
+.player--dead { display: block; }
+.player--dead .player__play,
+.player--dead .player__body { display: none; }
+.player--dead .player__fallback { display: block; }
+
+@media (max-width: 520px) {
+  .player { gap: 14px; padding: 16px; }
+  .player__play { width: 48px; height: 48px; }
+  .player__wave { height: 48px; }
+}
+
+/* ─── Праздничные искры ──────────────────────────────────────────── */
+/* Холст один на страницу, но частицы рождаются только в зонах
+   [data-spark-zone] — первый экран и финал. Фиксированный слой:
+   не перерисовывается при прокрутке и не трогает раскладку. */
+.sparkle {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+/* Содержимое секций поверх искр. */
+.hero__inner, .final__inner { z-index: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sparkle { display: none; }
+}
+
+/* ─── Карусель работ ─────────────────────────────────────────────── */
+.showcase__screen { position: relative; }
+
+.work-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 420ms var(--ease);
+}
+
+.work-video.is-on { opacity: 1; position: relative; }
+
+@media (prefers-reduced-motion: reduce) {
+  .work-video { transition: none; }
+}
+
+/* Стрелки поверх рамки: на телефоне тесно, поэтому там их прячем
+   и оставляем свайп с точками. */
+.showcase__nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  display: none;
+  place-items: center;
+  border: 1px solid var(--glass-edge);
+  border-top-color: var(--glass-line);
+  border-radius: 50%;
+  background: rgba(12, 13, 16, 0.72);
+  backdrop-filter: blur(10px);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color 160ms var(--ease);
+}
+
+.showcase__nav:hover { background: rgba(12, 13, 16, 0.9); }
+.showcase__nav svg { width: 20px; height: 20px; }
+.showcase__nav--prev { left: 12px; }
+.showcase__nav--next { right: 12px; }
+
+@media (min-width: 760px) {
+  .showcase__nav { display: grid; }
+}
+
+.showcase__dots {
+  margin-top: 14px;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.dot {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+/* Сама точка рисуется псевдоэлементом: зона нажатия остаётся 44px,
+   а видимая точка маленькая. */
+.dot::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  transition: background-color 200ms var(--ease), transform 200ms var(--ease);
+}
+
+.dot.is-on::after { background: var(--warm); transform: scale(1.3); }
+
+.showcase__dots + .player { margin-top: 8px; }
+
+/* Плеер под телефоном — компактнее секционного. На мобильном выходит
+   за ширину рамки: внутри неё имя и время обрезались. */
+.player--hero {
+  margin-top: 16px;
+  padding: 14px 16px;
+  gap: 14px;
+  width: 100vw;
+  max-width: calc(100vw - var(--pad) * 2);
+  margin-inline: calc(50% - 50vw + var(--pad));
+}
+
+@media (min-width: 900px) {
+  .player--hero { width: auto; max-width: none; margin-inline: 0; }
+}
+.player--hero .player__play { width: 48px; height: 48px; }
+.player--hero .player__wave { height: 46px; }
+
+/* ═══ Страница входа ═══════════════════════════════════════════════
+   Референс Михаила: стеклянная карточка, светящаяся кромка, эффект при
+   наведении. Кромка — градиент ПО КОНТУРУ (§6 системы), а не заливка:
+   заливка градиентом на кнопке запрещена (§4) как метка ИИ. Свет один
+   на всю страницу — сверху слева. */
+
+.auth {
+  min-height: 100vh;
+  min-height: 100dvh;   /* dvh: на мобильном 100vh уезжает под адресную строку */
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+.auth__main {
+  display: grid;
+  place-items: center;
+  padding: 40px var(--pad) 64px;
+}
+
+/* Зарево за карточкой. Не фиолетовая заливка экрана (запрещена) —
+   пятно света на угольном фоне, от которого светится кромка стекла. */
+.auth__glow {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(closest-side, rgba(139, 92, 246, 0.18), transparent 70%)
+      50% 38% / 900px 620px no-repeat,
+    radial-gradient(closest-side, rgba(79, 168, 245, 0.10), transparent 70%)
+      18% 12% / 620px 520px no-repeat;
+}
+
+/* ─── Карточка ─────────────────────────────────────────────────── */
+
+.card-3d {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 440px;
+  /* Перспектива на обёртке, а не на самой панели: иначе наклон
+     считается от центра каждого элемента и карточка ломается. */
+  perspective: 1000px;
+}
+
+.auth-card {
+  position: relative;
+  padding: 40px 36px 32px;
+  border-radius: var(--radius);
+  background: rgba(26, 29, 35, 0.72);
+  border: 1px solid var(--glass-edge);
+  border-top-color: var(--glass-line);
+  backdrop-filter: blur(16px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 24px 60px rgba(0, 0, 0, 0.55);
+  transform-style: preserve-3d;
+  transition: transform 260ms var(--ease), box-shadow 260ms var(--ease);
+  will-change: transform;
+}
+
+/* Неоновая кромка (§6). Градиент по контуру через маску: рисуем рамку
+   толщиной 1px и вырезаем середину, ореола вокруг элемента нет. */
+.auth-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(140deg,
+    var(--cyan), transparent 42%, transparent 58%, var(--violet));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0.55;
+  transition: opacity 260ms var(--ease);
+}
+
+/* Блик — стекло ловит свет оттуда, где курсор. Позиция приходит из JS
+   переменными --mx/--my; без скрипта блик просто не виден. */
+.auth-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 0%),
+                              rgba(255, 255, 255, 0.10), transparent 60%);
+  opacity: 0;
+  transition: opacity 260ms var(--ease);
+  pointer-events: none;
+}
+
+.card-3d:hover .auth-card::after { opacity: 1; }
+.card-3d:hover .auth-card::before { opacity: 0.9; }
+
+/* ─── Содержимое ───────────────────────────────────────────────── */
+
+/* Содержимое приподнято над стеклом: без translateZ текст при наклоне
+     едет вместе с панелью и выглядит наклейкой, а не глубиной. */
+.auth-card__inner { transform: translateZ(28px); }
+
+.auth-card h1 {
+  margin: 0 0 8px;
+  font-size: clamp(1.625rem, 4vw, 2rem);
+  line-height: 1.2;
+}
+
+.auth-card__lead {
+  margin: 0 0 28px;
+  color: var(--ink-2);
+  font-size: 0.9375rem;
+}
+
+.field { margin-bottom: 18px; }
+
+.field label {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+.field input {
+  width: 100%;
+  min-height: 48px;
+  padding: 13px 16px;
+  border-radius: var(--radius-sm);
+  background: rgba(12, 13, 16, 0.55);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font: inherit;
+  transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+
+.field input::placeholder { color: var(--ink-3); }
+
+/* Фокус виден и мышью, и с клавиатуры. Тонкая рамка вместо ореола:
+   свечение принадлежит стеклу, не полю ввода. */
+.field input:focus {
+  outline: none;
+  border-color: var(--violet);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18);
+}
+
+.field input:focus-visible { outline: 2px solid transparent; }
+
+.auth-card .btn { width: 100%; margin-top: 6px; }
+
+.auth-card__foot {
+  margin: 22px 0 0;
+  text-align: center;
+  font-size: 0.9375rem;
+  color: var(--ink-2);
+}
+
+.auth-card__foot a { color: var(--ink); text-underline-offset: 4px; }
+
+.auth__note {
+  position: relative;
+  z-index: 1;
+  max-width: 440px;
+  margin: 20px auto 0;
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--ink-3);
+}
+
+/* ─── Уступки среде ────────────────────────────────────────────── */
+
+/* Прозрачность роняет контраст текста (мы уже ловили 1.1:1 на панелях
+   лендинга): при запрете прозрачности — сплошная поверхность. */
+@media (prefers-reduced-transparency: reduce) {
+  .auth-card { background: var(--surface); backdrop-filter: none; }
+  .auth__glow { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-card { transition: none; }
+  .auth-card__inner { transform: none; }
+}
+
+@media (max-width: 480px) {
+  .auth-card { padding: 32px 22px 26px; }
+  /* Наклон на телефоне не нужен — курсора нет, а палец закрывает карточку. */
+  .card-3d { perspective: none; }
+}

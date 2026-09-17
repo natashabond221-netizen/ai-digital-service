@@ -1,0 +1,1116 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio Digital — песня и клип в подарок</title>
+<meta name="description" content="Загрузите фотографии и расскажите о человеке — получите песню и клип, которые существуют в одном экземпляре.">
+
+<!-- Карточка ссылки в мессенджерах и соцсетях. Для нас это не
+     «SEO-галочка», а главный канал: продукт дарят и пересылают в чат,
+     и ссылка обязана выглядеть подарком, а не серым прямоугольником.
+
+     Домен подтверждён 17.09.2026: лендинг занимает КОРЕНЬ
+     studio.aidigitalservice.ru, сама Studio съехала под /app/ за пароль.
+     Адреса обязаны быть полными (https://…): относительный путь
+     мессенджеры не разворачивают. -->
+<link rel="canonical" href="https://studio.aidigitalservice.ru/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Studio Digital">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:url" content="https://studio.aidigitalservice.ru/">
+<meta property="og:title" content="Песня, которой ни у кого больше не будет">
+<meta property="og:description" content="Расскажите о человеке и загрузите фотографии — через двадцать минут готовы песня и клип про него: по имени, с его привычками и любимыми фразами.">
+<meta property="og:image" content="https://studio.aidigitalservice.ru/assets/og-cover.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Песня, которой ни у кого больше не будет — Studio Digital">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Песня, которой ни у кого больше не будет">
+<meta name="twitter:description" content="Расскажите о человеке и загрузите фотографии — через двадцать минут готовы песня и клип.">
+<meta name="twitter:image" content="https://studio.aidigitalservice.ru/assets/og-cover.jpg">
+
+<!-- Шрифты локальные, не с Google: их загрузка занимала 2.3 секунды и
+     держала LCP на 2.86с при цели 2.5. Оставлены только кириллица и
+     латиница — греческий и вьетнамский нам не нужны. -->
+<link rel="preload" href="assets/fonts/PlayfairDisplay-500-cyrillic.woff2"
+      as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/Manrope-400-cyrillic.woff2"
+      as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/fonts.css">
+<link rel="stylesheet" href="assets/site.css">
+
+<!-- Структурированные данные: из чего складывается карточка услуги в
+     поиске. Цены здесь обязаны совпадать с блоком тарифов на странице —
+     расхождение поисковики считают обманом и снимают разметку.
+
+     Отзыв Руслана НАМЕРЕННО не размечен как Review: клип ему подарили,
+     он не платил. Разметка Review рисует в выдаче звёзды покупателя —
+     мы бы выдали подарок за покупку. На странице отзыв остаётся, там
+     прямо написано, что это подарок. -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Service",
+  "name": "Песня и клип в подарок",
+  "serviceType": "Персональная песня и видеоклип по фотографиям",
+  "description": "Песня и клип про конкретного человека: по имени, с его привычками и любимыми фразами. Создаются по вашему рассказу и фотографиям за двадцать минут.",
+  "provider": {
+    "@type": "Organization",
+    "name": "Studio Digital",
+    "url": "https://studio.aidigitalservice.ru/"
+  },
+  "areaServed": { "@type": "Country", "name": "Россия" },
+  "offers": [
+    {
+      "@type": "Offer",
+      "name": "Песня",
+      "price": "490",
+      "priceCurrency": "RUB",
+      "category": "Разовая покупка"
+    },
+    {
+      "@type": "Offer",
+      "name": "Песня и клип",
+      "price": "3490",
+      "priceCurrency": "RUB",
+      "category": "Разовая покупка"
+    },
+    {
+      "@type": "Offer",
+      "name": "Клип к готовой песне",
+      "price": "1490",
+      "priceCurrency": "RUB",
+      "category": "Разовая покупка"
+    },
+    {
+      "@type": "Offer",
+      "name": "Для ведущих — 8 песен и 8 клипов в месяц",
+      "price": "7900",
+      "priceCurrency": "RUB",
+      "category": "Пакет на месяц"
+    }
+  ]
+}
+</script>
+
+<!-- Счётчик. Грузится сам, отложенно, после первого касания страницы:
+     внешний скрипт в head съел бы весь запас LCP (сейчас 192 мс). -->
+<script src="assets/analytics.js" defer></script>
+</head>
+<body>
+
+<header class="header">
+  <div class="container header__inner">
+    <a class="logo" href="/">Studio&nbsp;<b>Digital</b></a>
+    <!-- «Войти» вернётся, когда появится настоящая регистрация: сейчас
+         входить некуда — доступ открывается вручную после заявки. -->
+    <a class="btn btn--ghost" href="#request" data-track="login">Узнать о запуске</a>
+  </div>
+</header>
+
+<main>
+  <!-- Искры живут ТОЛЬКО в первом экране и финале: мерцающий фон по всей
+       странице утомляет за минуту и читается как дешёвый шаблон. -->
+  <canvas class="sparkle" data-sparkle aria-hidden="true"></canvas>
+
+  <section class="hero" data-spark-zone>
+    <div class="container hero__inner">
+
+      <div class="hero__copy">
+        <h1 class="hero__title rise rise--1">
+          Песня, которой<br>
+          <em>ни у кого</em><br>
+          больше не будет
+        </h1>
+
+        <p class="hero__lead rise rise--2">
+          Расскажите о человеке и загрузите несколько фотографий.
+          Через двадцать минут у вас готовы песня и клип — про него,
+          по имени, с его привычками и любимыми фразами.
+        </p>
+
+        <div class="hero__actions rise rise--2">
+          <a class="btn btn--primary" href="#request" data-track="signup_hero">
+            Узнать о запуске
+          </a>
+          <button class="btn btn--ghost" type="button" data-play-hero>Послушать песню</button>
+        </div>
+
+        <p class="hero__note rise rise--3">
+          Свадьба, юбилей, день рождения, годовщина
+        </p>
+      </div>
+
+      <!-- Карусель работ: клип и песня переключаются ВМЕСТЕ. Всё
+           настоящее — собрано нашим Studio, не мокапы. По мере
+           появления клиентов сюда добавляются новые работы. -->
+      <div class="showcase rise rise--3" data-works>
+        <div class="showcase__frame">
+          <div class="showcase__screen">
+            <video class="work-video is-on"
+                   data-work="0"
+                   src="assets/hero-clip.mp4"
+                   poster="assets/hero-poster.webp"
+                   width="540" height="960"
+                   autoplay muted loop playsinline preload="metadata"
+                   aria-label="Фрагмент клипа для Ани и Максима"></video>
+            <video class="work-video"
+                   data-work="1"
+                   src="assets/hero-clip-ruslan.mp4"
+                   poster="assets/hero-poster-ruslan.webp"
+                   width="540" height="960"
+                   muted loop playsinline preload="none"
+                   aria-label="Фрагмент клипа для Руслана"></video>
+          </div>
+
+          <button class="showcase__nav showcase__nav--prev" type="button"
+                  aria-label="Предыдущая работа">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"
+              fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="showcase__nav showcase__nav--next" type="button"
+                  aria-label="Следующая работа">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"
+              fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+
+        <p class="showcase__caption" data-work-caption>Клип для Ани и Максима, 2:34</p>
+
+        <div class="showcase__dots" role="tablist" aria-label="Работы">
+          <button class="dot is-on" type="button" role="tab"
+                  aria-selected="true" aria-label="Аня и Максим"></button>
+          <button class="dot" type="button" role="tab"
+                  aria-selected="false" aria-label="Руслан"></button>
+        </div>
+
+        <!-- Плеер под телефоном: песня переключается вместе с клипом. -->
+        <div class="player player--hero" data-player>
+          <audio preload="none" aria-label="Песня из показанного клипа">
+            <source src="assets/song-anya-maxim.webm" type="audio/webm; codecs=opus">
+            <source src="assets/song-anya-maxim.m4a" type="audio/mp4">
+          </audio>
+
+          <button class="player__play" type="button" aria-label="Слушать песню">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path class="player__icon-play" d="M8 5.5v13l11-6.5z"/>
+              <g class="player__icon-pause" hidden>
+                <rect x="8" y="5.5" width="3.2" height="13" rx="1"/>
+                <rect x="14" y="5.5" width="3.2" height="13" rx="1"/>
+              </g>
+            </svg>
+          </button>
+
+          <div class="player__body">
+            <div class="player__top">
+              <span class="player__title" data-work-song>Аня и Максим</span>
+              <span class="player__time" aria-hidden="true">2:34</span>
+            </div>
+            <canvas class="player__wave" width="900" height="120"
+                    role="slider" tabindex="0" aria-label="Перемотка песни"
+                    aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
+          </div>
+
+          <p class="player__fallback">
+            Браузер не умеет проигрывать звук —
+            <a href="assets/song-anya-maxim.m4a">скачайте файл</a>.
+          </p>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ─── Живой пример ─────────────────────────────────────────── -->
+  <section class="section" id="example">
+    <div class="container">
+      <div class="split">
+        <div>
+          <h2 class="reveal">Клип, который<br>смотрели всей семьёй</h2>
+          <p class="section__lead reveal">
+            Мы сделали песню и клип для Руслана и подарили — просто так,
+            чтобы посмотреть, как это работает на живом человеке.
+            Он показал клип дома, всей семьёй.
+          </p>
+          <dl class="facts reveal">
+            <div class="facts__row">
+              <dt>Что загрузили</dt>
+              <dd>несколько фотографий и рассказ о человеке</dd>
+            </div>
+            <div class="facts__row">
+              <dt>Сколько ждали</dt>
+              <dd>20 минут</dd>
+            </div>
+            <div class="facts__row">
+              <dt>Что получили</dt>
+              <dd>песню и клип — послушать можно выше</dd>
+            </div>
+          </dl>
+        </div>
+
+
+        <figure class="quote reveal">
+          <blockquote>
+            Смотрели всей семьёй. Эмоции зашкаливали — никто не ожидал,
+            что получится настолько про нас.
+          </blockquote>
+          <figcaption>
+            <strong>Руслан</strong>, друг основателя. Клип мы подарили —
+            он ни за что не платил.
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- ─── Как это работает ─────────────────────────────────────── -->
+  <section class="section section--alt" id="how">
+    <div class="container">
+      <h2 class="reveal">Три шага</h2>
+
+      <ol class="steps">
+        <li class="step reveal">
+          <div class="step__body">
+            <span class="step__num">01</span>
+            <h3>Расскажите о человеке</h3>
+            <p>
+              Имя, характер, привычки, любимая фраза. Чем конкретнее,
+              тем меньше песня похожа на поздравление из интернета.
+            </p>
+          </div>
+          <img class="step__img" src="assets/photos/step-photos.webp"
+               alt="Фотографии разложены на столе" width="1600" height="1600"
+               loading="lazy">
+        </li>
+
+        <li class="step step--flip reveal">
+          <div class="step__body">
+            <span class="step__num">02</span>
+            <h3>Загрузите фотографии</h3>
+            <p>
+              По снимку на каждого, кто должен попасть в кадр, и одно
+              общее. Лица узнаются — это и есть самая сложная часть.
+            </p>
+          </div>
+          <img class="step__img" src="assets/photos/step-listen.webp"
+               alt="Девушка слушает музыку в наушниках"
+               width="1600" height="1600" loading="lazy">
+        </li>
+
+        <li class="step reveal">
+          <div class="step__body">
+            <span class="step__num">03</span>
+            <h3>Заберите готовое</h3>
+            <p>
+              Песня и клип приходят в личный кабинет. Скачивайте,
+              отправляйте, показывайте на празднике с телефона.
+            </p>
+          </div>
+          <img class="step__img" src="assets/photos/step-gift.webp"
+               alt="Двое смотрят клип на телефоне"
+               width="1600" height="1600" loading="lazy">
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ─── Поводы ───────────────────────────────────────────────── -->
+  <section class="section" id="occasions">
+    <div class="container">
+      <h2 class="reveal">Поводы</h2>
+      <p class="section__lead reveal">
+        Работает там, где важен конкретный человек, а не дата в календаре.
+      </p>
+
+      <div class="cards">
+        <figure class="card reveal">
+          <img src="assets/photos/wedding.webp" alt="Свадьба"
+               width="1600" height="2193" loading="lazy">
+          <figcaption>
+            <h3>Свадьба</h3>
+            <p>Песня вместо тоста: её слушают все и помнят дольше.</p>
+          </figcaption>
+        </figure>
+
+        <figure class="card reveal">
+          <img src="assets/photos/anniversary.webp" alt="Годовщина"
+               width="1600" height="2193" loading="lazy">
+          <figcaption>
+            <h3>Годовщина</h3>
+            <p>Про вашу историю: как встретились, что пережили вместе.</p>
+          </figcaption>
+        </figure>
+
+        <figure class="card reveal">
+          <img src="assets/photos/birthday.webp" alt="День рождения"
+               width="1600" height="2193" loading="lazy">
+          <figcaption>
+            <h3>День рождения</h3>
+            <p>Имя в припеве, привычки в куплете, друзья в кадре.</p>
+          </figcaption>
+        </figure>
+
+        <figure class="card reveal">
+          <img src="assets/photos/family.webp" alt="Юбилей"
+               width="1600" height="2193" loading="lazy">
+          <figcaption>
+            <h3>Юбилей</h3>
+            <p>Для родителей и бабушек, которым трудно выбрать подарок.</p>
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- ─── Цены ─────────────────────────────────────────────────── -->
+  <section class="section section--alt" id="pricing">
+    <div class="container">
+      <h2 class="reveal">Сколько стоит</h2>
+      <p class="section__lead reveal">
+        Платите за подарок, а не за месяц. Пакет — только тем, кто
+        поздравляет каждые выходные.
+      </p>
+
+      <div class="plans">
+        <div class="plan reveal">
+          <h3>Песня</h3>
+          <p class="plan__price">490 <span>₽</span></p>
+          <p class="plan__note">Один подарок</p>
+          <ul class="plan__list">
+            <li>Текст по вашему рассказу</li>
+            <li>Вокал на выбор</li>
+            <li>Файл остаётся у вас навсегда</li>
+          </ul>
+          <a class="btn btn--ghost plan__btn" data-track="plan_song"
+             href="#request">Узнать о запуске</a>
+        </div>
+
+        <div class="plan plan--lead reveal">
+          <h3>Песня и клип</h3>
+          <p class="plan__price">3 490 <span>₽</span></p>
+          <p class="plan__note">Полный подарок</p>
+          <ul class="plan__list">
+            <li>Песня по вашей истории</li>
+            <li>Клип с лицами из ваших фотографий</li>
+            <li>Субтитры по словам песни</li>
+            <li>Вертикальный формат для телефона</li>
+          </ul>
+          <a class="btn btn--primary plan__btn" data-track="plan_song_clip"
+             href="#request">Узнать о запуске</a>
+        </div>
+
+        <div class="plan reveal">
+          <h3>Для ведущих</h3>
+          <p class="plan__price">7 900 <span>₽</span><small>/мес</small></p>
+          <p class="plan__note">Праздник за праздником</p>
+          <ul class="plan__list">
+            <li>8 песен и 8 клипов в месяц</li>
+            <li>Хватает на все выходные сезона</li>
+            <li>Сверх пакета — по половине цены</li>
+          </ul>
+          <a class="btn btn--ghost plan__btn" data-track="plan_host"
+             href="#request">Узнать о запуске</a>
+        </div>
+      </div>
+
+      <p class="plans__note reveal">
+        Клип отдельно к готовой песне — 1 490 ₽.
+        Ведущим и агентствам, кому нужно больше, подберём объём
+        на входе в студию.
+      </p>
+    </div>
+  </section>
+
+  <!-- ─── Вопросы ──────────────────────────────────────────────── -->
+  <section class="section" id="faq">
+    <div class="container">
+      <h2 class="reveal">Вопросы</h2>
+
+      <div class="faq">
+        <details class="faq__item reveal">
+          <summary>Сколько это занимает?</summary>
+          <p>
+            Песня — пара минут. Клип занимает от пятнадцати до двадцати пяти
+            минут: девять сцен собираются по очереди. Можно закрыть
+            вкладку, готовое придёт в кабинет.
+          </p>
+        </details>
+
+        <details class="faq__item reveal">
+          <summary>Лица получаются похожими?</summary>
+          <p>
+            Да, если загрузить чёткий портрет на каждого человека.
+            Групповое фото годится как общий кадр, но для узнаваемости
+            нужны отдельные снимки, по такому же принципу работает
+            любая фотостудия.
+          </p>
+        </details>
+
+        <details class="faq__item reveal">
+          <summary>А если не понравится текст?</summary>
+          <p>
+            Текст показывается до генерации музыки, и переписать его
+            можно сколько угодно раз — это бесплатно. Платная часть
+            начинается только после того, как вы согласились.
+          </p>
+        </details>
+
+        <details class="faq__item reveal">
+          <summary>Что с фотографиями после?</summary>
+          <p>
+            Они нужны только для вашего клипа. Мы не публикуем их
+            и не используем в рекламе. Люди на этой странице
+            вымышленные, клип для Ани и Максима мы собрали сами.
+          </p>
+        </details>
+
+        <details class="faq__item reveal">
+          <summary>Можно подарить в день праздника?</summary>
+          <p>
+            Лучше накануне. Генерация занимает минуты, но если захочется
+            переделать текст или заменить фотографию, запас времени
+            не помешает.
+          </p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ─── Финал: заявка ────────────────────────────────────────── -->
+  <!-- Форма живёт прямо здесь, а не на отдельной странице: человеку
+       понятнее, а до заявки остаётся один клик вместо двух.
+       Регистрации пока нет — ни входа, ни паролей, поэтому и не
+       спрашиваем их: обещать доступ, которого нет, нечестно. Приходит
+       имя и почта, отвечает живой человек. -->
+  <section class="final" id="request" data-spark-zone>
+    <div class="container final__inner">
+      <h2 class="reveal">Подарок, который<br>нельзя купить дважды</h2>
+      <p class="reveal">
+        Мы открываем доступ по одному — чтобы каждой песней успеть
+        заняться вручную. Оставьте почту, и мы напишем, когда подойдёт
+        ваша очередь.
+      </p>
+
+      <form class="request reveal" id="request-form" novalidate>
+        <div class="request__row">
+          <label class="request__field">
+            <span>Как вас зовут</span>
+            <input type="text" name="name" required autocomplete="given-name"
+                   placeholder="Михаил">
+          </label>
+          <label class="request__field">
+            <span>Почта</span>
+            <input type="email" name="email" required autocomplete="email"
+                   placeholder="you@example.com">
+          </label>
+        </div>
+        <button class="btn btn--primary" type="submit"
+                data-track="signup_final">Узнать о запуске</button>
+        <!-- role=status: экранный диктор прочитает ответ сам, без
+             перевода фокуса — человек не теряет место в форме. -->
+        <p class="request__note" id="request-note" role="status"></p>
+      </form>
+    </div>
+  </section>
+</main>
+
+<footer class="footer footer--full">
+  <div class="container">
+    <!-- Реквизиты и контакты обязательны для модерации платёжного
+         сервиса: он проверяет, что за сайтом стоит конкретное лицо,
+         с которым покупателю есть о чём говорить. Для самозанятого
+         требуется ФИО полностью и ИНН. -->
+    <div class="footer__grid">
+      <div class="footer__col">
+        <span class="footer__brand">Studio&nbsp;Digital</span>
+        <p>Песня и клип про близкого человека — по вашему рассказу
+           и фотографиям.</p>
+      </div>
+
+      <div class="footer__col">
+        <h3>Документы</h3>
+        <a href="oferta.html">Публичная оферта</a>
+        <a href="politika.html">Персональные данные</a>
+      </div>
+
+      <div class="footer__col">
+        <h3>Связаться</h3>
+        <a href="mailto:m.gorbunov@aidigitalservice.ru">m.gorbunov@aidigitalservice.ru</a>
+        <p class="footer__hours">Отвечаем в течение рабочего дня</p>
+      </div>
+    </div>
+
+    <div class="footer__legal">
+      <span>Самозанятый Горбунов Михаил Владимирович</span>
+      <span>ИНН 595700976599</span>
+      <span>г. Пермь</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+// Проявление секций при прокрутке. Наблюдатель, а не слушатель скролла:
+// последний дёргается на каждый пиксель и роняет FPS на телефоне.
+(function () {
+  var items = document.querySelectorAll('.reveal');
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  if (reduce || !('IntersectionObserver' in window)) {
+    items.forEach(function (el) { el.classList.add('is-in'); });
+    return;
+  }
+
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      // Соседи внутри одного блока проявляются со сдвигом — это читается
+      // как очередь, а не как одновременная вспышка.
+      var group = e.target.parentElement.querySelectorAll('.reveal');
+      var idx = Array.prototype.indexOf.call(group, e.target);
+      e.target.style.transitionDelay = Math.min(idx, 4) * 60 + 'ms';
+      e.target.classList.add('is-in');
+      io.unobserve(e.target);
+    });
+  }, { rootMargin: '0px 0px -10% 0px', threshold: 0.1 });
+
+  items.forEach(function (el) { io.observe(el); });
+})();
+</script>
+
+<script>
+// Кнопка первого экрана запускает плеер, который стоит рядом: раньше
+// она прокручивала вниз, хотя слушать можно не сходя с места.
+(function () {
+  var btn = document.querySelector('[data-play-hero]');
+  var play = document.querySelector('[data-player] .player__play');
+  if (btn && play) btn.addEventListener('click', function () { play.click(); });
+})();
+</script>
+
+<script>
+// Карусель работ: клип и песня переключаются ВМЕСТЕ. Новые работы
+// добавляются сюда — разметкой video + строкой в WORKS.
+(function () {
+  var box = document.querySelector('[data-works]');
+  if (!box) return;
+
+  var WORKS = [
+    { caption: 'Клип для Ани и Максима, 2:34', song: 'Аня и Максим',
+      webm: 'assets/song-anya-maxim.webm', m4a: 'assets/song-anya-maxim.m4a' },
+    { caption: 'Клип для Руслана, 2:11', song: 'Руслан',
+      webm: 'assets/song-ruslan.webm', m4a: 'assets/song-ruslan.m4a' }
+  ];
+
+  var videos = [].slice.call(box.querySelectorAll('.work-video'));
+  var dots = [].slice.call(box.querySelectorAll('.dot'));
+  var caption = box.querySelector('[data-work-caption]');
+  var songName = box.querySelector('[data-work-song]');
+  var audio = box.querySelector('audio');
+  var cur = 0;
+
+  function show(i) {
+    i = (i + WORKS.length) % WORKS.length;
+    if (i === cur) return;
+
+    videos[cur].classList.remove('is-on');
+    videos[cur].pause();
+    videos[i].classList.add('is-on');
+    // play() отклоняется, если вкладка скрыта — глушим, это не ошибка.
+    videos[i].play().catch(function () {});
+
+    dots[cur].classList.remove('is-on');
+    dots[cur].setAttribute('aria-selected', 'false');
+    dots[i].classList.add('is-on');
+    dots[i].setAttribute('aria-selected', 'true');
+
+    caption.textContent = WORKS[i].caption;
+    songName.textContent = WORKS[i].song;
+
+    // Песня меняется вместе с клипом: играющую останавливаем, иначе
+    // старая продолжила бы звучать под новым видео.
+    var wasPlaying = !audio.paused;
+    audio.pause();
+    audio.querySelectorAll('source')[0].src = WORKS[i].webm;
+    audio.querySelectorAll('source')[1].src = WORKS[i].m4a;
+    audio.load();
+    if (wasPlaying) audio.play().catch(function () {});
+
+    cur = i;
+  }
+
+  box.querySelector('.showcase__nav--prev')
+     .addEventListener('click', function () { show(cur - 1); });
+  box.querySelector('.showcase__nav--next')
+     .addEventListener('click', function () { show(cur + 1); });
+
+  dots.forEach(function (d, i) {
+    d.addEventListener('click', function () { show(i); });
+  });
+
+  // Свайп на телефоне, где стрелок нет.
+  var x0 = null;
+  box.addEventListener('touchstart', function (e) {
+    x0 = e.changedTouches[0].clientX;
+  }, { passive: true });
+
+  box.addEventListener('touchend', function (e) {
+    if (x0 === null) return;
+    var dx = e.changedTouches[0].clientX - x0;
+    if (Math.abs(dx) > 48) show(cur + (dx < 0 ? 1 : -1));
+    x0 = null;
+  }, { passive: true });
+})();
+</script>
+
+<script>
+// Плеер со спектром по настоящим частотам песни. Web Audio анализирует
+// поток, canvas рисует столбики; на пиках вверх летят искры.
+(function () {
+  var root = document.querySelector('[data-player]');
+  if (!root) return;
+
+  var audio = root.querySelector('audio');
+  var btn = root.querySelector('.player__play');
+  var wave = root.querySelector('.player__wave');
+  var timeEl = root.querySelector('.player__time');
+  var iconPlay = root.querySelector('.player__icon-play');
+  var iconPause = root.querySelector('.player__icon-pause');
+
+  if (!audio.canPlayType('audio/mp4') && !audio.canPlayType('audio/webm; codecs=opus')) {
+    root.classList.add('player--dead');
+    return;
+  }
+
+  var ctx2d = wave.getContext('2d');
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var actx, analyser, bins, sparks = [], raf = null;
+
+  var BARS = 64;
+  var VIOLET = [139, 92, 246];
+  var CYAN = [79, 168, 245];
+  var WARM = [232, 183, 138];
+
+  var FALLBACK_SEC = 153.7;  // длина песни; страхует Infinity у потоковых контейнеров
+
+  function dur() {
+    return isFinite(audio.duration) && audio.duration ? audio.duration : FALLBACK_SEC;
+  }
+
+  function mmss(sec) {
+    if (!isFinite(sec)) return '0:00';
+    var m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  // Аудио-граф поднимается ЛЕНИВО, по первому нажатию: браузеры не дают
+  // создать AudioContext без действия человека.
+  function ensureGraph() {
+    if (actx) return;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    actx = new AC();
+    var src = actx.createMediaElementSource(audio);
+    analyser = actx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.75;
+    bins = new Uint8Array(analyser.frequencyBinCount);
+    src.connect(analyser);
+    analyser.connect(actx.destination);
+  }
+
+  function fit() {
+    var r = window.devicePixelRatio || 1;
+    var w = wave.clientWidth, h = wave.clientHeight;
+    if (!w || !h) return;
+    wave.width = Math.round(w * r);
+    wave.height = Math.round(h * r);
+    ctx2d.setTransform(r, 0, 0, r, 0, 0);
+  }
+
+  function mix(a, b, t) {
+    return 'rgb(' + Math.round(a[0] + (b[0] - a[0]) * t) + ',' +
+                    Math.round(a[1] + (b[1] - a[1]) * t) + ',' +
+                    Math.round(a[2] + (b[2] - a[2]) * t) + ')';
+  }
+
+  function draw() {
+    var w = wave.clientWidth, h = wave.clientHeight;
+    ctx2d.clearRect(0, 0, w, h);
+
+    var played = Math.min(1, audio.currentTime / dur());
+    // На узком экране 64 столбика с зазором 3px не помещаются, ширина
+    // уходит в минус и roundRect падает на отрицательном радиусе.
+    // Зазор сжимается, ширина не опускается ниже 1px.
+    var gap = w / BARS > 6 ? 3 : 1;
+    var bw = Math.max(1, (w - gap * (BARS - 1)) / BARS);
+
+    if (analyser) analyser.getByteFrequencyData(bins);
+
+    for (var i = 0; i < BARS; i++) {
+      // Низкие частоты занимают начало спектра и звучат громче — берём
+      // корень от позиции, иначе половина полосы стоит мёртвая.
+      var idx = Math.floor(Math.pow(i / BARS, 1.6) * (bins ? bins.length : 1) * 0.8);
+      var v = bins ? bins[idx] / 255 : 0;
+      var bh = Math.max(2, v * h * 0.92);
+      var x = i * (bw + gap);
+      var y = (h - bh) / 2;
+
+      // Цвет по частоте: низ фиолетовый, верх голубой.
+      var t = i / (BARS - 1);
+      ctx2d.fillStyle = mix(VIOLET, CYAN, t);
+      ctx2d.globalAlpha = x / w <= played ? 1 : 0.32;
+      ctx2d.beginPath();
+      ctx2d.roundRect(x, y, bw, bh, bw / 2);
+      ctx2d.fill();
+
+      // Искры на пиках — «брызги» вверх от дорожки.
+      if (!reduce && v > 0.72 && Math.random() < 0.14 && sparks.length < 90) {
+        sparks.push({
+          x: x + bw / 2, y: y,
+          vx: (Math.random() - 0.5) * 0.5,
+          vy: -(0.7 + Math.random() * 1.5),
+          life: 1, r: 0.8 + Math.random() * 1.4
+        });
+      }
+    }
+
+    ctx2d.globalAlpha = 1;
+
+    for (var j = sparks.length - 1; j >= 0; j--) {
+      var s = sparks[j];
+      s.x += s.vx; s.y += s.vy; s.vy += 0.012; s.life -= 0.018;
+      if (s.life <= 0) { sparks.splice(j, 1); continue; }
+      ctx2d.globalAlpha = Math.max(0, s.life) * 0.9;
+      ctx2d.fillStyle = mix(WARM, CYAN, 1 - s.life);
+      ctx2d.beginPath();
+      ctx2d.arc(s.x, s.y, s.r * s.life, 0, Math.PI * 2);
+      ctx2d.fill();
+    }
+    ctx2d.globalAlpha = 1;
+
+    wave.setAttribute('aria-valuenow', Math.round(played * 100));
+    timeEl.textContent = mmss(audio.currentTime) + ' / ' + mmss(dur());
+
+    if (!audio.paused) raf = requestAnimationFrame(draw);
+    else raf = null;
+  }
+
+  function play() {
+    ensureGraph();
+    if (actx && actx.state === 'suspended') actx.resume();
+    audio.play().catch(function () { root.classList.add('player--dead'); });
+  }
+
+  btn.addEventListener('click', function () {
+    audio.paused ? play() : audio.pause();
+  });
+
+  audio.addEventListener('play', function () {
+    iconPlay.hidden = true; iconPause.hidden = false;
+    btn.setAttribute('aria-label', 'Пауза');
+    if (!raf) raf = requestAnimationFrame(draw);
+  });
+
+  audio.addEventListener('pause', function () {
+    iconPlay.hidden = false; iconPause.hidden = true;
+    btn.setAttribute('aria-label', 'Слушать песню');
+  });
+
+  audio.addEventListener('ended', function () { sparks.length = 0; draw(); });
+  audio.addEventListener('loadedmetadata', function () {
+    timeEl.textContent = mmss(0) + ' / ' + mmss(dur());
+  });
+  audio.addEventListener('error', function () { root.classList.add('player--dead'); });
+
+  function seekTo(ratio) {
+    audio.currentTime = Math.max(0, Math.min(1, ratio)) * dur();
+    if (audio.paused) draw();
+  }
+
+  wave.addEventListener('click', function (e) {
+    var r = wave.getBoundingClientRect();
+    seekTo((e.clientX - r.left) / r.width);
+  });
+
+  wave.addEventListener('keydown', function (e) {
+    var d = dur();
+    if (e.key === 'ArrowRight') { seekTo((audio.currentTime + 5) / d); e.preventDefault(); }
+    if (e.key === 'ArrowLeft')  { seekTo((audio.currentTime - 5) / d); e.preventDefault(); }
+    if (e.key === ' ' || e.key === 'Enter') {
+      audio.paused ? play() : audio.pause(); e.preventDefault();
+    }
+  });
+
+  window.addEventListener('resize', function () { fit(); if (audio.paused) draw(); });
+  fit();
+  draw();
+})();
+</script>
+
+<script>
+// Праздничные искры. Родятся только в зонах [data-spark-zone] — первый
+// экран и финал. Расходятся от курсора, поэтому страница чувствуется
+// живой, а не «мерцает сама по себе».
+(function () {
+  var canvas = document.querySelector('[data-sparkle]');
+  if (!canvas) return;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+  var ctx = canvas.getContext('2d');
+  var zones = [].slice.call(document.querySelectorAll('[data-spark-zone]'));
+  if (!zones.length) return;
+
+  // Золотой дождь на нитях — по референсу Михаила: вертикальные
+  // светящиеся струны, по ним скользят искры, у горизонта тёплое зарево.
+  var GOLD = [232, 183, 138];
+  var THREADS = 78;        // нитей на экран
+  var PER = 4;             // искр на нити
+  var threads = [];
+  var mouse = { x: -999, y: -999 };
+  var raf = null, visible = true;
+
+  function fit() {
+    var r = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(innerWidth * r);
+    canvas.height = Math.round(innerHeight * r);
+    ctx.setTransform(r, 0, 0, r, 0, 0);
+    build();
+  }
+
+  // Видимые куски зон — считаем и рисуем только их.
+  function bands() {
+    var out = [];
+    for (var i = 0; i < zones.length; i++) {
+      var b = zones[i].getBoundingClientRect();
+      var top = Math.max(0, b.top), bot = Math.min(innerHeight, b.bottom);
+      if (bot - top > 60) out.push({ top: top, bot: bot });
+    }
+    return out;
+  }
+
+  function build() {
+    threads = [];
+    // Держим примерно одну нить на 18px ширины: на телефоне 78 нитей
+    // слились бы в сплошную заливку и жгли бы батарею впустую.
+    var n = Math.max(24, Math.min(THREADS, Math.round(innerWidth / 18)));
+    for (var i = 0; i < n; i++) {
+      var sparks = [];
+      for (var j = 0; j < PER; j++) {
+        sparks.push({
+          t: Math.random(),                        // положение вдоль нити
+          v: 0.0009 + Math.random() * 0.0022,      // скорость скольжения
+          r: 0.7 + Math.random() * 1.2,
+          ph: Math.random() * Math.PI * 2
+        });
+      }
+      threads.push({
+        // Нити стоят неравномерно: ровная сетка читается как забор.
+        x: (i + 0.5) / n + (Math.random() - 0.5) * 0.011,
+        w: 0.35 + Math.random() * 0.4,
+        a: 0.16 + Math.random() * 0.26,            // яркость самой нити
+        sparks: sparks
+      });
+    }
+  }
+
+  function step() {
+    var bs = bands();
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    if (!bs.length) { raf = requestAnimationFrame(step); return; }
+
+    for (var b = 0; b < bs.length; b++) {
+      var top = bs[b].top, bot = bs[b].bot, H = bot - top;
+
+      // Зарево у нижней кромки зоны — «горизонт» из референса.
+      var glow = ctx.createLinearGradient(0, bot - H * 0.42, 0, bot);
+      glow.addColorStop(0, 'rgba(232,183,138,0)');
+      glow.addColorStop(1, 'rgba(232,183,138,0.16)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, bot - H * 0.42, innerWidth, H * 0.42);
+
+      for (var i = 0; i < threads.length; i++) {
+        var th = threads[i];
+        var x = th.x * innerWidth;
+
+        // Нити расходятся от курсора — эффект «раздвинутой занавеси».
+        var dxm = x - mouse.x;
+        if (mouse.y > top - 80 && mouse.y < bot + 80 && Math.abs(dxm) < 190) {
+          x += (dxm / (Math.abs(dxm) || 1)) * (1 - Math.abs(dxm) / 190) * 26;
+        }
+
+        // Сама нить: сверху гаснет, к низу разгорается.
+        var g = ctx.createLinearGradient(0, top, 0, bot);
+        g.addColorStop(0, 'rgba(232,183,138,0)');
+        g.addColorStop(0.45, 'rgba(232,183,138,' + th.a.toFixed(3) + ')');
+        g.addColorStop(1, 'rgba(232,183,138,' + (th.a * 0.35).toFixed(3) + ')');
+        ctx.strokeStyle = g;
+        ctx.lineWidth = th.w;
+        ctx.beginPath();
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, bot);
+        ctx.stroke();
+
+        // Искры скользят по нити вниз.
+        for (var j = 0; j < th.sparks.length; j++) {
+          var s = th.sparks[j];
+          if (b === 0) {                    // двигаем один раз за кадр
+            s.t += s.v;
+            s.ph += 0.03;
+            if (s.t > 1) { s.t = 0; s.r = 0.7 + Math.random() * 1.2; }
+          }
+          var y = top + s.t * H;
+          var tw = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(s.ph));
+          // Гаснут у краёв зоны, чтобы не обрубались на границе.
+          var edge = Math.min(1, Math.min(s.t, 1 - s.t) / 0.14);
+          var a = tw * edge * 0.95;
+          if (a <= 0.01) continue;
+
+          ctx.globalAlpha = a;
+          ctx.fillStyle = 'rgb(' + GOLD[0] + ',' + GOLD[1] + ',' + GOLD[2] + ')';
+          ctx.beginPath();
+          ctx.arc(x, y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Короткий шлейф вдоль нити — видно, что искра падает.
+          ctx.globalAlpha = a * 0.28;
+          ctx.strokeStyle = 'rgb(' + GOLD[0] + ',' + GOLD[1] + ',' + GOLD[2] + ')';
+          ctx.lineWidth = s.r * 0.85;
+          ctx.beginPath();
+          ctx.moveTo(x, y - s.r * 7);
+          ctx.lineTo(x, y);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+    raf = requestAnimationFrame(step);
+  }
+
+  addEventListener('pointermove', function (e) { mouse.x = e.clientX; mouse.y = e.clientY; },
+                   { passive: true });
+  addEventListener('pointerleave', function () { mouse.x = mouse.y = -999; });
+  addEventListener('resize', fit);
+
+  // На скрытой вкладке цикл останавливается — не жжём батарею.
+  document.addEventListener('visibilitychange', function () {
+    visible = !document.hidden;
+    if (visible && !raf) raf = requestAnimationFrame(step);
+    if (!visible && raf) { cancelAnimationFrame(raf); raf = null; }
+  });
+
+  fit();
+  raf = requestAnimationFrame(step);
+})();
+</script>
+
+<script>
+/*
+ * Счётчик событий. Живёт отдельным блоком в конце: если что-то здесь
+ * сломается, карусель и плеер выше уже отработали.
+ *
+ * track() приходит из analytics.js. Проверка на функцию — на случай,
+ * если файл не догрузился: страница обязана работать без счётчика.
+ */
+(function () {
+  var send = window.track || function () {};
+
+  // Кнопки и ссылки, помеченные data-track. Один обработчик на документ:
+  // новая кнопка с атрибутом подхватится сама, без правки этого кода.
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-track]');
+    if (el) send(el.getAttribute('data-track'));
+  });
+
+  // Запуск песни. Считаем ОДИН раз за посещение: человек может ставить
+  // на паузу и обратно десять раз, нам важен сам факт «дослушал до кнопки».
+  var played = false;
+  document.addEventListener('click', function (e) {
+    if (played) return;
+    if (!e.target.closest('.player__play') && !e.target.closest('[data-play-hero]')) return;
+    played = true;
+    send('song_play');
+  });
+
+  // Переключение карусели работ — признак, что человек смотрит примеры,
+  // а не проскочил первый экран.
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('.showcase__nav') || e.target.closest('.dot')) {
+      send('works_switch');
+    }
+  });
+
+  // Глубина прокрутки. Без неё непонятно, доходят ли вообще до цен:
+  // клик по тарифу считается, а «дошёл и не кликнул» — нет.
+  var marks = [25, 50, 75, 100];
+  var hit = {};
+  addEventListener('scroll', function () {
+    var h = document.documentElement;
+    var max = h.scrollHeight - innerHeight;
+    if (max <= 0) return;
+    var pct = (h.scrollTop / max) * 100;
+    for (var i = 0; i < marks.length; i++) {
+      var m = marks[i];
+      if (pct >= m && !hit[m]) { hit[m] = true; send('scroll_' + m); }
+    }
+  }, { passive: true });
+})();
+</script>
+
+<script>
+/*
+ * Отправка заявки. Отдельным блоком в конце, как и счётчик: если здесь
+ * что-то сломается, всё остальное на странице уже отработало.
+ *
+ * Без перезагрузки страницы — человек остаётся там, где стоял, и сразу
+ * видит ответ. Если JS почему-то не сработал, форма не отправится
+ * вообще: пустой переход на главную выглядел бы как «всё пропало».
+ */
+(function () {
+  var form = document.getElementById('request-form');
+  if (!form) return;
+  var note = document.getElementById('request-note');
+  var btn = form.querySelector('button[type=submit]');
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var name = form.elements.name.value.trim();
+    var email = form.elements.email.value.trim();
+    if (!name || !email) {
+      note.textContent = 'Заполните имя и почту.';
+      note.className = 'request__note request__note--bad';
+      return;
+    }
+
+    btn.disabled = true;
+    note.textContent = 'Отправляем…';
+    note.className = 'request__note';
+
+    fetch('/auth/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, email: email })
+    }).then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      form.reset();
+      note.textContent = 'Спасибо! Напишем на почту, когда подойдёт ваша очередь.';
+      note.className = 'request__note request__note--ok';
+    }).catch(function () {
+      // Адрес почты в запасном пути — чтобы человек не остался ни с чем,
+      // если сервер недоступен.
+      note.innerHTML = 'Не получилось отправить. Напишите нам: ' +
+        '<a href="mailto:m.gorbunov@aidigitalservice.ru">m.gorbunov@aidigitalservice.ru</a>';
+      note.className = 'request__note request__note--bad';
+    }).then(function () {
+      btn.disabled = false;
+    });
+  });
+})();
+</script>
+
+</body>
+</html>
