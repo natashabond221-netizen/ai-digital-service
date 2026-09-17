@@ -166,19 +166,20 @@ def build_cover() -> Path:
     w, h = COVER
 
     # Фотолента занимает правые две трети.
-    strip_x = int(w * 0.62)
-    strip = photo_strip(w - strip_x, h, ["hug", "toast", "wedding", "family"])
+    strip_x = 830
+    strip_w = 1296 - strip_x
+    strip = photo_strip(strip_w, h, ["hug", "toast", "wedding"])
     img.paste(strip, (strip_x, 0))
 
     # Затемнение фотографий, чтобы белый текст читался, и мягкий переход
     # от тёмной левой части к фотографиям без видимого шва.
-    veil = Image.new("L", (w - strip_x, h), 0)
+    veil = Image.new("L", (strip_w, h), 0)
     vd = ImageDraw.Draw(veil)
-    for i in range(w - strip_x):
+    for i in range(strip_w):
         # Слева непрозрачно, дальше приоткрываем фотографии.
         a = max(60, int(255 - i * 1.6))
         vd.line((i, 0, i, h), fill=a)
-    dark = Image.new("RGB", (w - strip_x, h), BG)
+    dark = Image.new("RGB", (strip_w, h), BG)
     img.paste(dark, (strip_x, 0), veil)
 
     d = ImageDraw.Draw(img)
@@ -186,7 +187,11 @@ def build_cover() -> Path:
     # Левый отступ текста. ВК кадрирует обложку под телефон и под
     # компьютер по-разному и режет именно края — текст у самого края
     # обрезается (проверено в редакторе обложки ВК).
-    SAFE_X = 452
+    # Замер по редактору обложки ВК: на компьютере видно только полосу
+    # 295..1296 из 1590 — края режутся с ОБЕИХ сторон, справа сильнее.
+    # Композицию целиком укладываем внутрь этой полосы.
+    SAFE_L, SAFE_R = 295, 1296
+    SAFE_X = SAFE_L + 38
 
     # Название. Playfair — антиква из дизайн-системы, тёплая часть пары.
     d.text((SAFE_X, 84), "До мурашек", font=font("playfair.ttf", 60), fill=INK)
@@ -210,10 +215,10 @@ def build_cover() -> Path:
     )
 
     # Тонкая неоновая кромка снизу — «подсвеченное стекло» оправы.
-    glow = Image.new("RGB", (w, 3), VIOLET)
-    img.paste(glow, (0, h - 3))
+    glow = Image.new("RGB", (SAFE_R - SAFE_L, 3), VIOLET)
+    img.paste(glow, (SAFE_L, h - 3))
 
-    draw_player(img, (strip_x + 40, h - 132, w - 56, h - 32))
+    draw_player(img, (SAFE_L + 38, h - 128, 1296 - 30, h - 30))
 
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / "обложка-1590x400.png"
@@ -292,7 +297,7 @@ def build_mobile_cover() -> Path:
     img = Image.new("RGB", (w, h), BG)
 
     # Фотография занимает низ: лица тёплые, они и продают.
-    photo_top = int(h * 0.36)
+    photo_top = int(h * 0.455)
     src = Image.open(PHOTOS / "hug.webp").convert("RGB")
     ph = h - photo_top
     scale = max(w / src.width, ph / src.height)
@@ -312,10 +317,10 @@ def build_mobile_cover() -> Path:
 
     # Знак-волна вверху — та же метафора, что на аватаре.
     heights = [0.22, 0.45, 0.72, 1.0, 0.72, 0.45, 0.22]
-    bar_w, gap, peak = 20, 18, 56
+    bar_w, gap, peak = 17, 15, 44
     total = len(heights) * bar_w + (len(heights) - 1) * gap
     x = (w - total) // 2
-    cy = int(h * 0.12)
+    cy = int(h * 0.165)
     for i, k in enumerate(heights):
         color = CYAN if abs(i - len(heights) // 2) <= 1 else VIOLET
         d.rounded_rectangle(
@@ -326,37 +331,37 @@ def build_mobile_cover() -> Path:
         x += bar_w + gap
 
     d.text(
-        (w // 2, int(h * 0.20)),
+        (w // 2, int(h * 0.235)),
         "До мурашек",
-        font=font("playfair.ttf", 100),
+        font=font("playfair.ttf", 88),
         fill=INK,
         anchor="mm",
     )
     d.text(
-        (w // 2, int(h * 0.255)),
+        (w // 2, int(h * 0.283)),
         "Песня и клип в подарок",
-        font=font("manrope.ttf", 40),
+        font=font("manrope.ttf", 36),
         fill=WARM,
         anchor="mm",
     )
 
     # Цены крупно: на телефоне мелкий текст не читают.
-    y = int(h * 0.335)
+    y = int(h * 0.313)
     for line in ("Песня — 490 ₽", "Клип — 1 490 ₽", "Песня + клип — 3 490 ₽"):
-        d.text((w // 2, y), line, font=font("manrope.ttf", 42), fill=INK, anchor="mm")
-        y += 66
+        d.text((w // 2, y), line, font=font("manrope.ttf", 37), fill=INK, anchor="mm")
+        y += 56
 
     d.text(
-        (w // 2, int(h * 0.472)),
+        (w // 2, int(h * 0.406)),
         "Про конкретного человека:",
-        font=font("manrope.ttf", 32),
+        font=font("manrope.ttf", 29),
         fill=INK,
         anchor="mm",
     )
     d.text(
-        (w // 2, int(h * 0.502)),
+        (w // 2, int(h * 0.433)),
         "его имя, ваша история, ваши фото",
-        font=font("manrope.ttf", 32),
+        font=font("manrope.ttf", 29),
         fill=INK,
         anchor="mm",
     )
