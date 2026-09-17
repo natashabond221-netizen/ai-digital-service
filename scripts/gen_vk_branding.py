@@ -187,11 +187,12 @@ def build_cover() -> Path:
     # Левый отступ текста. ВК кадрирует обложку под телефон и под
     # компьютер по-разному и режет именно края — текст у самого края
     # обрезается (проверено в редакторе обложки ВК).
-    # Замер по редактору обложки ВК: на компьютере видно только полосу
-    # 295..1296 из 1590 — края режутся с ОБЕИХ сторон, справа сильнее.
-    # Композицию целиком укладываем внутрь этой полосы.
+    # Слепые зоны по справке ВК: ~140 px с каждого края и ~85 px
+    # сверху под системное меню. Замер по живому редактору обложки дал
+    # ещё уже — 295..1296, его и берём: он строже официального.
     SAFE_L, SAFE_R = 295, 1296
-    SAFE_X = SAFE_L + 38
+    SAFE_TOP = 0
+    SAFE_X = SAFE_L + 40
 
     # Название. Playfair — антиква из дизайн-системы, тёплая часть пары.
     d.text((SAFE_X, 84), "До мурашек", font=font("playfair.ttf", 60), fill=INK)
@@ -218,7 +219,7 @@ def build_cover() -> Path:
     glow = Image.new("RGB", (SAFE_R - SAFE_L, 3), VIOLET)
     img.paste(glow, (SAFE_L, h - 3))
 
-    draw_player(img, (SAFE_L + 38, h - 128, 1296 - 30, h - 30))
+    draw_player(img, (strip_x - 30, h - 132, SAFE_R - 28, h - 34))
 
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / "обложка-1590x400.png"
@@ -297,7 +298,7 @@ def build_mobile_cover() -> Path:
     img = Image.new("RGB", (w, h), BG)
 
     # Фотография занимает низ: лица тёплые, они и продают.
-    photo_top = int(h * 0.455)
+    photo_top = int(h * 0.392)
     src = Image.open(PHOTOS / "hug.webp").convert("RGB")
     ph = h - photo_top
     scale = max(w / src.width, ph / src.height)
@@ -320,7 +321,7 @@ def build_mobile_cover() -> Path:
     bar_w, gap, peak = 17, 15, 44
     total = len(heights) * bar_w + (len(heights) - 1) * gap
     x = (w - total) // 2
-    cy = int(h * 0.165)
+    cy = int(h * 0.125)
     for i, k in enumerate(heights):
         color = CYAN if abs(i - len(heights) // 2) <= 1 else VIOLET
         d.rounded_rectangle(
@@ -331,37 +332,31 @@ def build_mobile_cover() -> Path:
         x += bar_w + gap
 
     d.text(
-        (w // 2, int(h * 0.235)),
+        (w // 2, int(h * 0.196)),
         "До мурашек",
-        font=font("playfair.ttf", 88),
+        font=font("playfair.ttf", 96),
         fill=INK,
         anchor="mm",
     )
     d.text(
-        (w // 2, int(h * 0.283)),
+        (w // 2, int(h * 0.251)),
         "Песня и клип в подарок",
-        font=font("manrope.ttf", 36),
+        font=font("manrope.ttf", 40),
         fill=WARM,
         anchor="mm",
     )
 
-    # Цены крупно: на телефоне мелкий текст не читают.
-    y = int(h * 0.313)
-    for line in ("Песня — 490 ₽", "Клип — 1 490 ₽", "Песня + клип — 3 490 ₽"):
-        d.text((w // 2, y), line, font=font("manrope.ttf", 37), fill=INK, anchor="mm")
-        y += 56
-
     d.text(
-        (w // 2, int(h * 0.406)),
+        (w // 2, int(h * 0.313)),
         "Про конкретного человека:",
-        font=font("manrope.ttf", 29),
+        font=font("manrope.ttf", 34),
         fill=INK,
         anchor="mm",
     )
     d.text(
-        (w // 2, int(h * 0.433)),
+        (w // 2, int(h * 0.347)),
         "его имя, ваша история, ваши фото",
-        font=font("manrope.ttf", 29),
+        font=font("manrope.ttf", 34),
         fill=INK,
         anchor="mm",
     )
