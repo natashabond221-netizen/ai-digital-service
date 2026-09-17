@@ -93,7 +93,11 @@ def request_access(body: RequestIn, db: Session = Depends(get_db)) -> RequestOut
         InboundLead(
             email=email,
             name=body.name,
-            utm={"source": UTM_SOURCE},
+            # Ключ ИМЕННО utm_source: вкладка «Входящие холодные» читает
+            # его (streamlit_app.py, source_badge). С ключом "source"
+            # заявка молча показывалась как «🌐 Витрина», и отличить её
+            # от лида со старого сайта было нельзя.
+            utm={"utm_source": UTM_SOURCE},
         )
     )
     db.commit()

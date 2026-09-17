@@ -82,6 +82,9 @@ _SOURCE_BADGES = {
     "tiktok": "🎵 TikTok",
     "instagram": "📷 Instagram",
     "vk": "🅥 VK",
+    # Лендинг песен и клипов — отдельный продукт со своим разговором,
+    # его заявки нельзя путать с лидами старой витрины.
+    "landing_studio": "🎵 Studio",
 }
 
 

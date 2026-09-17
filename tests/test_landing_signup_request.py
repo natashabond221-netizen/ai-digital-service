@@ -57,7 +57,12 @@ def test_заявка_сохраняется(client, db_factory):
         assert row.status is InboundStatus.NEW
         # Источник нужен, чтобы отличать лендинг песни от старой витрины:
         # у них разные продукты и разный разговор при ответе.
-        assert row.utm["source"] == "landing_studio"
+        #
+        # Ключ ИМЕННО utm_source: вкладка «Входящие холодные» читает его
+        # (streamlit_app.py, source_badge). При ключе "source" заявка
+        # молча показывалась как «🌐 Витрина» — отличить со Studio она
+        # или с сайта было нельзя.
+        assert row.utm["utm_source"] == "landing_studio"
 
 
 def test_почта_нормализуется(client, db_factory):
