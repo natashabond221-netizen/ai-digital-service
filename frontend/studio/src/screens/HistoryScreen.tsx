@@ -3,6 +3,7 @@ import * as studioApi from "@/api/studio";
 import { CoverMaker } from "@/components/CoverMaker";
 import { Button } from "@/components/ui/button";
 import { getHistory } from "@/lib/history";
+import { appPath } from "@/lib/basePath";
 
 type Tab = "songs" | "clips";
 
@@ -82,7 +83,7 @@ export default function HistoryScreen() {
       {cards?.map((c) => (
         <div key={c.draft_id}
           className="rounded-card border border-white/10 bg-card p-3">
-          <a href={`/song/${c.draft_id}`} className="block">
+          <a href={appPath(`/song/${c.draft_id}`)} className="block">
             <div className="font-semibold">{c.title || c.event}</div>
             <div className="text-xs text-muted">
               {c.event} · {new Date(c.created_at).toLocaleDateString("ru")}
@@ -95,7 +96,7 @@ export default function HistoryScreen() {
               экран генерации, а при тестах клип гоняется по многу раз на
               одной и той же песне — платить за новую каждый раз незачем. */}
           {c.track_path && (
-            <a href={`/song/${c.draft_id}?clip=1`} className="block mt-2">
+            <a href={appPath(`/song/${c.draft_id}?clip=1`)} className="block mt-2">
               <Button className="w-full">🎬 Сделать клип</Button>
             </a>
           )}

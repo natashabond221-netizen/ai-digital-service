@@ -12,6 +12,7 @@ import GenerateScreen from "@/screens/GenerateScreen";
 import HistoryScreen from "@/screens/HistoryScreen";
 import { Button } from "@/components/ui/button";
 import * as studioApi from "@/api/studio";
+import { songIdFromPath } from "@/lib/basePath";
 
 function Wizard() {
   const { step, setStep, canProceed, setField, route } = useSongWizard();
@@ -19,11 +20,11 @@ function Wizard() {
   const [showHistory, setShowHistory] = useState(false);
 
   useEffect(() => {
-    const m = window.location.pathname.match(/^\/song\/([^/]+)$/);
-    if (!m) { setReady(true); return; }
+    const songId = songIdFromPath(window.location.pathname);
+    if (!songId) { setReady(true); return; }
     void (async () => {
       try {
-        const d = await studioApi.getDraft(m[1]);
+        const d = await studioApi.getDraft(songId);
         setField("draftId", d.draft_id);
         setField("lyrics", d.lyrics ?? undefined);
         // event обязателен: по нему ClipScreen решает, показывать ли поля

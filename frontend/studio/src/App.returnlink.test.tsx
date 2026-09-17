@@ -3,7 +3,7 @@ import App from "./App";
 import * as api from "@/api/studio";
 import { vi, test, expect, beforeEach } from "vitest";
 
-beforeEach(() => { window.history.pushState({}, "", "/song/d1"); });
+beforeEach(() => { window.history.pushState({}, "", "/app/song/d1"); });
 
 test("возврат по ссылке с готовым track_path показывает плеер", async () => {
   vi.spyOn(api, "getDraft").mockResolvedValue({

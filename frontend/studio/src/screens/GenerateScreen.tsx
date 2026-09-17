@@ -5,6 +5,7 @@ import type { SseEvent } from "@/api/studio";
 import { rememberSong } from "@/lib/history";
 import { Button } from "@/components/ui/button";
 import ClipScreen from "./ClipScreen";
+import { appPath } from "@/lib/basePath";
 
 const STAGE_LABEL: Record<string, string> = {
   queued: "В очереди…", tagging: "Расставляем акценты…",
@@ -93,7 +94,7 @@ export default function GenerateScreen() {
         </div>
       )}
       <Button onClick={() => setShowClip(true)} className="w-full">🎬 Сделать клип</Button>
-      <Button variant="ghost" onClick={() => { reset(); history.replaceState(null, "", "/"); }} className="w-full">➕ Новая песня</Button>
+      <Button variant="ghost" onClick={() => { reset(); history.replaceState(null, "", appPath("/")); }} className="w-full">➕ Новая песня</Button>
     </div>
   );
 

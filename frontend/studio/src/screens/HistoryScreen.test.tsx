@@ -36,7 +36,7 @@ test("карточка с треком ведёт на клип: ссылка с
   render(<HistoryScreen />);
   await waitFor(() => expect(screen.getByText(/Дорога к морю/)).toBeInTheDocument());
   const link = screen.getByRole("link", { name: /Сделать клип/ });
-  expect(link).toHaveAttribute("href", "/song/d1?clip=1");
+  expect(link).toHaveAttribute("href", "/app/song/d1?clip=1");
 });
 
 test("песня без трека кнопку клипа НЕ показывает", async () => {
