@@ -64,18 +64,23 @@ git log --oneline -1
 
 ### 4. 🖥 НА СЕРВЕРЕ — разложить статику
 
+⚠ Studio переезжает из `/var/www/studio` в **`/var/www/app`**: путь на диске
+обязан повторять адрес, иначе `root` не находит файлы. Старый каталог можно
+удалить после успешной проверки.
+
 ```
 sudo mkdir -p /var/www/landing
 sudo cp -r /home/aisdr/app/frontend/landing/. /var/www/landing/
-sudo cp -r /home/aisdr/app/deploy/studio-dist/. /var/www/studio/
-sudo chown -R www-data:www-data /var/www/landing /var/www/studio
+sudo mkdir -p /var/www/app
+sudo cp -r /home/aisdr/app/deploy/studio-dist/. /var/www/app/
+sudo chown -R www-data:www-data /var/www/landing /var/www/app
 ```
 
 Проверить, что Studio просит новые пути, и убрать старый бандл:
 
 ```
-grep -o 'src="[^"]*"' /var/www/studio/index.html
-sudo rm -f /var/www/studio/assets/index-AD24eQib.js /var/www/studio/assets/index-UcpQAgZD.js
+grep -o 'src="[^"]*"' /var/www/app/index.html
+sudo rm -f /var/www/app/assets/index-AD24eQib.js /var/www/app/assets/index-UcpQAgZD.js
 ```
 
 Должно быть `/app/assets/index-Cml_O9ZM.js`.
@@ -138,6 +143,27 @@ docker compose -f docker-compose.prod.yml exec -T backend \
   python -c "from backend.db.session import SessionLocal; from backend.db.models import InboundLead; from sqlalchemy import select; s=SessionLocal(); print(s.scalars(select(InboundLead).where(InboundLead.email=='deploy-check@example.ru')).all())"
 ```
 
+**Медиа лендинга открыты** (иначе модератор увидит пустые рамки вместо
+примеров работ):
+
+```
+for f in hero-clip.mp4 hero-clip-ruslan.mp4 song-anya-maxim.m4a song-ruslan.m4a \
+         og-cover.jpg photos/wedding.webp site.css; do
+  printf "%-26s %s\n" "$f" \
+    "$(curl -s -o /dev/null -w '%{http_code}' https://studio.aidigitalservice.ru/assets/$f)"
+done
+```
+
+Все семь — **200**. Если хоть один 401, пароль снят неаккуратно: проверить,
+что в блоке `location /assets/` стоит `auth_basic off`.
+
+**Пароль Studio не менялся** — файл `/etc/ai-sdr/.htpasswd-studio` выкат не
+трогает. Проверить, что он на месте и не пуст:
+
+```
+sudo wc -l /etc/ai-sdr/.htpasswd-studio
+```
+
 **Перемотка в плеере** (без неё песня-пример выглядит сломанной):
 
 ```
@@ -160,11 +186,11 @@ curl -s -D- -o /dev/null -r 1000-2000 https://studio.aidigitalservice.ru/assets/
 cd /home/aisdr/app && git checkout HEAD~1 -- deploy/nginx/studio.aidigitalservice.ru.conf
 sudo cp deploy/nginx/studio.aidigitalservice.ru.conf /etc/nginx/sites-available/
 sudo nginx -t && sudo systemctl reload nginx
-sudo cp -r /home/aisdr/app/deploy/studio-dist/. /var/www/studio/
 ```
 
-⚠ Откат конфига требует и отката сборки Studio на пути от корня — иначе
-Studio останется с путями `/app/`, которых больше нет.
+⚠ Откат конфига возвращает Studio на КОРЕНЬ, а сборка в `/var/www/studio`
+осталась старая (пути от корня) — она и нужна. Новую сборку из
+`/var/www/app` при откате НЕ копировать: её пути `/app/` никуда не ведут.
 
 ---
 
