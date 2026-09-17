@@ -1,0 +1,272 @@
+"""Собрать аватар и обложку для группы ВКонтакте «До мурашек».
+
+Почему Pillow, а не генеративная модель: на обложке есть название и
+цены, а кириллицу модели пишут с ошибками — в шапке группы это стоит
+доверия. Буквы рисуем шрифтом, тёплый фон берём из готовых фотографий
+лендинга (они уже куплены/сгенерированы и одобрены).
+
+Композиция follows дизайн-систему лендинга (вариант В): холодная
+технологичная оправа — тёмное стекло с неоновой кромкой — вокруг
+тёплого человеческого содержимого. Плеер на обложке настоящий по
+пропорциям, не фейковый интерфейс ради красоты: он показывает, что
+продукт отдаёт трек.
+
+Запуск:
+    python scripts/gen_vk_branding.py
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+logger = logging.getLogger(__name__)
+
+ROOT = Path(__file__).resolve().parent.parent
+PHOTOS = ROOT / ".worktrees" / "landing" / "frontend" / "landing" / "assets" / "photos"
+FONTS = ROOT / ".worktrees" / "landing" / "scripts" / "fonts"
+OUT = Path.home() / "Desktop" / "Studio-документы" / "вк-группа"
+
+# Размеры, которые ждёт ВКонтакте. Обложка 1590x400 — десктоп; ВК сам
+# кадрирует её под мобильный по центру, поэтому всё важное держим в
+# середине по вертикали. Аватар квадратный, отображается кругом.
+COVER = (1590, 400)
+AVATAR = (1000, 1000)
+
+# Палитра дизайн-системы лендинга (docs/design/landing-design-system.md).
+# Старый брендбук с неоновым фиолетовым на #0b0518 заменён — см. память
+# landing-design-system-decisions.
+BG = (12, 13, 16)
+SURFACE = (26, 29, 35)
+INK = (242, 244, 248)
+INK_2 = (168, 175, 188)
+VIOLET = (139, 92, 246)
+CYAN = (79, 168, 245)
+WARM = (232, 183, 138)
+
+
+def font(name: str, size: int) -> ImageFont.FreeTypeFont:
+    """Загрузить фирменный шрифт нужного размера.
+
+    Args:
+        name: Имя файла шрифта в `scripts/fonts` worktree лендинга.
+        size: Кегль в пикселях.
+
+    Returns:
+        Готовый к отрисовке шрифт.
+
+    Raises:
+        RuntimeError: если файла шрифта нет на месте.
+    """
+    path = FONTS / name
+    if not path.exists():
+        raise RuntimeError(f"Нет шрифта {path}. Ожидается worktree лендинга.")
+    return ImageFont.truetype(str(path), size)
+
+
+def photo_strip(width: int, height: int, names: list[str]) -> Image.Image:
+    """Собрать ленту из фотографий лендинга под всю ширину обложки.
+
+    Фотографии режутся по центру: лица на них расположены в середине
+    кадра, боковая обрезка их не задевает.
+
+    Args:
+        width: Итоговая ширина ленты в пикселях.
+        height: Итоговая высота ленты в пикселях.
+        names: Имена файлов без расширения в порядке слева направо.
+
+    Returns:
+        Склеенная лента размером width x height.
+    """
+    cell = width // len(names)
+    strip = Image.new("RGB", (width, height), BG)
+    for i, name in enumerate(names):
+        im = Image.open(PHOTOS / f"{name}.webp").convert("RGB")
+        scale = max(cell / im.width, height / im.height)
+        im = im.resize((int(im.width * scale) + 1, int(im.height * scale) + 1))
+        left = (im.width - cell) // 2
+        top = (im.height - height) // 2
+        strip.paste(im.crop((left, top, left + cell, top + height)), (i * cell, 0))
+    return strip
+
+
+def draw_player(
+    img: Image.Image, box: tuple[int, int, int, int], progress: float = 0.42
+) -> None:
+    """Нарисовать панель плеера поверх обложки.
+
+    Плеер — это обещание продукта в одном кадре: человек видит, что на
+    выходе получит трек, который можно включить. Рисуется как
+    подсвеченное стекло: светится кромка панели, а не элементы внутри
+    (правило дизайн-системы — у свечения должен быть источник).
+
+    Args:
+        img: Холст обложки, изменяется на месте.
+        box: Прямоугольник панели (x1, y1, x2, y2).
+        progress: Доля проигранного трека от 0 до 1 для позиции бегунка.
+    """
+    x1, y1, x2, y2 = box
+    panel = Image.new("RGBA", (x2 - x1, y2 - y1), (*SURFACE, 235))
+    img.paste(panel, (x1, y1), panel)
+
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle(box, radius=18, outline=(*VIOLET, 120), width=2)
+
+    # Кнопка play: круг с треугольником.
+    cy = (y1 + y2) // 2
+    r = 26
+    bx = x1 + 34
+    d.ellipse((bx, cy - r, bx + 2 * r, cy + r), fill=VIOLET)
+    d.polygon(
+        [(bx + r - 7, cy - 12), (bx + r - 7, cy + 12), (bx + r + 13, cy)],
+        fill=INK,
+    )
+
+    # Название трека и подпись.
+    tx = bx + 2 * r + 24
+    d.text((tx, cy - 26), "Наша песня", font=font("manrope.ttf", 25), fill=INK)
+    d.text(
+        (tx, cy + 6),
+        "для Ани · годовщина",
+        font=font("manrope.ttf", 19),
+        fill=INK_2,
+    )
+
+    # Полоса прогресса.
+    lx1, lx2 = tx, x2 - 130
+    ly = cy + 42
+    d.rounded_rectangle((lx1, ly, lx2, ly + 4), radius=2, fill=(70, 76, 88))
+    px = lx1 + int((lx2 - lx1) * progress)
+    d.rounded_rectangle((lx1, ly, px, ly + 4), radius=2, fill=CYAN)
+    d.ellipse((px - 6, ly - 4, px + 6, ly + 8), fill=INK)
+
+    d.text(
+        (x2 - 104, cy - 10), "2:14", font=font("manrope.ttf", 20), fill=INK_2
+    )
+
+
+def build_cover() -> Path:
+    """Собрать обложку сообщества 1590x400.
+
+    Слева — название и цены на тёмном, справа — тёплые фотографии под
+    градиентной растушёвкой, чтобы текст не спорил с картинкой. Поверх
+    фотографий лежит плеер.
+
+    Returns:
+        Путь к сохранённому файлу.
+    """
+    img = Image.new("RGB", COVER, BG)
+    w, h = COVER
+
+    # Фотолента занимает правые две трети.
+    strip_x = int(w * 0.36)
+    strip = photo_strip(w - strip_x, h, ["hug", "toast", "wedding", "family"])
+    img.paste(strip, (strip_x, 0))
+
+    # Затемнение фотографий, чтобы белый текст читался, и мягкий переход
+    # от тёмной левой части к фотографиям без видимого шва.
+    veil = Image.new("L", (w - strip_x, h), 0)
+    vd = ImageDraw.Draw(veil)
+    for i in range(w - strip_x):
+        # Слева непрозрачно, дальше приоткрываем фотографии.
+        a = max(60, int(255 - i * 1.6))
+        vd.line((i, 0, i, h), fill=a)
+    dark = Image.new("RGB", (w - strip_x, h), BG)
+    img.paste(dark, (strip_x, 0), veil)
+
+    d = ImageDraw.Draw(img)
+
+    # Название. Playfair — антиква из дизайн-системы, тёплая часть пары.
+    d.text((64, 78), "До мурашек", font=font("playfair.ttf", 72), fill=INK)
+    d.text(
+        (64, 178),
+        "Песня и клип в подарок",
+        font=font("manrope.ttf", 30),
+        fill=WARM,
+    )
+    d.text(
+        (64, 246),
+        "Про конкретного человека:",
+        font=font("manrope.ttf", 22),
+        fill=INK_2,
+    )
+    d.text(
+        (64, 278),
+        "его имя, ваша история, ваши фото",
+        font=font("manrope.ttf", 22),
+        fill=INK_2,
+    )
+
+    # Тонкая неоновая кромка снизу — «подсвеченное стекло» оправы.
+    glow = Image.new("RGB", (w, 3), VIOLET)
+    img.paste(glow, (0, h - 3))
+
+    draw_player(img, (strip_x + 60, h - 138, w - 60, h - 34))
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    path = OUT / "обложка-1590x400.png"
+    img.save(path)
+    logger.info("Обложка: %s", path)
+    return path
+
+
+def build_avatar() -> Path:
+    """Собрать аватар сообщества 1000x1000.
+
+    Знак — звуковая волна, у которой столбики к центру превращаются в
+    вертикальную «мурашку»: продукт называется по реакции, а не по
+    технологии. Отображается кругом, поэтому всё держим в центральном
+    круге с запасом.
+
+    Returns:
+        Путь к сохранённому файлу.
+    """
+    size = AVATAR[0]
+    img = Image.new("RGB", AVATAR, BG)
+    d = ImageDraw.Draw(img)
+
+    # Мягкое фиолетовое свечение из центра — источник света у знака.
+    halo = Image.new("RGB", AVATAR, BG)
+    hd = ImageDraw.Draw(halo)
+    hd.ellipse((size * 0.18, size * 0.18, size * 0.82, size * 0.82), fill=(46, 32, 78))
+    img.paste(halo.filter(ImageFilter.GaussianBlur(90)), (0, 0))
+    d = ImageDraw.Draw(img)
+
+    # Звуковая волна: высота столбиков растёт к центру.
+    heights = [0.16, 0.30, 0.52, 0.78, 1.0, 0.78, 0.52, 0.30, 0.16]
+    bar_w = 34
+    gap = 26
+    total = len(heights) * bar_w + (len(heights) - 1) * gap
+    x = (size - total) // 2
+    cy = int(size * 0.42)
+    peak = size * 0.20
+    for i, k in enumerate(heights):
+        bh = peak * k
+        # Центральные столбики голубые — «мурашка» на пике.
+        color = CYAN if abs(i - len(heights) // 2) <= 1 else VIOLET
+        d.rounded_rectangle(
+            (x, cy - bh, x + bar_w, cy + bh), radius=bar_w // 2, fill=color
+        )
+        x += bar_w + gap
+
+    d.text(
+        (size // 2, int(size * 0.70)),
+        "ДО МУРАШЕК",
+        font=font("manrope.ttf", 64),
+        fill=INK,
+        anchor="mm",
+    )
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    path = OUT / "аватар-1000x1000.png"
+    img.save(path)
+    logger.info("Аватар: %s", path)
+    return path
+
+
+if __name__ == "__main__":
+    build_cover()
+    build_avatar()
