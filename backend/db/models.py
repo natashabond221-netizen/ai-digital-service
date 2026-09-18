@@ -1090,3 +1090,118 @@ class ClipPhoto(Base):
             raise ValueError(
                 f"недопустимая роль фото {value!r}; можно: {', '.join(self.ROLES)}")
         return value
+
+
+class User(Base):
+    """Человек, купивший доступ. Личность = адрес почты.
+
+    Появляется ТОЛЬКО из оплаты: регистрации «просто так» нет, потому что
+    вход в продукт платный, а каждый аккаунт без оплаты — это возможность
+    жечь кредиты за наш счёт. Спека: docs/superpowers/specs/
+    2026-09-18-access-after-payment-design.md
+
+    Паролей здесь нет намеренно. Вход — по одноразовой ссылке из письма
+    (`LoginToken`), и это снимает сразу хранение паролей, восстановление,
+    подтверждение адреса и защиту от перебора. Адрес подтверждён самим
+    фактом того, что человек получил письмо и перешёл по ссылке.
+
+    Связь с `Subscriber` — nullable: квота может кончиться или истечь, но
+    человек остаётся тем же человеком. При следующей оплате продлевается
+    его подписчик, а не заводится второй.
+    """
+
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        default=uuid.uuid4, server_default=func.gen_random_uuid())
+    # Адрес хранится в нижнем регистре: почта регистронезависима, а два
+    # аккаунта на «Ivan@» и «ivan@» — это две оплаченные квоты у одного
+    # человека и его вопрос «куда делись мои песни».
+    email: Mapped[str] = mapped_column(String(255), nullable=False,
+                                       unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False,
+                                      server_default="")
+    subscriber_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subscribers.id", ondelete="SET NULL"),
+        nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    # --- Согласия по 152-ФЗ ---
+    # Три ОТДЕЛЬНЫХ согласия, а не одна галочка «принимаю условия»: с
+    # 01.09.2025 закон требует согласие на обработку ПД отдельно от
+    # прочих условий, одной галочкой на всё его брать нельзя.
+    # Хранится момент времени, а не булев флаг: доказывать придётся
+    # «когда», а не только «да».
+    consent_oferta_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    consent_pd_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    consent_cross_border_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    # С какого адреса и какую редакцию документов принял. Без версии
+    # невозможно доказать, ЧТО именно человек согласился: тексты оферты и
+    # политики со временем меняются.
+    consent_ip: Mapped[str] = mapped_column(String(45), nullable=False,
+                                            server_default="")
+    consent_docs_version: Mapped[str] = mapped_column(String(32),
+                                                      nullable=False,
+                                                      server_default="")
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<User {self.email!r}>"
+
+
+class LoginToken(Base):
+    """Одноразовый ключ входа из письма.
+
+    Хранится ХЕШ, а не сам токен: утечка дампа базы иначе означала бы вход
+    в любой кабинет. Токен здесь не пароль, но ведёт себя как он — и
+    защищается так же. Стоит одной строки кода.
+
+    Одноразовость (`used_at`) нужна против пересылки: ссылку могут кинуть
+    в общий чат. Первый перешедший её гасит.
+    """
+
+    __tablename__ = "login_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        default=uuid.uuid4, server_default=func.gen_random_uuid())
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False,
+                                            unique=True, index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False, index=True)
+    # Семь дней: письмо открывают не сразу, а ссылка в почте живёт долго.
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class Session(Base):
+    """Сессия в браузере: cookie после перехода по ссылке из письма.
+
+    Тоже хранится хешем — по той же причине, что и `LoginToken`.
+    """
+
+    __tablename__ = "sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        default=uuid.uuid4, server_default=func.gen_random_uuid())
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False,
+                                            unique=True, index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False, index=True)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
