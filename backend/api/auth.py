@@ -1,27 +1,32 @@
-"""Заявка «узнать о запуске» с лендинга Studio.
+"""Вход в Studio и заявка «узнать о запуске» с лендинга.
 
-Настоящей регистрации в проекте пока нет: ни таблицы пользователей, ни
-сессий, ни отправки писем. Лендинг при этом выкатывается — платёжная
-система принимает анкету только с работающего сайта с описанием и
-тарифами. Формы вели на несуществующий /auth/signup и отдавали 404, что
-для проверяющего модератора выглядит сломанным сайтом.
+Регистрации с паролем здесь нет намеренно: вход в продукт платный,
+аккаунт рождается из оплаты, а входят по одноразовой ссылке из письма.
+Это снимает хранение паролей, восстановление, подтверждение адреса и
+защиту от перебора — адрес подтверждён тем, что письмо дошло. Спека:
+docs/superpowers/specs/2026-09-18-access-after-payment-design.md
 
-Поэтому вместо регистрации — заявка: человек оставляет имя и почту,
-строка ложится в `inbound_leads`, доступ Михаил открывает руками. Пароля
-не спрашиваем: нечем его проверять, а обещать вход, которого нет, нечестно.
+- `GET /auth/enter` — гасит ссылку из письма, ставит cookie сессии
+- `GET /auth/me` — кто вошёл и сколько осталось по квоте
+- `POST /auth/request` — заявка «узнать о запуске», осталась с поры,
+  когда оплаты ещё не было: человек оставляет почту, доступ Михаил
+  открывает руками. Убрать, когда платёжка заработает.
 """
 from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Cookie, Depends, HTTPException
+from fastapi.responses import RedirectResponse
 from loguru import logger
 from pydantic import BaseModel, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.api.leads import get_db
-from backend.db.models import InboundLead
+from backend.core import access, quotas
+from backend.core.settings import settings
+from backend.db.models import InboundLead, Subscriber
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -103,3 +108,92 @@ def request_access(body: RequestIn, db: Session = Depends(get_db)) -> RequestOut
     db.commit()
     logger.info("Заявка с лендинга: {}", email)
     return RequestOut(status="ok")
+
+
+# Имя cookie сессии. `studio_` в начале — чтобы не спутать с cookie
+# лендинга и аналитики, они живут на том же домене.
+SESSION_COOKIE = "studio_session"
+# Куда отправляем человека после входа. Studio переехала под /app/
+# при выкате лендинга 17.09 — корень теперь отдан лендингу.
+STUDIO_PATH = "/app/"
+
+
+@router.get("/enter")
+def enter(token: str = "", db: Session = Depends(get_db)) -> RedirectResponse:
+    """Гасит ссылку из письма и впускает человека в студию.
+
+    Ссылка одноразовая: её могут переслать в общий чат, и по одной оплате
+    пришли бы все желающие. Первый перешедший её гасит.
+
+    Args:
+        token: токен из ссылки.
+        db: сессия БД.
+
+    Returns:
+        Перенаправление в студию с выставленной cookie сессии.
+
+    Raises:
+        HTTPException: ссылка не найдена, просрочена или уже использована (403).
+    """
+    session_token = access.redeem_login_token(db, token)
+    if session_token is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Ссылка не работает: она одноразовая и живёт семь дней. "
+                   "Ответьте на письмо — пришлём новую")
+
+    response = RedirectResponse(url=STUDIO_PATH, status_code=303)
+    response.set_cookie(
+        SESSION_COOKIE, session_token,
+        max_age=int(access.SESSION_TTL.total_seconds()),
+        httponly=True,   # из JS не читается: защита от кражи через XSS
+        samesite="lax",
+        # Только по HTTPS — но на dev схема http, и с `secure=True`
+        # браузер (и тестовый клиент) такую cookie молча не сохранит.
+        secure=settings.environment != "dev",
+        path="/")
+    return response
+
+
+class MeOut(BaseModel):
+    """Кто вошёл и что ему осталось по квоте."""
+
+    email: str
+    name: str
+    tariff: str
+    songs_limit: int
+    clips_limit: int
+    songs_used: int
+    clips_used: int
+
+
+@router.get("/me", response_model=MeOut)
+def me(studio_session: str = Cookie(default=""),
+       db: Session = Depends(get_db)) -> MeOut:
+    """Отвечает, кто вошёл и сколько у него осталось.
+
+    Args:
+        studio_session: cookie сессии.
+        db: сессия БД.
+
+    Returns:
+        Данные человека и его квота.
+
+    Raises:
+        HTTPException: сессии нет или она истекла (401).
+    """
+    user = access.user_by_session(db, studio_session)
+    if user is None:
+        raise HTTPException(status_code=401, detail="войдите по ссылке из письма")
+
+    sub = db.get(Subscriber, user.subscriber_id) if user.subscriber_id else None
+    if sub is None:
+        # Человек есть, подписки нет: квота кончилась или её сняли руками.
+        return MeOut(email=user.email, name=user.name, tariff="",
+                     songs_limit=0, clips_limit=0, songs_used=0, clips_used=0)
+
+    return MeOut(
+        email=user.email, name=user.name, tariff=sub.tariff,
+        songs_limit=sub.songs_limit, clips_limit=sub.clips_limit,
+        songs_used=quotas.songs_used(db, sub),
+        clips_used=quotas.clips_used(db, sub))
