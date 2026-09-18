@@ -43,6 +43,10 @@ def client(monkeypatch):
     Base.metadata.create_all(engine)
     Session_ = sm.sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(sm, "SessionLocal", Session_)
+    # Генерация песни закрыта: пускает либо сессия оплатившего, либо общий
+    # код (для своих и демо). Здесь проверяется сама ручка, а не допуск, —
+    # входим общим кодом, как это делает Михаил.
+    monkeypatch.setenv("CLIP_INVITE_CODE", "letmein")
     return TestClient(app)
 
 
@@ -120,7 +124,7 @@ def test_post_generate_starts_job_and_returns_job_id(client):
     draft_id = r.json()["draft_id"]
 
     with patch("backend.api.studio.run_song_job", new=AsyncMock(return_value=None)):
-        r2 = client.post(f"/studio/song/{draft_id}/generate", json={})
+        r2 = client.post(f"/studio/song/{draft_id}/generate?invite=letmein", json={})
     assert r2.status_code == 200
     assert r2.json()["job_id"]
 
@@ -134,7 +138,7 @@ def test_post_generate_overrides_lyrics_when_provided(client):
     draft_id = r.json()["draft_id"]
 
     with patch("backend.api.studio.run_song_job", new=AsyncMock(return_value=None)):
-        r2 = client.post(f"/studio/song/{draft_id}/generate",
+        r2 = client.post(f"/studio/song/{draft_id}/generate?invite=letmein",
                          json={"lyrics": "[verse] правленый текст"})
     assert r2.status_code == 200
 
@@ -144,7 +148,7 @@ def test_post_generate_overrides_lyrics_when_provided(client):
 
 def test_post_generate_draft_not_found_returns_404(client):
     with patch("backend.api.studio.run_song_job", new=AsyncMock(return_value=None)):
-        r = client.post(f"/studio/song/{uuid.uuid4()}/generate", json={})
+        r = client.post(f"/studio/song/{uuid.uuid4()}/generate?invite=letmein", json={})
     assert r.status_code == 404
 
 
@@ -345,7 +349,7 @@ def test_generate_sets_title_from_own_lyrics(client):
             "event": "ДР", "genre": "pop", "heroes": [{"name": "Аня"}]})
     draft_id = r.json()["draft_id"]
     with patch("backend.api.studio.run_song_job", new=AsyncMock(return_value=None)):
-        r2 = client.post(f"/studio/song/{draft_id}/generate",
+        r2 = client.post(f"/studio/song/{draft_id}/generate?invite=letmein",
                          json={"lyrics": "Первая строка моей песни\nвторая"})
     assert r2.status_code == 200
     d = client.get(f"/studio/song/{draft_id}").json()
@@ -366,8 +370,8 @@ def _make_draft_via_api(client):
 def test_generate_idempotent(client):
     draft_id = _make_draft_via_api(client)
     with patch("backend.api.studio.run_song_job", new=AsyncMock(return_value=None)):
-        r1 = client.post(f"/studio/song/{draft_id}/generate", json={})
-        r2 = client.post(f"/studio/song/{draft_id}/generate", json={})
+        r1 = client.post(f"/studio/song/{draft_id}/generate?invite=letmein", json={})
+        r2 = client.post(f"/studio/song/{draft_id}/generate?invite=letmein", json={})
     assert r1.json()["job_id"] == r2.json()["job_id"]  # один job
     from backend.db import session as sm
     s = sm.SessionLocal()

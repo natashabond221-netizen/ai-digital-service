@@ -13,8 +13,8 @@ from typing import Annotated, Literal
 
 import httpx
 
-from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
-                     UploadFile)
+from fastapi import (APIRouter, BackgroundTasks, Cookie, Depends, File,
+                     HTTPException, UploadFile)
 from fastapi.responses import StreamingResponse
 from loguru import logger
 from PIL import Image
@@ -29,12 +29,12 @@ from backend.agents.content.factory.photo_portrait import describe_person
 from backend.agents.content.factory.song_job import create_song_job, run_song_job
 from backend.agents.content.factory import song_cover
 from backend.agents.content.factory.stt_client import transcribe
-from backend.core import clip_signing
+from backend.core import access, clip_signing, quotas
 from backend.core.image_validation import (EXT_BY_FORMAT, PhotoRejected,
                                            validate_photo)
 from backend.core.llm_router import LLMChainExhaustedError, router as default_router
 from backend.db import session as _session_module
-from backend.db.models import SongDraft, SongJob
+from backend.db.models import SongDraft, SongJob, Subscriber
 from backend.services.kie_client import KieClient
 
 router = APIRouter(prefix="/studio", tags=["studio"])
@@ -56,6 +56,67 @@ def get_db() -> Session:
         yield db
     finally:
         db.close()
+
+
+def _кто_платит(db: Session, session_cookie: str, invite: str) -> Subscriber | None:
+    """Пускает вошедшего по ссылке из письма либо по общему коду.
+
+    Два пути намеренно — ровно как у клипов (`_check_invite` в
+    `backend/api/clip.py`): сессия несёт личную квоту оплатившего, а общий
+    `CLIP_INVITE_CODE` остаётся для своих и демо, у них квоты нет и их
+    держит глобальный суточный потолок.
+
+    До этой правки генерация песни не проверяла НИЧЕГО: единственной
+    защитой был общий пароль nginx, то есть любой, кто его знал, жёг
+    кредиты без счёта.
+
+    Args:
+        db: сессия БД.
+        session_cookie: cookie `studio_session`.
+        invite: общий код, если его прислали параметром.
+
+    Returns:
+        Подписчик, если вошли по оплаченной сессии; None — если по общему
+        коду (у такого входа квоты нет).
+
+    Raises:
+        HTTPException: не подошёл ни один путь (401).
+    """
+    user = access.user_by_session(db, session_cookie)
+    if user is not None and user.subscriber_id is not None:
+        sub = db.get(Subscriber, user.subscriber_id)
+        if sub is not None and sub.is_active:
+            return sub
+
+    expected = os.environ.get("CLIP_INVITE_CODE", "")
+    if expected and invite == expected:
+        return None
+    raise HTTPException(status_code=401,
+                        detail="Войдите по ссылке из письма")
+
+
+def _проверить_квоту_песен(db: Session, sub: Subscriber | None) -> None:
+    """Не пускает подписчика за пределы оплаченной квоты песен.
+
+    Вход по общему коду (`sub is None`) квоты не имеет.
+
+    Args:
+        db: сессия БД.
+        sub: подписчик или None.
+
+    Raises:
+        HTTPException: квота песен на период исчерпана (429).
+    """
+    if sub is None:
+        return
+    used = quotas.songs_used(db, sub)
+    if used >= sub.songs_limit:
+        logger.info("квоты: {} исчерпал песни {}/{}",
+                    sub.name or sub.id, used, sub.songs_limit)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Песни на этот период закончились ({used} из "
+                   f"{sub.songs_limit}). Напишите нам, чтобы докупить")
 
 
 class PhotoCard(BaseModel):
@@ -179,6 +240,8 @@ class GenerateIn(BaseModel):
 @router.post("/song/{draft_id}/generate")
 async def generate_track(draft_id: str, body: GenerateIn,
                          bg: BackgroundTasks,
+                         invite: str = "",
+                         studio_session: str = Cookie(default=""),
                          db: Session = Depends(get_db)) -> dict:
     """Запускает фоновую Suno-генерацию трека, возвращает job_id.
 
@@ -186,14 +249,18 @@ async def generate_track(draft_id: str, body: GenerateIn,
         draft_id: UUID черновика песни.
         body: опциональный правленый текст песни.
         bg: фоновые задачи FastAPI.
+        invite: общий код доступа (для своих и демо).
+        studio_session: cookie сессии оплатившего.
         db: сессия БД (FastAPI-зависимость).
 
     Returns:
         {"job_id": str}.
 
     Raises:
-        HTTPException: 404, если черновик не найден или draft_id невалиден.
+        HTTPException: 404 — черновик не найден; 401 — не вошёл;
+            429 — квота песен исчерпана.
     """
+    sub = _кто_платит(db, studio_session, invite)
     try:
         did = uuid.UUID(draft_id)
     except ValueError:
@@ -213,6 +280,16 @@ async def generate_track(draft_id: str, body: GenerateIn,
         .order_by(SongJob.started_at.desc())).scalars().first()
     if existing is not None:
         return {"job_id": str(existing.id)}
+
+    # Квота проверяется ПОСЛЕ идемпотентности: повторное нажатие кнопки
+    # отдаёт прежний job и не должно съедать оплаченную песню.
+    _проверить_квоту_песен(db, sub)
+    # Песня записывается на подписчика — иначе расход не с кого считать:
+    # quotas.songs_used ищет черновики именно по subscriber_id.
+    if sub is not None and draft.subscriber_id is None:
+        draft.subscriber_id = sub.id
+        db.commit()
+
     job_id = create_song_job(draft_id)
     bg.add_task(run_song_job, job_id, draft_id)
     return {"job_id": job_id}
