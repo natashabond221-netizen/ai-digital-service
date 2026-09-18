@@ -40,8 +40,12 @@ class ChannelRecipient:
     карточки компании. Email — `email`. Мы не знаем заранее, поэтому передаём
     весь набор и канал берёт нужное.
     """
-    inn: str
-    name: str
+    # ИНН и название — из B2B-ветки, где получатель это компания. У
+    # клиента Studio (частное лицо) их нет, поэтому оба поля со
+    # значением по умолчанию: без этого `ChannelRecipient(email=...)`
+    # падал TypeError — на нём же падала доставка готового клипа почтой.
+    inn: str = ""
+    name: str = ""
     email: str | None = None
     phone: str | None = None
     tenchat_handle: str | None = None  # @username или URL карточки
