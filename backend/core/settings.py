@@ -249,6 +249,20 @@ class Settings(BaseSettings):
     imap_user: str | None = None
     imap_password: str | None = None
 
+    # --- Продамус ---
+    # Секретный ключ из кабинета Продамуса: «Настройки» → «Интеграция».
+    # Им подписываются уведомления об оплате, и он же — единственная
+    # преграда между «оплатил» и «получил доступ даром». В код не
+    # попадает никогда, только через .env.
+    prodamus_secret_key: str | None = None
+    # Адрес платёжной формы, например https://studiodigital.payform.ru
+    prodamus_form_url: str | None = None
+
+    @property
+    def has_prodamus(self) -> bool:
+        """True, если приём оплаты настроен."""
+        return bool(self.prodamus_secret_key)
+
     @property
     def has_email_channel(self) -> bool:
         """True, если можно слать через UniSender Go."""

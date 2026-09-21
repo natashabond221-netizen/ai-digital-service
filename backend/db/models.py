@@ -1205,3 +1205,51 @@ class Session(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class Payment(Base):
+    """Платёж, о котором сообщил Продамус.
+
+    В отличие от схемы Робокассы, счёт здесь НЕ заводится заранее: форму
+    создаёт Продамус на своей стороне, номер заказа приходит вместе с
+    уведомлением. Поэтому строка появляется в момент уведомления, а
+    защитой от двойного зачисления служит уникальность `order_id`.
+
+    `amount` строкой, как прислана: подпись считается от строки, и
+    «3490» с «3490.00» — разные подписи. Деньги во float — отдельная
+    беда с её 0.1 + 0.2.
+
+    `status`: `paid` — доступ открыт; `failed` — платёж не состоялся
+    (order_canceled, order_denied); `manual` — деньги пришли, но сумма
+    не совпала ни с одним тарифом, разбирать руками.
+    """
+
+    __tablename__ = "payments"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        default=uuid.uuid4, server_default=func.gen_random_uuid())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # Идентификатор заказа у Продамуса. Уникальность — единственное, что
+    # не даёт начислить один платёж дважды, когда уведомление повторяют
+    # (политику повторов Продамус не раскрывает).
+    order_id: Mapped[str] = mapped_column(String(128), nullable=False,
+                                          unique=True, index=True)
+    amount: Mapped[str] = mapped_column(String(32), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False,
+                                       server_default="")
+    tariff: Mapped[str] = mapped_column(String(32), nullable=False,
+                                        server_default="")
+    status: Mapped[str] = mapped_column(String(16), nullable=False,
+                                        server_default="pending")
+    paid_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    # Уведомление целиком — чтобы разобрать спорный платёж, не поднимая
+    # логи. ⚠ Содержит почту и телефон: персональные данные.
+    raw_result: Mapped[dict[str, Any]] = mapped_column(
+        SAJson().with_variant(JSONB, "postgresql"),
+        server_default=text("'{}'::jsonb"), nullable=False)
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Payment {self.order_id!r} {self.amount} {self.status}>"
