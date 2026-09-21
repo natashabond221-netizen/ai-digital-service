@@ -1,0 +1,27 @@
+# /etc/cron.d/ai-sdr-photos
+#
+# Ежедневная уборка фотографий людей: политика обещает удалить их
+# через 14 дней (frontend/landing/politika.html, «Сколько мы храним
+# данные»), тот же срок подан в уведомлении в Роскомнадзор.
+#
+# Уборки на старте FastAPI для этого мало: контейнер работает
+# месяцами, и между перезапусками фото переживают срок.
+#
+# Время — 04:40 UTC (07:40 МСК), после бэкапа в 03:17 и не на :00,
+# чтобы не конкурировать с другими задачами.
+#
+# Установка на VPS:
+#   sudo cp /home/aisdr/app/deploy/cron.d/ai-sdr-photos /etc/cron.d/
+#   sudo chown root:root /etc/cron.d/ai-sdr-photos
+#   sudo chmod 644 /etc/cron.d/ai-sdr-photos
+#   sudo mkdir -p /var/log/ai-sdr && sudo chown aisdr:aisdr /var/log/ai-sdr
+#
+# Проверить вручную, ничего не удаляя:
+#   docker compose -f docker-compose.prod.yml run --rm --no-deps backend \
+#       python -m scripts.sanate_photos --dry-run
+
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=""
+
+40 4 * * *  aisdr  cd /home/aisdr/app && docker compose -f docker-compose.prod.yml run --rm --no-deps backend python -m scripts.sanate_photos >> /var/log/ai-sdr/photos.log 2>&1

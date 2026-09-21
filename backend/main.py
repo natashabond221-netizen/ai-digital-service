@@ -4,7 +4,8 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.agents.content.config import MEDIA_DIR
 from backend.agents.content.factory.clip_job import (sanate_song_photos,
-                                                     sanate_stale_clip_jobs)
+                                                     sanate_stale_clip_jobs,
+                                                     sanate_uploaded_photos)
 from backend.agents.content.factory.produce_job import sanate_stale_produce_jobs
 from backend.agents.content.factory.song_job import sanate_stale_song_jobs
 from backend.agents.hunter.jobs import sanate_stale_jobs
@@ -36,9 +37,12 @@ async def _sanate_hunter_jobs_on_startup() -> None:
         sanate_stale_produce_jobs()
         sanate_stale_song_jobs()
         sanate_stale_clip_jobs()
-        # Фото людей с этапа песни: клип мог не собраться вовсе, а обещание
-        # «удаляем сразу после сборки» уборкой конвейера не закрывается.
+        # Фотографии людей: политика обещает удалить их через 14 дней.
+        # Обе папки — с этапа песни и загруженные прямо в мастере клипа:
+        # конвейер стирает только свои копии внутри папки прогона, а
+        # оригиналы до этой правки не убирал никто.
         sanate_song_photos()
+        sanate_uploaded_photos()
     except Exception:
         # Не блокируем старт сервиса, если БД временно недоступна.
         from loguru import logger

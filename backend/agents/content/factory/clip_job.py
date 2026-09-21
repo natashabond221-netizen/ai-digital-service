@@ -531,9 +531,85 @@ def sanate_stale_clip_jobs(stale_after_minutes: int = 90, *,
 # Держим здесь константой по умолчанию, чтобы санация не тянула за собой
 # импорт слоя API (он тянет FastAPI и всю обвязку роутера).
 SONG_PHOTO_DIR = MEDIA_DIR / "song_photo"
+# Фото, загруженные прямо в мастере клипа: тот же путь, что у
+# `backend.api.clip` (UPLOAD_DIR), по той же причине продублирован здесь.
+CLIP_UPLOAD_DIR = MEDIA_DIR / "clip" / "upload"
+
+# 🔴 ОБЕЩАНИЕ ПОЛИТИКИ, а не настройка. Политика на проде
+# (frontend/landing/politika.html, раздел «Сколько мы храним данные»)
+# обещает: «Фотографии — 14 дней, затем удаляются автоматически». Этот
+# же срок подан в уведомлении в Роскомнадзор.
+#
+# ⚠ Менять число здесь — значит менять публичный документ и уведомление
+# регулятору. Не «подкрутить ретеншен», а переписать политику.
+#
+# Считаем от возраста ФАЙЛА, хотя политика говорит «после готовности
+# клипа». Это сделано намеренно и в пользу человека: клип может не
+# собраться вообще (бросил мастер, кончилась квота), и привязка к
+# готовности оставила бы такие фото на диске навсегда — ровно тот
+# случай, который и надо закрыть. Файл всегда старше своего клипа,
+# поэтому фактический срок хранения не превышает обещанный.
+PHOTO_RETENTION_DAYS = 14
 
 
-def sanate_song_photos(older_than_days: int = 7, *,
+def _стереть_старые(root: Path, older_than_days: int, что: str) -> int:
+    """Стирает файлы старше срока в одной папке.
+
+    Вглубь не ходим: в папке лежат только файлы, а подпапка означала бы
+    чужие данные — стирать их санация права не имеет.
+
+    Args:
+        root: папка с файлами.
+        older_than_days: возраст в сутках, после которого файл стирается.
+        что: название для журнала.
+
+    Returns:
+        Число удалённых файлов.
+    """
+    if not root.is_dir():
+        return 0
+    threshold = time.time() - older_than_days * 86400
+    removed = 0
+    for item in root.iterdir():
+        if not item.is_file():
+            continue
+        try:
+            if item.stat().st_mtime >= threshold:
+                continue
+            item.unlink()
+            removed += 1
+        except OSError as exc:
+            # Файл мог исчезнуть между обходом и удалением — санация не
+            # имеет права уронить старт сервиса.
+            logger.warning("уборка {}: {} не стёрт — {}", что, item, exc)
+    if removed:
+        logger.info("уборка {}: стёрто {} файлов старше {} сут.",
+                    что, removed, older_than_days)
+    return removed
+
+
+def sanate_uploaded_photos(older_than_days: int = PHOTO_RETENTION_DAYS, *,
+                           upload_dir: Path | None = None) -> int:
+    """Стирает фото, загруженные прямо в мастере клипа.
+
+    Эта папка не убиралась НИКЕМ: конвейер стирает только свои копии
+    внутри папки прогона (`_drop_photo`), а оригиналы оставались на
+    диске бессрочно — при том, что политика обещает удалить их через
+    14 дней. Оригиналы живут дольше сборки намеренно: повторный запуск
+    клипа по той же песне обязан быть возможен, — но не вечно.
+
+    Args:
+        older_than_days: возраст в сутках; по умолчанию срок из политики.
+        upload_dir: папка с фото; None — общая CLIP_UPLOAD_DIR.
+
+    Returns:
+        Число удалённых файлов.
+    """
+    root = Path(upload_dir) if upload_dir is not None else CLIP_UPLOAD_DIR
+    return _стереть_старые(root, older_than_days, "фото клипа")
+
+
+def sanate_song_photos(older_than_days: int = PHOTO_RETENTION_DAYS, *,
                        photo_dir: Path | None = None) -> int:
     """Стирает фото людей, загруженные в карточках мастера песни.
 
@@ -557,23 +633,4 @@ def sanate_song_photos(older_than_days: int = 7, *,
         Число удалённых файлов.
     """
     root = Path(photo_dir) if photo_dir is not None else SONG_PHOTO_DIR
-    if not root.is_dir():
-        return 0
-    threshold = time.time() - older_than_days * 86400
-    removed = 0
-    for item in root.iterdir():
-        if not item.is_file():
-            continue
-        try:
-            if item.stat().st_mtime >= threshold:
-                continue
-            item.unlink()
-            removed += 1
-        except OSError as exc:
-            # Файл мог исчезнуть между обходом и удалением — санация не
-            # имеет права уронить старт сервиса.
-            logger.warning("уборка фото песни: {} не стёрт — {}", item, exc)
-    if removed:
-        logger.info("уборка фото песни: стёрто {} файлов старше {} сут.",
-                    removed, older_than_days)
-    return removed
+    return _стереть_старые(root, older_than_days, "фото песни")
