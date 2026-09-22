@@ -47,7 +47,8 @@ def client(monkeypatch):
     # код (для своих и демо). Здесь проверяется сама ручка, а не допуск, —
     # входим общим кодом, как это делает Михаил.
     monkeypatch.setenv("CLIP_INVITE_CODE", "letmein")
-    return TestClient(app)
+    from tests.conftest import впустить
+    return впустить(TestClient(app), Session_)
 
 
 def test_post_lyrics_creates_draft_and_returns_text(client):

@@ -192,7 +192,10 @@ class LyricsOut(BaseModel):
 
 
 @router.post("/song/lyrics", response_model=LyricsOut)
-async def create_lyrics(body: LyricsIn, db: Session = Depends(get_db)) -> LyricsOut:
+async def create_lyrics(body: LyricsIn,
+                        invite: str = "",
+                        studio_session: str = Cookie(default=""),
+                        db: Session = Depends(get_db)) -> LyricsOut:
     """Создаёт черновик песни и генерит чистый текст (теги ставит song_tagger_node).
 
     Args:
@@ -205,6 +208,7 @@ async def create_lyrics(body: LyricsIn, db: Session = Depends(get_db)) -> Lyrics
     Raises:
         HTTPException: 503, если LLM-цепочка исчерпана.
     """
+    _кто_платит(db, studio_session, invite)
     if body.own_lyrics:
         # Человек вставил свой текст — LLM не зовём, название по первой строке.
         lyrics = body.lyrics
@@ -296,7 +300,10 @@ async def generate_track(draft_id: str, body: GenerateIn,
 
 
 @router.get("/song/{draft_id}")
-async def get_draft(draft_id: str, db: Session = Depends(get_db)) -> dict:
+async def get_draft(draft_id: str,
+                    invite: str = "",
+                    studio_session: str = Cookie(default=""),
+                    db: Session = Depends(get_db)) -> dict:
     """Возвращает черновик песни (для дашборда клипа).
 
     Args:
@@ -309,6 +316,7 @@ async def get_draft(draft_id: str, db: Session = Depends(get_db)) -> dict:
     Raises:
         HTTPException: 404, если черновик не найден или draft_id невалиден.
     """
+    _кто_платит(db, studio_session, invite)
     try:
         did = uuid.UUID(draft_id)
     except ValueError:
@@ -335,7 +343,10 @@ class SongCard(BaseModel):
 
 
 @router.get("/songs", response_model=list[SongCard])
-async def list_songs(ids: str = "", db: Session = Depends(get_db)) -> list[SongCard]:
+async def list_songs(ids: str = "",
+                     invite: str = "",
+                     studio_session: str = Cookie(default=""),
+                     db: Session = Depends(get_db)) -> list[SongCard]:
     """История песен по списку ID (whitelist полей, без ПДн гостей).
 
     Args:
@@ -348,6 +359,7 @@ async def list_songs(ids: str = "", db: Session = Depends(get_db)) -> list[SongC
     Raises:
         HTTPException: 400 если > 50 ID.
     """
+    _кто_платит(db, studio_session, invite)
     raw = [x for x in ids.split(",") if x.strip()]
     if len(raw) > 50:
         raise HTTPException(status_code=400, detail="слишком много ID (макс. 50)")
@@ -369,7 +381,10 @@ async def list_songs(ids: str = "", db: Session = Depends(get_db)) -> list[SongC
 
 
 @router.get("/song/{draft_id}/events")
-async def song_events(draft_id: str, db: Session = Depends(get_db)):
+async def song_events(draft_id: str,
+                      invite: str = "",
+                      studio_session: str = Cookie(default=""),
+                      db: Session = Depends(get_db)):
     """SSE-прогресс генерации песни по стадиям до терминального статуса.
 
     Args:
@@ -382,6 +397,7 @@ async def song_events(draft_id: str, db: Session = Depends(get_db)):
     Raises:
         HTTPException: 404, если draft_id невалиден.
     """
+    _кто_платит(db, studio_session, invite)
     try:
         did = uuid.UUID(draft_id)
     except ValueError:
@@ -435,7 +451,10 @@ def _to_mp3(src: Path) -> Path:
 
 
 @router.post("/stt", response_model=SttOut)
-async def stt(file: UploadFile = File(...)) -> SttOut:
+async def stt(file: UploadFile = File(...),
+              invite: str = "",
+              studio_session: str = Cookie(default=""),
+              db: Session = Depends(get_db)) -> SttOut:
     """Сохраняет голос, конвертирует в mp3, распознаёт речь.
 
     При сбое конвертации/STT transcript=None, audio_path="" (graceful).
@@ -446,6 +465,7 @@ async def stt(file: UploadFile = File(...)) -> SttOut:
     Returns:
         Путь к mp3 и распознанный текст (либо None).
     """
+    _кто_платит(db, studio_session, invite)
     media_dir = cfg.MEDIA_DIR / "song_voice"
     media_dir.mkdir(parents=True, exist_ok=True)
     suffix = Path(file.filename or "voice.webm").suffix or ".webm"
@@ -470,7 +490,10 @@ class PhotoOut(BaseModel):
 
 
 @router.post("/photo", response_model=PhotoOut)
-async def upload_photo(file: UploadFile = File(...)) -> PhotoOut:
+async def upload_photo(file: UploadFile = File(...),
+                       invite: str = "",
+                       studio_session: str = Cookie(default=""),
+                       db: Session = Depends(get_db)) -> PhotoOut:
     """Принимает фото человека в карточке героя или гостя.
 
     Черновика песни в этот момент ещё нет (draft_id появляется на экране
@@ -492,6 +515,7 @@ async def upload_photo(file: UploadFile = File(...)) -> PhotoOut:
         HTTPException: 400 — фото не прошло проверку (размер, формат,
             габариты); текст показывается пользователю.
     """
+    _кто_платит(db, studio_session, invite)
     data = await file.read()
     try:
         # Байты берём из валидатора: у MPO с айфона он отдаёт
@@ -525,7 +549,10 @@ class PortraitOut(BaseModel):
 
 
 @router.post("/photo/portrait", response_model=PortraitOut)
-async def photo_portrait(body: PortraitIn) -> PortraitOut:
+async def photo_portrait(body: PortraitIn,
+                         invite: str = "",
+                         studio_session: str = Cookie(default=""),
+                         db: Session = Depends(get_db)) -> PortraitOut:
     """Описывает впечатление о характере человека по его фото.
 
     Тот же щит, что у клипа: путь принимается только с верной подписью и
@@ -542,6 +569,7 @@ async def photo_portrait(body: PortraitIn) -> PortraitOut:
     Raises:
         HTTPException: 400 — фото не наше или его больше нет.
     """
+    _кто_платит(db, studio_session, invite)
     path = Path(body.photo_path)
     root = Path(SONG_PHOTO_DIR).resolve()
     resolved = path.resolve()
@@ -582,6 +610,8 @@ class CoverOut(BaseModel):
 
 @router.post("/song/{draft_id}/cover", response_model=CoverOut)
 async def make_cover(draft_id: str, body: CoverIn,
+                     invite: str = "",
+                     studio_session: str = Cookie(default=""),
                      db: Session = Depends(get_db)) -> CoverOut:
     """Рисует обложку релиза для дистрибуции по готовой песне.
 
@@ -606,6 +636,7 @@ async def make_cover(draft_id: str, body: CoverIn,
         HTTPException: 404 — черновика нет; 409 — песня ещё не готова;
             502 — модель не ответила.
     """
+    _кто_платит(db, studio_session, invite)
     try:
         did = uuid.UUID(draft_id)
     except ValueError:

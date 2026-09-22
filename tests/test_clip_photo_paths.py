@@ -36,9 +36,10 @@ def client(monkeypatch, tmp_path):
                            connect_args={"check_same_thread": False},
                            poolclass=StaticPool, future=True)
     Base.metadata.create_all(engine)
-    monkeypatch.setattr(sm, "SessionLocal",
-                        sm.sessionmaker(bind=engine, expire_on_commit=False))
-    return TestClient(app)
+    Session_ = sm.sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(sm, "SessionLocal", Session_)
+    from tests.conftest import впустить
+    return впустить(TestClient(app), Session_)
 
 
 def _photo() -> bytes:

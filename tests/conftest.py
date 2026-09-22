@@ -115,3 +115,43 @@ def register_sqlite_json_merge(engine) -> None:  # type: ignore[type-arg]
     @event.listens_for(engine, "connect")
     def _on_connect(connection, _rec):  # noqa: ARG001
         connection.create_function("_json_merge", 2, _sqlite_json_merge)
+
+
+def впустить(client, session_factory):
+    """Даёт тестовому клиенту сессию оплатившего человека.
+
+    Ручки Studio закрыты: пускают либо сессия покупателя, либо общий код.
+    Тесты, проверяющие САМУ ручку (а не допуск), должны как-то войти —
+    этот помощник заводит подписчика с квотой и кладёт cookie на клиент,
+    чтобы она уходила со всеми запросами.
+
+    Альтернатива — дописывать `?invite=` к каждому адресу — ломается на
+    запросах с телом и на многострочных вызовах.
+
+    Args:
+        client: TestClient.
+        session_factory: фабрика сессий БД этого теста.
+
+    Returns:
+        Тот же client, уже с cookie.
+    """
+    from backend.core import access
+
+    db = session_factory()
+    try:
+        _, token = access.grant_access(
+            db, email="тест@studio.local", name="Тест", tariff="host",
+            consents={"oferta": True, "pd": True, "cross_border": True})
+    finally:
+        db.close()
+    # Гасим токен и кладём cookie НАПРЯМУЮ, без запроса к /auth/enter:
+    # та ручка берёт сессию БД через `leads.get_db`, а фикстуры этих
+    # тестов подменяют только `SessionLocal` — ручка ушла бы в другую
+    # базу и вернула 403.
+    db = session_factory()
+    try:
+        сессия = access.redeem_login_token(db, token)
+    finally:
+        db.close()
+    client.cookies.set("studio_session", сессия)
+    return client

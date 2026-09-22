@@ -29,7 +29,8 @@ def client(monkeypatch):
     Base.metadata.create_all(engine)
     Session_ = sm.sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(sm, "SessionLocal", Session_)
-    return TestClient(app), Session_
+    from tests.conftest import впустить
+    return впустить(TestClient(app), Session_), Session_
 
 
 def _draft(Session_, *, track: str | None = "/media/song/x.mp3") -> str:
