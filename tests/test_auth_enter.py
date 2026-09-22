@@ -57,6 +57,44 @@ def test_переход_по_ссылке_ставит_cookie(client):
     assert "studio_session" in r.cookies, "сессия выдана"
 
 
+def test_вход_ведёт_на_домен_студии(client):
+    """Переброс обязан быть на ПОЛНЫЙ адрес Studio, а не на путь.
+
+    Прод 22.09: ссылка из письма ведёт на домен `api.`, а Studio живёт
+    на `studio.`. Относительный `/app/` браузер достроил к api-домену и
+    человек получил `{"detail":"Not Found"}` вместо студии.
+    """
+    from backend.core.settings import settings
+    token = _grant(client)
+    r = client.get(f"/auth/enter?token={token}", follow_redirects=False)
+
+    куда = r.headers["location"]
+    assert куда.startswith("http"), f"нужен полный адрес, а не путь: {куда}"
+    assert settings.studio_base_url in куда
+
+
+def test_cookie_видна_обоим_поддоменам(client):
+    """Cookie обязана ставиться на общий домен.
+
+    Вход происходит на `api.aidigitalservice.ru`, а Studio живёт на
+    `studio.aidigitalservice.ru`. Без `domain` браузер привяжет cookie
+    только к api-домену, человек попадёт в студию БЕЗ сессии и получит
+    401 вместо работы.
+    """
+    from backend.core.settings import settings
+    # На проде environment != dev — именно там домен и должен ставиться.
+    старое_окружение = settings.environment
+    settings.environment = "prod"
+    try:
+        token = _grant(client)
+        r = client.get(f"/auth/enter?token={token}", follow_redirects=False)
+        ставится = r.headers["set-cookie"]
+    finally:
+        settings.environment = старое_окружение
+
+    assert f"domain={settings.session_cookie_domain}" in ставится.lower(), ставится
+
+
 def test_повторный_переход_отбивается(client):
     """Ссылку переслали в чат — второй раз не сработает."""
     token = _grant(client)

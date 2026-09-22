@@ -113,9 +113,10 @@ def request_access(body: RequestIn, db: Session = Depends(get_db)) -> RequestOut
 # Имя cookie сессии. `studio_` в начале — чтобы не спутать с cookie
 # лендинга и аналитики, они живут на том же домене.
 SESSION_COOKIE = "studio_session"
-# Куда отправляем человека после входа. Studio переехала под /app/
-# при выкате лендинга 17.09 — корень теперь отдан лендингу.
-STUDIO_PATH = "/app/"
+# Куда отправляем человека после входа — ПОЛНЫЙ адрес из настроек.
+# Studio переехала под /app/ при выкате лендинга 17.09, но живёт она на
+# отдельном домене: письмо ведёт на api-домен, и относительный путь
+# браузер достроил бы к нему (прод 22.09 — «Not Found» вместо студии).
 
 
 @router.get("/enter")
@@ -142,7 +143,8 @@ def enter(token: str = "", db: Session = Depends(get_db)) -> RedirectResponse:
             detail="Ссылка не работает: она одноразовая и живёт семь дней. "
                    "Ответьте на письмо — пришлём новую")
 
-    response = RedirectResponse(url=STUDIO_PATH, status_code=303)
+    response = RedirectResponse(url=settings.studio_base_url,
+                                status_code=303)
     response.set_cookie(
         SESSION_COOKIE, session_token,
         max_age=int(access.SESSION_TTL.total_seconds()),
@@ -151,6 +153,11 @@ def enter(token: str = "", db: Session = Depends(get_db)) -> RedirectResponse:
         # Только по HTTPS — но на dev схема http, и с `secure=True`
         # браузер (и тестовый клиент) такую cookie молча не сохранит.
         secure=settings.environment != "dev",
+        # Общий домен, чтобы сессию видели и api-, и studio-поддомен.
+        # На dev не ставим совсем: localhost и testserver поддоменов не
+        # имеют, и такую cookie браузер (как и тестовый клиент) отбросит.
+        domain=(settings.session_cookie_domain or None
+                if settings.environment != "dev" else None),
         path="/")
     return response
 

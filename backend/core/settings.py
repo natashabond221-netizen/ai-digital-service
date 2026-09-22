@@ -258,6 +258,20 @@ class Settings(BaseSettings):
     # Адрес платёжной формы, например https://studiodigital.payform.ru
     prodamus_form_url: str | None = None
 
+    # Куда отправлять человека после входа по ссылке из письма.
+    # ⚠ Полный адрес, а не путь: письмо ведёт на api-домен, а Studio
+    # живёт на studio-домене, и относительный `/app/` браузер достроил
+    # бы к api — человек получил бы «Not Found» (прод 22.09.2026).
+    studio_base_url: str = "https://studio.aidigitalservice.ru/app/"
+    # Домен cookie сессии. Точка в начале = cookie видна ВСЕМ
+    # поддоменам: вход происходит на api-домене, а Studio живёт на
+    # studio-домене, и без этого браузер привязал бы сессию только к
+    # api — человек попал бы в студию без сессии и получил 401.
+    # На dev пусто: localhost поддоменов не имеет и такую cookie
+    # браузер отбросит.
+    session_cookie_domain: str = ".aidigitalservice.ru"
+
+
     @property
     def has_prodamus(self) -> bool:
         """True, если приём оплаты настроен."""
