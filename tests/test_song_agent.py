@@ -396,3 +396,33 @@ def test_build_song_prompt_about_and_special_not_pulled_into_hero_branch():
     prompt = build_song_prompt(payload)
     assert "про мой двор" not in prompt
     assert "первый снег" not in prompt
+
+
+def test_build_song_prompt_requires_hook_and_concreteness():
+    """Промпт несёт правила запоминаемости, а не только размер.
+
+    Каркас слогов делает текст ритмичным, но не делает его песней, которую
+    хочется включить снова. Правила добыты из сонграйтинга (NIA) и из
+    разбора живых текстов: хук в припеве, конкретная деталь вместо общего
+    слова, запрет рифм-штампов.
+    """
+    payload = {
+        "event": "годовщина",
+        "heroes": [{"name": "Анна", "traits": "смешливая"}],
+        "guests": [],
+        "theme": "про нашу историю",
+        "genre": "pop",
+    }
+    prompt = build_song_prompt(payload).lower()
+
+    # Хук: припев обязан нести короткую строку, которую запомнят.
+    assert "хук" in prompt or "запомин" in prompt
+
+    # Конкретика: общие слова заменяются деталью из рассказа.
+    assert "конкрет" in prompt
+
+    # Рифмы-штампы названы прямо, иначе LLM их приносит.
+    assert "кровь" in prompt and "любовь" in prompt
+
+    # Главная проверка: песню нельзя подарить другому, заменив имя.
+    assert "замен" in prompt and "имя" in prompt
