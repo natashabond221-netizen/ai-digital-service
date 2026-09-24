@@ -20,6 +20,7 @@ from backend.agents.content.factory import media_config as cfg
 from backend.agents.content.factory.clip_job import create_clip_job, run_clip_job
 from backend.core import clip_signing, quotas
 from backend.core.settings import settings
+from backend.core.face_crop import crop_to_face
 from backend.core.image_validation import (EXT_BY_FORMAT, PhotoRejected,
                                            validate_photo)
 from backend.db import session as _session_module
@@ -447,7 +448,7 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
     # одно битое фото роняет запрос целиком, не оставляя мусора и не
     # запуская оплаченный прогон, который развалится на середине.
     blobs: list[tuple[bytes, str]] = []
-    for photo in photos:
+    for photo, (role, _ord) in zip(photos, parsed_roles):
         data = await photo.read()
         try:
             # Байты берём из валидатора: у MPO с айфона он отдаёт
@@ -457,6 +458,22 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
         except PhotoRejected as exc:
             logger.warning("клип: фото отвергнуто — {}", exc)
             raise HTTPException(status_code=400, detail=str(exc))
+        if not role.startswith("place:"):
+            # Кадрируем на лицо. Снимок с КАМЕРЫ айфона (4284×5712, человек
+            # по пояс) уходил в видеомодель целиком, и на кадре 480×854
+            # лицу доставалось ~78 пикселей — черты модель не удерживала, а
+            # достраивала, сползая к среднему лицу (прод-ревью 2026-09-21:
+            # «увеличились носы»). Фото из галереи люди берут уже
+            # кадрированными, поэтому там дефекта не было.
+            # У МЕСТА лица нет: кроп превратил бы вид в случайный фрагмент.
+            cropped = crop_to_face(data)
+            if cropped is not data:
+                # Расширение идёт за СОДЕРЖИМЫМ: кадрировщик всегда пишет
+                # JPEG, но при ненайденном лице отдаёт исходные байты как
+                # есть — и тогда png остаётся png. Файловый хост KIE
+                # определяет тип по имени, и расхождение даёт 500 «File
+                # type not supported» (инцидент 2026-07-21).
+                data, fmt = cropped, "JPEG"
         blobs.append((data, EXT_BY_FORMAT[fmt]))
 
     # Идемпотентность дешёвой проверкой: живой или успешный job — не платим
