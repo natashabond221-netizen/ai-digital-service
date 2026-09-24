@@ -254,3 +254,28 @@ def test_без_ключа_сервис_отказывает(client, monkeypatch
     monkeypatch.setattr(settings, "prodamus_secret_key", None, raising=False)
     r = отправить(client, поля(), sign="0" * 64)
     assert r.status_code == 503
+
+
+def test_редакция_документов_записывается(client):
+    """В базу пишется редакция оферты, а не дата платежа.
+
+    Без версии невозможно доказать, ЧТО именно человек принял: тексты
+    оферты и политики со временем меняются, а согласие на трансграничную
+    передачу взято ИМЕННО текстом оферты (пункт 8.2) — своей галочки
+    Продамус добавить не позволяет.
+    """
+    from unittest.mock import AsyncMock, patch
+    from backend.api.payments import DOCS_VERSION
+
+    with patch("backend.api.payments.send_access_email",
+               new=AsyncMock(return_value=True)):
+        отправить(client, поля())
+
+    db = client._session_factory()
+    try:
+        user = db.query(User).one()
+        assert user.consent_docs_version == DOCS_VERSION
+        assert user.consent_cross_border_at is not None, "согласие на США"
+        assert user.consent_oferta_at is not None, "согласие с офертой"
+    finally:
+        db.close()
