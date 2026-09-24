@@ -225,7 +225,8 @@ def test_promt_sceny_mesta_ne_prosit_lico():
     p = build_scene_prompt("дорога на рассвете", ["place:0"])
     assert "МЕСТО без людей" in p
     assert "людей на это фото не добавляй" in p.lower()
-    assert "сохрани ТОЛЬКО его лицо" not in p
+    # Требований к чертам лица у места быть не должно: лица там нет.
+    assert "форма носа" not in p
 
 
 def test_promt_smeshannoy_sceny_derzhit_oboe():
@@ -236,7 +237,8 @@ def test_promt_smeshannoy_sceny_derzhit_oboe():
     целы, ночной город узнаваем, лишних людей нет.
     """
     p = build_scene_prompt("герой у моря", ["hero", "place:0"])
-    assert "сохрани ТОЛЬКО его лицо" in p
+    assert "лицо брать ТОЛЬКО с этого референса" in p
+    assert "форма носа" in p             # черты названы поимённо
     assert "В ЭТОМ МЕСТЕ" in p           # место не плоский задник
     assert "В КАДРЕ РОВНО 1 ЧЕЛОВЕК" in p
 
