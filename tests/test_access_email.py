@@ -68,3 +68,16 @@ def test_канал_выбирается_настройкой(monkeypatch):
 
     monkeypatch.setattr(settings, "email_channel", "unisender", raising=False)
     assert isinstance(access_email.выбрать_канал(), EmailUnisenderChannel)
+
+
+def test_адрес_api_unisender_актуальный():
+    """Письма уходят на goapi.unisender.ru, а не на старый go2.
+
+    Прод 24.09: `go2.unisender.ru` перестал отвечать (соединение не
+    устанавливается), и на ЛЮБОЙ ключ приходила ошибка 102 «Api key
+    mismatch» — ключ сверялся не с той базой. Час ушёл на поиски
+    несуществующей проблемы с ключами.
+    """
+    from backend.core.settings import settings
+    assert "goapi.unisender.ru" in settings.unisender_go_base_url
+    assert "go2." not in settings.unisender_go_base_url

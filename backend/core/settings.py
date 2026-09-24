@@ -231,7 +231,12 @@ class Settings(BaseSettings):
     # Base URL: у каждого аккаунта свой сервер (go1/go2/go3). У нас go2 —
     # проверено при первой отправке (см. session 2026-05-12).
     unisender_go_api_key: str | None = None
-    unisender_go_base_url: str = "https://go2.unisender.ru/ru/transactional/api/v1"
+    # ⚠ Адрес API сменился: `go2.unisender.ru` больше не отвечает
+    # (с прода — соединение не устанавливается вовсе), актуальный узел —
+    # `goapi.unisender.ru`. Симптом старого адреса: ошибка 102
+    # «Api key mismatch» на ЛЮБОЙ ключ — он сверяется не с той базой, и
+    # выглядит это как проблема с ключом, а не с адресом (24.09.2026).
+    unisender_go_base_url: str = "https://goapi.unisender.ru/ru/transactional/api/v1"
     unisender_webhook_secret: str | None = None
     # Прогрев домена: суточная квота на отправку через email-канал.
     # Стартовый объём 10 → план: 10 (нед.1) → 30 (нед.2) → 80 (нед.3) → 200 (стабильно).
