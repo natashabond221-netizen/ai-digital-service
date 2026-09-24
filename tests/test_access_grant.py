@@ -12,7 +12,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend.core import access
-from backend.db.models import Base, LoginToken, Session as UserSession, User
+from backend.db.models import (Base, LoginToken, Session as UserSession,
+                               Subscriber, User)
 
 
 @pytest.fixture()
@@ -121,3 +122,19 @@ def test_протухшая_сессия_не_пускает(db):
     db.commit()
 
     assert access.user_by_session(db, session_token) is None
+
+
+def test_доступ_владельца_не_истекает_и_с_большой_квотой(db):
+    """Тариф owner — для Михаила: пользоваться студией и показывать её.
+
+    Общий код (CLIP_INVITE_CODE) не годится: фронт умеет слать его
+    только на экране клипа, а песни о нём не знают — владелец упёрся бы
+    в 401 на первом шаге.
+    """
+    user, _ = access.grant_access(db, email="владелец@studio", name="Михаил",
+                                  tariff="owner", consents=CONSENTS)
+    sub = db.get(Subscriber, user.subscriber_id)
+
+    assert sub.expires_at is None, "подписка владельца не истекает"
+    assert sub.songs_limit >= 999 and sub.clips_limit >= 999
+    assert sub.is_active
