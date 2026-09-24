@@ -277,6 +277,27 @@ class Settings(BaseSettings):
         """True, если приём оплаты настроен."""
         return bool(self.prodamus_secret_key)
 
+    # --- SMTP своего ящика (второй канал отправки) ---
+    # Домен обслуживается Mail.ru для бизнеса, его SPF уже разрешает
+    # отправку. Порт 465 — шифрование сразу, 587 — через STARTTLS;
+    # перепутать нельзя, на 587 SMTP_SSL виснет до таймаута.
+    smtp_host: str = "smtp.mail.ru"
+    smtp_port: int = 465
+    smtp_user: str | None = None
+    # ⚠ Пароль ПРИЛОЖЕНИЯ, не основной пароль от почты: основной обычно
+    # не принимается для внешних программ, и его утечка дороже.
+    smtp_password: str | None = None
+
+    # Чем слать письма: "smtp" — свой ящик, "unisender" — UniSender Go.
+    # Переключается одной строкой в .env, оба канала остаются в коде.
+    email_channel: str = "smtp"
+
+    @property
+    def has_smtp(self) -> bool:
+        """True, если ящик для отправки настроен."""
+        return bool(self.smtp_host and self.smtp_user and self.smtp_password
+                    and self.email_from)
+
     @property
     def has_email_channel(self) -> bool:
         """True, если можно слать через UniSender Go."""

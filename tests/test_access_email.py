@@ -50,3 +50,21 @@ def test_сбой_почты_не_роняет_вызывающий_код():
         email="a@b.ru", name="Иван", link="https://x/y", tariff="song",
         channel=channel))
     assert ok is False, "о сбое сообщаем возвратом, а не исключением"
+
+
+def test_канал_выбирается_настройкой(monkeypatch):
+    """EMAIL_CHANNEL решает, чем слать: своим ящиком или UniSender.
+
+    Оба канала живут в коде: SMTP работает сегодня, UniSender остаётся
+    на случай, если письма начнут падать в спам или упрёмся в лимит
+    ящика. Переключение — одной строкой в .env, без правок кода.
+    """
+    from backend.core.settings import settings
+    from backend.channels.email_smtp import EmailSmtpChannel
+    from backend.channels.email_unisender import EmailUnisenderChannel
+
+    monkeypatch.setattr(settings, "email_channel", "smtp", raising=False)
+    assert isinstance(access_email.выбрать_канал(), EmailSmtpChannel)
+
+    monkeypatch.setattr(settings, "email_channel", "unisender", raising=False)
+    assert isinstance(access_email.выбрать_канал(), EmailUnisenderChannel)

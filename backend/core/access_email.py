@@ -13,7 +13,9 @@ from __future__ import annotations
 from loguru import logger
 
 from backend.channels.base import ChannelRecipient
+from backend.channels.email_smtp import get_smtp_channel
 from backend.channels.email_unisender import get_email_channel
+from backend.core.settings import settings
 
 # Что человек купил — словами, для письма. Ключи совпадают с
 # `backend.core.access.TARIFFS`.
@@ -56,6 +58,23 @@ def build_body(*, name: str, link: str, tariff: str) -> str:
     )
 
 
+def выбрать_канал():
+    """Возвращает канал отправки по настройке `EMAIL_CHANNEL`.
+
+    Два канала живут рядом намеренно: SMTP своего ящика работает сразу,
+    а UniSender остаётся на случай, если письма начнут падать в спам или
+    упрёмся в суточный лимит ящика. Переключение — строкой в `.env`,
+    без правок кода и выката новой логики.
+
+    Returns:
+        Канал отправки: SMTP по умолчанию, UniSender при
+        `EMAIL_CHANNEL=unisender`.
+    """
+    if (settings.email_channel or "").lower() == "unisender":
+        return get_email_channel()
+    return get_smtp_channel()
+
+
 async def send_access_email(*, email: str, name: str, link: str,
                             tariff: str, channel=None) -> bool:
     """Отправляет письмо со ссылкой на вход.
@@ -75,7 +94,7 @@ async def send_access_email(*, email: str, name: str, link: str,
     Returns:
         True, если провайдер принял письмо; False при любом сбое.
     """
-    channel = channel or get_email_channel()
+    channel = channel or выбрать_канал()
     body = build_body(name=name, link=link, tariff=tariff)
     try:
         result = await channel.send(
