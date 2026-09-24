@@ -104,9 +104,11 @@
 <header class="header">
   <div class="container header__inner">
     <a class="logo" href="/">Studio&nbsp;<b>Digital</b></a>
-    <!-- «Войти» вернётся, когда появится настоящая регистрация: сейчас
-         входить некуда — доступ открывается вручную после заявки. -->
-    <a class="btn btn--ghost" href="#request" data-track="login">Узнать о запуске</a>
+    <!-- Вход для тех, кто уже покупал: сессия живёт 90 дней, и человек
+         попадёт прямо в студию. У кого сессии нет — увидит просьбу войти
+         по ссылке из письма. Пароля не существует: вход одноразовой
+         ссылкой, которую присылает письмо после оплаты. -->
+    <a class="btn btn--ghost" href="/app/" data-track="login">Войти</a>
   </div>
 </header>
 
@@ -132,8 +134,9 @@
         </p>
 
         <div class="hero__actions rise rise--2">
-          <a class="btn btn--primary" href="#request" data-track="signup_hero">
-            Узнать о запуске
+          <a class="btn btn--primary" data-track="signup_hero"
+             href="https://link.payform.ru/?paymentLinkId=24354896-87f5-44c1-8762-9b9b5a05273e">
+            Заказать песню и клип
           </a>
           <button class="btn btn--ghost" type="button" data-play-hero>Послушать песню</button>
         </div>
@@ -386,7 +389,7 @@
             <li>Файл остаётся у вас навсегда</li>
           </ul>
           <a class="btn btn--ghost plan__btn" data-track="plan_song"
-             href="#request">Узнать о запуске</a>
+             href="https://link.payform.ru/?paymentLinkId=140b6ff8-f92f-4e32-b592-eef08f9d7d6c">Заказать песню</a>
         </div>
 
         <div class="plan plan--lead reveal">
@@ -400,7 +403,7 @@
             <li>Вертикальный формат для телефона</li>
           </ul>
           <a class="btn btn--primary plan__btn" data-track="plan_song_clip"
-             href="#request">Узнать о запуске</a>
+             href="https://link.payform.ru/?paymentLinkId=24354896-87f5-44c1-8762-9b9b5a05273e">Заказать песню и клип</a>
         </div>
 
         <div class="plan reveal">
@@ -413,7 +416,7 @@
             <li>Сверх пакета — по половине цены</li>
           </ul>
           <a class="btn btn--ghost plan__btn" data-track="plan_host"
-             href="#request">Узнать о запуске</a>
+             href="https://link.payform.ru/?paymentLinkId=e9b42061-0d28-45fa-a2c0-840837769d35">Купить пакет</a>
         </div>
       </div>
 
@@ -486,34 +489,29 @@
        Регистрации пока нет — ни входа, ни паролей, поэтому и не
        спрашиваем их: обещать доступ, которого нет, нечестно. Приходит
        имя и почта, отвечает живой человек. -->
+  <!-- Форма заявки «узнать о запуске» убрана 24.09: она собирала почты,
+       пока не было оплаты. Теперь купить можно сразу, и предлагать
+       человеку подождать очереди — обманывать его. Приём заявок
+       (POST /auth/request) в бэкенде остался: по нему ещё приходят
+       письма тем, кто оставил почту раньше. -->
   <section class="final" id="request" data-spark-zone>
     <div class="container final__inner">
       <h2 class="reveal">Подарок, который<br>нельзя купить дважды</h2>
       <p class="reveal">
-        Мы открываем доступ по одному — чтобы каждой песней успеть
-        заняться вручную. Оставьте почту, и мы напишем, когда подойдёт
-        ваша очередь.
+        Песню напишем по вашему рассказу, клип соберём из ваших
+        фотографий. Готово в тот же день.
       </p>
 
-      <form class="request reveal" id="request-form" novalidate>
-        <div class="request__row">
-          <label class="request__field">
-            <span>Как вас зовут</span>
-            <input type="text" name="name" required autocomplete="given-name"
-                   placeholder="Михаил">
-          </label>
-          <label class="request__field">
-            <span>Почта</span>
-            <input type="email" name="email" required autocomplete="email"
-                   placeholder="you@example.com">
-          </label>
-        </div>
-        <button class="btn btn--primary" type="submit"
-                data-track="signup_final">Узнать о запуске</button>
-        <!-- role=status: экранный диктор прочитает ответ сам, без
-             перевода фокуса — человек не теряет место в форме. -->
-        <p class="request__note" id="request-note" role="status"></p>
-      </form>
+      <div class="final__actions reveal">
+        <a class="btn btn--primary" data-track="signup_final"
+           href="https://link.payform.ru/?paymentLinkId=24354896-87f5-44c1-8762-9b9b5a05273e">
+          Заказать песню и клип — 3 490 ₽
+        </a>
+        <a class="btn btn--ghost" data-track="final_song"
+           href="https://link.payform.ru/?paymentLinkId=140b6ff8-f92f-4e32-b592-eef08f9d7d6c">
+          Только песню — 490 ₽
+        </a>
+      </div>
     </div>
   </section>
 </main>

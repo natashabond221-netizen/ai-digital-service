@@ -564,6 +564,17 @@ a { color: inherit; }
 
 .final__inner { position: relative; z-index: 1; }
 
+/* Кнопки покупки в завершающей секции. Те же правила, что у
+   `.hero__actions`: по центру, потому что секция центрированная, и с
+   переносом — на телефоне две кнопки в строку не помещаются. */
+.final__actions {
+  margin-top: 32px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+}
+
 .final h2 {
   font-size: clamp(1.875rem, 4.4vw, 3.25rem);
   text-transform: uppercase;
