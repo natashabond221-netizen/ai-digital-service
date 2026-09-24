@@ -115,3 +115,59 @@ def test_hero_line_takes_portrait_as_detail():
     })
     assert "располагающий, с озорным взглядом" in prompt
     assert "характер: добрый" in prompt
+
+
+# --- Психологический портрет вместо описи внешности --------------------
+
+
+def test_prompt_asks_for_character_not_looks(photo):
+    """Просим ХАРАКТЕР, а не опись кадра.
+
+    Ревью Михаила 24.09.2026: нажал «описать по фото», и модель выдала
+    опись внешности и одежды. Текст уехал в песню, песня — в раскадровку,
+    и видеомодель получила словесное описание человека РЯДОМ с его фото.
+    Рисовать она стала по словам, а не по лицу.
+
+    Нужен вывод о характере: что за человек, как держится, что в нём
+    чувствуется. Это песне и нужно, и в кадр не лезет.
+    """
+    r = _Router()
+    asyncio.run(describe_person(photo, router=r))
+    system = r.calls[0].get("system_prompt", "").lower()
+    assert "характер" in system
+    # Одежда и мимика — то, что приехало в ответе 19.09 и уехало в песню.
+    for word in ("одежд", "улыб"):
+        assert word in system, f"промпт обязан назвать «{word}» запрещённым"
+
+
+def test_prompt_bans_clothing_and_pose(photo):
+    """Одежда, поза и мимика запрещены явно.
+
+    Прежний промпт запрещал ОЦЕНКИ внешности («красивый», «стройный»),
+    но прямо ПРОСИЛ перечислять обстановку, предметы и занятие. Опись
+    одежды и мимики под запрет не попадала вовсе — и приходила в ответе.
+    """
+    r = _Router()
+    asyncio.run(describe_person(photo, router=r))
+    system = r.calls[0].get("system_prompt", "").lower()
+    for word in ("одежд", "поз", "мимик"):
+        assert word in system, f"нет запрета на «{word}»"
+
+
+def test_prompt_keeps_length_short(photo):
+    """Портрет короткий: длинный текст раздувал песню.
+
+    Песня 19.09 вышла настолько длинной, что клип не покрыл её сценами и
+    замер стоп-кадром на полторы минуты (потолок покрытия — 139.5 с).
+    Чем короче портрет, тем меньше материала для лишних куплетов.
+    """
+    r = _Router()
+    asyncio.run(describe_person(photo, router=r))
+    system = r.calls[0].get("system_prompt", "")
+    assert "1-2" in system or "одно-два" in system.lower()
+
+
+def test_portrait_length_capped():
+    """Потолок длины портрета снижен: 600 символов раздували песню."""
+    from backend.agents.content.factory.photo_portrait import MAX_LEN
+    assert MAX_LEN <= 300, f"портрет до {MAX_LEN} символов — слишком длинный"
