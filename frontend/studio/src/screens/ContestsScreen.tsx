@@ -77,7 +77,7 @@ export default function ContestsScreen() {
 
   if (out) return (
     <div className="space-y-4">
-      <ContestProgramView out={out} />
+      <ContestProgramView out={out} invite={invite || undefined} />
       <Button variant="ghost" onClick={() => setOut(null)}>
         ← Собрать другую программу
       </Button>

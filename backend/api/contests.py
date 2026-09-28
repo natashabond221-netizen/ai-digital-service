@@ -14,14 +14,18 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException
+from fastapi.responses import Response
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.agents.contest.graph import run as run_contest_graph
+from backend.agents.contest.renderer import (pdf_filename,
+                                            render_program_pdf)
 from backend.core.llm_router import LLMChainExhaustedError
 from backend.db import session as _session_module
 from backend.db.models import ContestProgramRow, Subscriber
@@ -157,6 +161,36 @@ async def create_program(body: BriefIn,
                       warnings=list(row.errors or []))
 
 
+def _свой_блок(db: Session, program_id: str,
+               sub: Subscriber | None) -> ContestProgramRow:
+    """Находит блок и убеждается, что он принадлежит пришедшему.
+
+    Чужую программу не отдаём: в брифе имена и факты о живых людях.
+    Вошедший по общему коду (sub is None) видит только «бесхозные» блоки —
+    те, что собраны тем же общим кодом.
+
+    Args:
+        db: сессия БД.
+        program_id: идентификатор блока.
+        sub: подписчик или None (вход по общему коду).
+
+    Returns:
+        Строку блока.
+
+    Raises:
+        HTTPException: 404 — блока нет, идентификатор битый или блок чужой.
+    """
+    try:
+        pid = uuid.UUID(program_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Программа не найдена")
+
+    row = db.get(ContestProgramRow, pid)
+    if row is None or row.subscriber_id != (sub.id if sub else None):
+        raise HTTPException(status_code=404, detail="Программа не найдена")
+    return row
+
+
 @router.get("/{program_id}", response_model=ProgramOut)
 def get_program(program_id: str,
                 sub: Subscriber | None = Depends(требуется_доступ),
@@ -174,16 +208,57 @@ def get_program(program_id: str,
     Raises:
         HTTPException: 404 — блока нет или он чужой.
     """
-    try:
-        pid = uuid.UUID(program_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Программа не найдена")
-
-    row = db.get(ContestProgramRow, pid)
-    # Чужую программу не отдаём: в брифе имена и факты о живых людях.
-    # Вошедший по общему коду (sub is None) видит только «бесхозные» блоки
-    # — те, что собраны тем же общим кодом.
-    if row is None or row.subscriber_id != (sub.id if sub else None):
-        raise HTTPException(status_code=404, detail="Программа не найдена")
+    row = _свой_блок(db, program_id, sub)
     return ProgramOut(program_id=str(row.id), program=row.program,
                       warnings=list(row.errors or []))
+
+
+@router.get("/{program_id}/pdf")
+def get_program_pdf(program_id: str,
+                    sub: Subscriber | None = Depends(требуется_доступ),
+                    db: Session = Depends(get_db)) -> Response:
+    """Отдаёт печатный лист программы — ведущий ведёт праздник с бумаги.
+
+    Телефон гаснет, руки заняты микрофоном, а в полумраке зала лист
+    читается надёжнее. Поэтому PDF — не «экспорт ради экспорта», а
+    основной рабочий носитель: один конкурс на страницу, подводка крупно,
+    место под пометки от руки.
+
+    Файл не хранится на диске: его скачивают один раз и печатают, а лишняя
+    копия брифа с персональными данными означала бы лишний носитель, за
+    которым нужно следить по сроку хранения.
+
+    Args:
+        program_id: идентификатор блока.
+        sub: подписчик или None (вход по общему коду).
+        db: сессия БД.
+
+    Returns:
+        PDF как вложение.
+
+    Raises:
+        HTTPException: 404 — блока нет, он чужой или программа не собралась;
+            500 — сбой рендеринга (нет системных шрифтов/библиотек).
+    """
+    row = _свой_блок(db, program_id, sub)
+    if not row.program:
+        # Печатать нечего: блок не собрался. 404, а не пустой PDF —
+        # пустой файл ведущий примет за поломку принтера.
+        raise HTTPException(status_code=404,
+                            detail="Программа не собралась — печатать нечего")
+    try:
+        pdf = render_program_pdf(row.program, warnings=list(row.errors or []))
+    except Exception as e:  # noqa: BLE001 — WeasyPrint/шрифты/IO разные
+        logger.exception("конкурсы: PDF не собрался для {}", row.id)
+        raise HTTPException(status_code=500,
+                            detail="Не удалось собрать PDF") from e
+
+    имя = pdf_filename(row.program)
+    return Response(
+        content=pdf, media_type="application/pdf",
+        headers={
+            # filename* с UTF-8: имя русское, и без этой формы браузер
+            # сохранит файл кракозябрами (RFC 6266).
+            "Content-Disposition":
+                "attachment; filename*=UTF-8''" + quote(имя),
+        })

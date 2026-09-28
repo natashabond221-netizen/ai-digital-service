@@ -91,3 +91,13 @@ export async function getProgram(programId: string,
   if (!r.ok) throw new ApiError(r.status, `HTTP ${r.status}`);
   return r.json() as Promise<ProgramOut>;
 }
+
+/** Адрес печатного листа программы.
+ *
+ * Отдаём ссылкой, а не fetch+blob: браузер сам возьмёт имя файла из
+ * Content-Disposition (оно русское и осмысленное), а на телефоне не
+ * придётся держать PDF в памяти. Cookie сессии уезжает сама. */
+export function programPdfUrl(programId: string, invite?: string): string {
+  const q = invite ? `?invite=${encodeURIComponent(invite)}` : "";
+  return `/studio/contests/${programId}/pdf${q}`;
+}

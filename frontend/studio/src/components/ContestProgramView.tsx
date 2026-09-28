@@ -1,3 +1,4 @@
+import { programPdfUrl } from "@/api/contests";
 import type { ProgramOut, ProgramSlot } from "@/api/contests";
 import { Card } from "@/components/ui/card";
 
@@ -71,7 +72,8 @@ function Slot({ slot }: { slot: ProgramSlot }) {
   );
 }
 
-export function ContestProgramView({ out }: { out: ProgramOut }) {
+export function ContestProgramView({ out, invite }:
+  { out: ProgramOut; invite?: string }) {
   const p = out.program;
   if (!p) return (
     <div className="space-y-2">
@@ -90,6 +92,13 @@ export function ContestProgramView({ out }: { out: ProgramOut }) {
         <p className="text-xs text-muted mt-1">
           {p.slots.length} конкурсов · {p.total_minutes} мин всего
         </p>
+        {/* Ссылка, а не кнопка с fetch: браузер сам возьмёт имя файла из
+            заголовка и не будет держать PDF в памяти телефона. Праздник
+            ведут с бумаги — телефон гаснет, руки заняты микрофоном. */}
+        <a href={programPdfUrl(out.program_id, invite)}
+           className="inline-flex items-center justify-center rounded-xl font-semibold transition h-10 px-4 text-sm bg-gradient-to-r from-violet to-violet-2 text-ink shadow-[0_0_14px_rgba(124,58,237,.45)] hover:opacity-90 mt-3">
+          ⬇ Скачать для печати
+        </a>
       </div>
 
       {/* Претензии валидатора не прячем: провал в зале дороже неудобного

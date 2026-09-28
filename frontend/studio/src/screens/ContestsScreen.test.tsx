@@ -138,3 +138,43 @@ test("пустая программа не роняет экран", async () =>
   await waitFor(() =>
     expect(screen.getByText(/Программа не собралась/)).toBeInTheDocument());
 });
+
+test("кнопка печати ведёт на PDF собранной программы", async () => {
+  vi.spyOn(api, "createProgram").mockResolvedValue(_программа());
+  render(<ContestsScreen />);
+  fireEvent.click(screen.getByText(/Юбилей/));
+  fireEvent.click(screen.getByText(/Собрать программу/));
+  await waitFor(() =>
+    expect(screen.getByText(/Скачать для печати/)).toBeInTheDocument());
+  // Ссылка, а не fetch: браузер сам возьмёт имя файла из заголовка.
+  const link = screen.getByText(/Скачать для печати/).closest("a");
+  expect(link?.getAttribute("href")).toBe("/studio/contests/p1/pdf");
+});
+
+test("код доступа доезжает до ссылки на PDF", async () => {
+  vi.spyOn(api, "createProgram").mockResolvedValue(_программа());
+  render(<ContestsScreen />);
+  fireEvent.click(screen.getByText(/Юбилей/));
+  fireEvent.change(screen.getByLabelText("Код доступа"), {
+    target: { value: "letmein" },
+  });
+  fireEvent.click(screen.getByText(/Собрать программу/));
+  await waitFor(() =>
+    expect(screen.getByText(/Скачать для печати/)).toBeInTheDocument());
+  // Без кода ручка PDF отдаст 401, и ведущий увидит пустую вкладку.
+  const link = screen.getByText(/Скачать для печати/).closest("a");
+  expect(link?.getAttribute("href")).toContain("invite=letmein");
+});
+
+test("несобранная программа не предлагает печать", async () => {
+  vi.spyOn(api, "createProgram").mockResolvedValue({
+    program_id: "p3", program: null, warnings: ["не вышло"],
+  });
+  render(<ContestsScreen />);
+  fireEvent.click(screen.getByText(/Юбилей/));
+  fireEvent.click(screen.getByText(/Собрать программу/));
+  await waitFor(() =>
+    expect(screen.getByText(/Программа не собралась/)).toBeInTheDocument());
+  // Пустой PDF ведущий примет за поломку — кнопки быть не должно.
+  expect(screen.queryByText(/Скачать для печати/)).not.toBeInTheDocument();
+});

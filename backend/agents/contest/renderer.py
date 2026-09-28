@@ -1,0 +1,106 @@
+"""Печатный лист блока конкурсов: программа → HTML → PDF (WeasyPrint).
+
+Ведущий ведёт праздник с листа, а не с телефона: телефон гаснет, руки
+заняты микрофоном, а в полумраке зала бумага читается надёжнее. Поэтому
+PDF — не «экспорт ради экспорта», а основной рабочий носитель.
+
+Почему байты, а не файл на диске (в отличие от ТЗ в sow_architect, где
+PDF хранится): программу скачивают один раз и печатают. Хранить нечего, а
+в брифе лежат имена и факты о живых людях — лишняя копия на диске это
+лишний носитель персональных данных, который придётся убирать по сроку.
+
+Рендер в поток занимает сотни миллисекунд, поэтому отдаётся синхронно.
+"""
+from __future__ import annotations
+
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from loguru import logger
+from weasyprint import HTML
+
+TEMPLATES_DIR = Path(__file__).parent / "templates"
+
+# autoescape обязателен: в бриф и в программу попадает пользовательский
+# ввод (имена, факты, запретные темы). Без экранирования кавычка в факте
+# «болеет за "Зенит"» сломала бы разметку, а угловая скобка пустила бы в
+# документ произвольный HTML.
+_jinja_env = Environment(
+    loader=FileSystemLoader(str(TEMPLATES_DIR)),
+    autoescape=select_autoescape(["html", "htm", "xml"]),
+    trim_blocks=True,
+    lstrip_blocks=True,
+)
+
+# Имя файла собирается из названия события, поэтому из него вычищается
+# всё, что ломает загрузку: разделители путей, кавычки, управляющие
+# символы. Остаются буквы (в т.ч. кириллица), цифры, пробел, дефис.
+_UNSAFE = re.compile(r"[^\w \-]", re.UNICODE)
+
+
+def render_program_html(program: dict, *, warnings: list[str] | None = None,
+                        generated_at: str | None = None) -> str:
+    """Собирает HTML печатного листа.
+
+    Вынесено отдельно от PDF: рендер HTML мгновенный, и тесты проверяют
+    содержимое по нему, не поднимая WeasyPrint (он требует системных
+    библиотек pango/cairo и на голой машине недоступен).
+
+    Args:
+        program: блок программы (ContestProgram как dict).
+        warnings: непрошедшие претензии валидатора — печатаются на титуле.
+        generated_at: дата сборки для титула; None — сегодняшняя.
+
+    Returns:
+        HTML-строку для WeasyPrint.
+    """
+    if generated_at is None:
+        generated_at = datetime.now(timezone.utc).strftime("%d.%m.%Y")
+    template = _jinja_env.get_template("program.html")
+    return template.render(program=program, warnings=warnings or [],
+                           generated_at=generated_at)
+
+
+def render_program_pdf(program: dict, *,
+                       warnings: list[str] | None = None) -> bytes:
+    """Рендерит блок конкурсов в PDF и отдаёт байтами.
+
+    Args:
+        program: блок программы (ContestProgram как dict).
+        warnings: непрошедшие претензии валидатора.
+
+    Returns:
+        Содержимое PDF.
+
+    Raises:
+        OSError и исключения WeasyPrint при сбое рендеринга или шрифтов —
+        ловит вызывающий код в API и отдаёт внятную ошибку.
+    """
+    html_str = render_program_html(program, warnings=warnings)
+    # base_url — папка шаблонов, иначе относительный href="program.css"
+    # ищется от рабочего каталога процесса и не находится.
+    pdf: bytes = HTML(string=html_str,
+                      base_url=str(TEMPLATES_DIR)).write_pdf()
+    logger.info("конкурсы: PDF собран, {} конкурсов, {} КБ",
+                len(program.get("slots") or []), len(pdf) // 1024)
+    return pdf
+
+
+def pdf_filename(program: dict) -> str:
+    """Собирает имя файла для загрузки.
+
+    Имя осмысленное, а не «program.pdf»: у ведущего в папке «Загрузки»
+    лежат программы с нескольких праздников, и различать их по дате
+    скачивания неудобно.
+
+    Args:
+        program: блок программы.
+
+    Returns:
+        Имя файла с расширением .pdf.
+    """
+    основа = _UNSAFE.sub("", (program.get("event_summary") or "").strip())
+    основа = re.sub(r"\s+", " ", основа)[:60].strip()
+    return f"Конкурсы — {основа}.pdf" if основа else "Конкурсы.pdf"
