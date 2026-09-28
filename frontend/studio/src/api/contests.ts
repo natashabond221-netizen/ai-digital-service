@@ -64,12 +64,36 @@ export interface ContestProgram {
   warnings: string[];
 }
 
+/** Одно поздравление: кого зовут и что говорит ведущий перед ним. */
+export interface Toast {
+  position: number;
+  speaker: string;
+  moment: string;
+  minutes: number;
+  announce: string;
+  handover: string;
+  theme: string;
+  personal_hook: string;
+}
+
+/** Блок поздравлений на вечер. */
+export interface ToastBlock {
+  event_summary: string;
+  toasts: Toast[];
+  total_minutes: number;
+  closing: string;
+  warnings: string[];
+}
+
 export interface ProgramOut {
   program_id: string;
   program: ContestProgram | null;
   /** Претензии валидатора, которые модель не выправила: ведущему видно,
    *  какой конкурс проверить самому. */
   warnings: string[];
+  /** Поздравления того же вечера: null — их ещё не заказывали. */
+  toasts?: ToastBlock | null;
+  toast_warnings?: string[];
 }
 
 /** Собирает блок конкурсов под вечер.
@@ -135,4 +159,22 @@ export async function askAdvisor(messages: ChatMessage[], opts: {
   }
   const out = await r.json() as { reply: string };
   return out.reply;
+}
+
+/** Собирает блок поздравлений к тому же вечеру: бриф берётся от
+ *  программы, второй раз факты вводить не нужно. */
+export async function createToasts(programId: string, opts: {
+  count?: number; invite?: string;
+} = {}): Promise<{ toasts: ToastBlock | null; warnings: string[] }> {
+  const q = opts.invite ? `?invite=${encodeURIComponent(opts.invite)}` : "";
+  const r = await fetch(`/studio/contests/${programId}/toasts${q}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ count: opts.count ?? 8 }),
+  });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({}));
+    throw new ApiError(r.status,
+      (detail as { detail?: string }).detail ?? `HTTP ${r.status}`);
+  }
+  return r.json() as Promise<{ toasts: ToastBlock | null; warnings: string[] }>;
 }

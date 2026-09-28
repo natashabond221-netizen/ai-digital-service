@@ -93,5 +93,45 @@
 </section>
 {% endfor %}
 
+{% if toasts and toasts.toasts %}
+<section class="contest">
+  <div class="contest-head">
+    <div class="contest-title">Поздравления и тосты</div>
+    <div class="contest-when">
+      {{ toasts.toasts | length }} {{ toasts.toasts | length | плюрал("поздравление", "поздравления", "поздравлений") }} · {{ toasts.total_minutes }} мин
+    </div>
+  </div>
+
+  {% for t in toasts.toasts %}
+  <div class="toast">
+    <div class="toast-head">
+      <span class="toast-who">{{ t.position }}. {{ t.speaker }}</span>
+      <span class="toast-when">{{ t.moment }} · {{ t.minutes }} мин</span>
+    </div>
+    <div class="announce">
+      <div class="announce-label">Говорите так</div>
+      <div class="announce-text">{{ t.announce }}</div>
+      <div class="handover">{{ t.handover }}</div>
+    </div>
+    <div class="toast-theme">Если растеряется, подскажите тему: {{ t.theme }}</div>
+  </div>
+  {% endfor %}
+
+  {% if toasts.closing %}
+  <div class="closing">
+    <div class="announce-label">Закрываете официальную часть</div>
+    <div class="announce-text">{{ toasts.closing }}</div>
+  </div>
+  {% endif %}
+
+  {% if toasts.warnings %}
+  <div class="warnings">
+    <div class="warnings-title">Согласовать с заказчиком</div>
+    <ul>{% for w in toasts.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
 </body>
 </html>

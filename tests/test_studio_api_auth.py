@@ -94,6 +94,11 @@ def _запросы(draft_id: str):
          "/studio/contests/00000000-0000-0000-0000-000000000000", {}),
         ("печатный лист программы (ПДн)", "get",
          "/studio/contests/00000000-0000-0000-0000-000000000000/pdf", {}),
+        ("поздравления (LLM)", "post",
+         "/studio/contests/00000000-0000-0000-0000-000000000000/toasts",
+         {"json": {}}),
+        ("чат-помощник (LLM)", "post", "/studio/contests/ask",
+         {"json": {"messages": [{"role": "user", "content": "как быть?"}]}}),
     ]
 
 

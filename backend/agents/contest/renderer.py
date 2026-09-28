@@ -23,6 +23,32 @@ from weasyprint import HTML
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 
+def _плюрал(n: int, один: str, два: str, много: str) -> str:
+    """Склоняет существительное при числе: 1 слово, 2 слова, 5 слов.
+
+    В печатном листе «2 слов» бросается в глаза как небрежность, а лист
+    ведущий показывает заказчику.
+
+    Args:
+        n: число.
+        один: форма для 1 (поздравление).
+        два: форма для 2-4 (поздравления).
+        много: форма для 5+ и 11-14 (поздравлений).
+
+    Returns:
+        Нужную форму слова.
+    """
+    n = abs(int(n))
+    if n % 100 in range(11, 15):
+        return много
+    остаток = n % 10
+    if остаток == 1:
+        return один
+    if остаток in (2, 3, 4):
+        return два
+    return много
+
+
 # autoescape обязателен: в бриф и в программу попадает пользовательский
 # ввод (имена, факты, запретные темы). Без экранирования кавычка в факте
 # «болеет за "Зенит"» сломала бы разметку, а угловая скобка пустила бы в
@@ -33,6 +59,7 @@ _jinja_env = Environment(
     trim_blocks=True,
     lstrip_blocks=True,
 )
+_jinja_env.filters["плюрал"] = _плюрал
 
 # Имя файла собирается из названия события, поэтому из него вычищается
 # всё, что ломает загрузку: разделители путей, кавычки, управляющие
@@ -40,8 +67,11 @@ _jinja_env = Environment(
 _UNSAFE = re.compile(r"[^\w \-]", re.UNICODE)
 
 
+
+
 def render_program_html(program: dict, *, warnings: list[str] | None = None,
-                        generated_at: str | None = None) -> str:
+                        generated_at: str | None = None,
+                        toasts: dict | None = None) -> str:
     """Собирает HTML печатного листа.
 
     Вынесено отдельно от PDF: рендер HTML мгновенный, и тесты проверяют
@@ -52,6 +82,7 @@ def render_program_html(program: dict, *, warnings: list[str] | None = None,
         program: блок программы (ContestProgram как dict).
         warnings: непрошедшие претензии валидатора — печатаются на титуле.
         generated_at: дата сборки для титула; None — сегодняшняя.
+        toasts: блок поздравлений того же вечера; None — не печатать.
 
     Returns:
         HTML-строку для WeasyPrint.
@@ -64,16 +95,19 @@ def render_program_html(program: dict, *, warnings: list[str] | None = None,
     краткое = (program.get("event_summary") or "Программа вечера")
     краткое = краткое.split(" — ")[0].split(",")[0].strip()[:60]
     return template.render(program=program, warnings=warnings or [],
-                           generated_at=generated_at, short_title=краткое)
+                           generated_at=generated_at, short_title=краткое,
+                           toasts=toasts)
 
 
 def render_program_pdf(program: dict, *,
-                       warnings: list[str] | None = None) -> bytes:
+                       warnings: list[str] | None = None,
+                       toasts: dict | None = None) -> bytes:
     """Рендерит блок конкурсов в PDF и отдаёт байтами.
 
     Args:
         program: блок программы (ContestProgram как dict).
         warnings: непрошедшие претензии валидатора.
+        toasts: блок поздравлений того же вечера.
 
     Returns:
         Содержимое PDF.
@@ -82,7 +116,8 @@ def render_program_pdf(program: dict, *,
         OSError и исключения WeasyPrint при сбое рендеринга или шрифтов —
         ловит вызывающий код в API и отдаёт внятную ошибку.
     """
-    html_str = render_program_html(program, warnings=warnings)
+    html_str = render_program_html(program, warnings=warnings,
+                                   toasts=toasts)
     # base_url — папка шаблонов, иначе относительный href="program.css"
     # ищется от рабочего каталога процесса и не находится.
     pdf: bytes = HTML(string=html_str,

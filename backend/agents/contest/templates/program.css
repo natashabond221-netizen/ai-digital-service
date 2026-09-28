@@ -240,3 +240,58 @@ table.details td {
   font-size: 8pt;
   color: var(--muted);
 }
+
+
+/* ── Поздравления: своя страница после конкурсов ──────────────── */
+
+/* Поздравления идут подряд, а не по странице на каждое: подводка к
+   тосту короче конкурса, и лист с одной фразой ведущий воспримет как
+   типографский брак. Но разрывать одно поздравление между страницами
+   нельзя — ведущий потеряет передачу слова. */
+.toast {
+  page-break-inside: avoid;
+  margin-bottom: 6mm;
+  padding-bottom: 4mm;
+  border-bottom: 0.5pt solid var(--line);
+}
+
+.toast-head {
+  margin-bottom: 2mm;
+}
+
+/* Отдельными строками, а не в одну: инлайновые спаны без пробела в
+   разметке слипались («Артём, сын юбиляра через двадцать минут» шло
+   как одно слово), а перенос строки читается лучше. */
+.toast-who {
+  display: block;
+  font-weight: 700;
+  font-size: 11pt;
+}
+
+.toast-when {
+  display: block;
+  color: var(--muted);
+  font-size: 8.5pt;
+  margin-top: 0.5mm;
+}
+
+/* Передача слова — отдельной строкой и жирным: это сигнал гостю, и
+   ведущий должен поймать её глазом, не дочитывая абзац. */
+.handover {
+  margin-top: 2mm;
+  font-weight: 700;
+  font-size: 11pt;
+}
+
+.toast-theme {
+  margin-top: 2mm;
+  font-size: 8.5pt;
+  color: var(--muted);
+}
+
+.closing {
+  margin-top: 4mm;
+  border-left: 2.5pt solid var(--accent);
+  padding-left: 4mm;
+  page-break-inside: avoid;
+}

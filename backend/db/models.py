@@ -1293,6 +1293,14 @@ class ContestProgramRow(Base):
     errors: Mapped[list[Any]] = mapped_column(
         SAJson().with_variant(JSONB, "postgresql"),
         server_default=text("'[]'::jsonb"), nullable=False)
+    # Блок поздравлений (ToastBlock) того же вечера. Рядом с конкурсами, а
+    # не в своей таблице: это один праздник и один бриф, и ведущий хочет
+    # открыть их вместе. NULL — поздравления не заказывали.
+    toasts: Mapped[dict[str, Any] | None] = mapped_column(
+        SAJson().with_variant(JSONB, "postgresql"), nullable=True)
+    toast_errors: Mapped[list[Any]] = mapped_column(
+        SAJson().with_variant(JSONB, "postgresql"),
+        server_default=text("'[]'::jsonb"), nullable=False)
     # Кто заказал. NULL — вход по общему коду: его расход не считается,
     # такого гостя держит глобальный суточный потолок.
     subscriber_id: Mapped[uuid.UUID | None] = mapped_column(

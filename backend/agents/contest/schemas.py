@@ -82,3 +82,53 @@ class ContestProgram(BaseModel):
     slots: list[ProgramSlot] = Field(default_factory=list)
     total_minutes: int = 0
     warnings: list[str] = Field(default_factory=list)
+
+
+class Toast(BaseModel):
+    """Одно поздравление: кого зовут и что говорит ведущий перед ним.
+
+    Товар здесь — ПОДВОДКА, а не сам тост: тост произносит гость своими
+    словами, а ведущий отвечает за то, как его представить и передать
+    слово. Подводка строится по цеховому каркасу: общий образ → сужение к
+    герою → представление выступающего → прямая передача слова.
+
+    Attributes:
+        position: порядковый номер в блоке (с 1).
+        speaker: кто говорит (имя и кем приходится герою).
+        moment: момент вечера словами ведущего.
+        minutes: сколько занимает вместе с подводкой.
+        announce: ГОТОВАЯ подводка ведущего — её произносят вслух.
+        handover: чем заканчивается подводка — прямая передача слова.
+        theme: о чём стоит сказать выступающему (подсказка ведущему, если
+            гость растеряется и спросит «а что говорить?»).
+        personal_hook: факт из брифа, на котором держится подводка.
+    """
+
+    position: int
+    speaker: str
+    moment: str
+    minutes: int
+    announce: str
+    handover: str
+    theme: str
+    personal_hook: str
+
+
+class ToastBlock(BaseModel):
+    """Блок поздравлений на вечер — товар агента-тостмейстера.
+
+    Attributes:
+        event_summary: как агент понял событие (одна фраза).
+        toasts: поздравления по порядку вечера.
+        total_minutes: сумма хронометража.
+        closing: реплика, которой ведущий закрывает официальный блок и
+            переводит вечер в открытый микрофон. Без неё зал ждёт вызова
+            и вечер не переходит в свободную часть.
+        warnings: что ведущему согласовать заранее.
+    """
+
+    event_summary: str
+    toasts: list[Toast] = Field(default_factory=list)
+    total_minutes: int = 0
+    closing: str = ""
+    warnings: list[str] = Field(default_factory=list)

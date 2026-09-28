@@ -29,18 +29,40 @@ class Craft(BaseModel):
     banned_why: list[str] = Field(default_factory=list)
 
 
+class Toasts(BaseModel):
+    """Правила ремесла для блока поздравлений.
+
+    Отдельно от конкурсов: у тостов своя драматургия (иерархия слова,
+    симметрия сторон, лимит на вечер) и свой набор штампов, который с
+    конкурсными «баянами» не пересекается.
+
+    Attributes:
+        rules: правила ведения блока поздравлений.
+        banned: запрещённые штампы — сверяются валидатором по тексту.
+        banned_why: объяснение запрета для промпта.
+        by_event: правила, зависящие от повода.
+    """
+
+    rules: list[str] = Field(default_factory=list)
+    banned: list[str] = Field(default_factory=list)
+    banned_why: list[str] = Field(default_factory=list)
+    by_event: dict[str, list[str]] = Field(default_factory=dict)
+
+
 class ContestConfig(BaseModel):
-    """Конфиг агента-конкурсника.
+    """Конфиг агента-конкурсника и агента поздравлений.
 
     Attributes:
         craft: общие правила ремесла для любого праздника.
-        by_event: правила, зависящие от повода (корпоратив ≠ свадьба).
-        by_venue: правила, зависящие от площадки.
+        by_event: правила конкурсов, зависящие от повода.
+        by_venue: правила конкурсов, зависящие от площадки.
+        toasts: правила блока поздравлений.
     """
 
     craft: Craft
     by_event: dict[str, list[str]] = Field(default_factory=dict)
     by_venue: dict[str, list[str]] = Field(default_factory=dict)
+    toasts: Toasts = Field(default_factory=Toasts)
 
 
 def load_contest_config(name: str = "craft") -> ContestConfig:

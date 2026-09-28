@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from backend.agents.contest.advisor import ask_node
 from backend.agents.contest.graph import run as run_contest_graph
+from backend.agents.contest.toast_nodes import build_toasts_node
 from backend.agents.contest.renderer import (pdf_filename,
                                             render_program_pdf)
 from backend.core.llm_router import (LLMChainExhaustedError,
@@ -133,11 +134,15 @@ class ProgramOut(BaseModel):
         warnings: претензии валидатора, которые модель не выправила. Не
             прячем: ведущему важнее знать, что конкурс 3 сомнителен, чем
             получить гладкий блок с провалом в зале.
+        toasts: блок поздравлений того же вечера; None — не заказывали.
+        toast_warnings: претензии валидатора к поздравлениям.
     """
 
     program_id: str
     program: dict | None
     warnings: list[str] = []
+    toasts: dict | None = None
+    toast_warnings: list[str] = []
 
 
 @router.post("", response_model=ProgramOut)
@@ -298,7 +303,9 @@ def get_program(program_id: str,
     """
     row = _свой_блок(db, program_id, sub)
     return ProgramOut(program_id=str(row.id), program=row.program,
-                      warnings=list(row.errors or []))
+                      warnings=list(row.errors or []),
+                      toasts=row.toasts,
+                      toast_warnings=list(row.toast_errors or []))
 
 
 @router.get("/{program_id}/pdf")
@@ -335,7 +342,8 @@ def get_program_pdf(program_id: str,
         raise HTTPException(status_code=404,
                             detail="Программа не собралась — печатать нечего")
     try:
-        pdf = render_program_pdf(row.program, warnings=list(row.errors or []))
+        pdf = render_program_pdf(row.program, warnings=list(row.errors or []),
+                                 toasts=row.toasts)
     except Exception as e:  # noqa: BLE001 — WeasyPrint/шрифты/IO разные
         logger.exception("конкурсы: PDF не собрался для {}", row.id)
         raise HTTPException(status_code=500,
@@ -350,3 +358,57 @@ def get_program_pdf(program_id: str,
             "Content-Disposition":
                 "attachment; filename*=UTF-8''" + quote(имя),
         })
+
+
+class ToastsIn(BaseModel):
+    """Запрос блока поздравлений к уже собранному вечеру."""
+
+    count: int = Field(default=8, ge=3, le=12)
+
+
+class ToastsOut(BaseModel):
+    """Блок поздравлений или пометки, почему он собрался не полностью."""
+
+    toasts: dict | None
+    warnings: list[str] = []
+
+
+@router.post("/{program_id}/toasts", response_model=ToastsOut)
+async def create_toasts(program_id: str, body: ToastsIn,
+                        sub: Subscriber | None = Depends(требуется_доступ),
+                        db: Session = Depends(get_db)) -> ToastsOut:
+    """Собирает блок поздравлений к тому же вечеру.
+
+    Бриф берётся от программы конкурсов: это один праздник, и заполнять
+    факты о героях второй раз ведущий не должен.
+
+    Args:
+        program_id: идентификатор программы вечера.
+        body: сколько поздравлений просить.
+        sub: подписчик или None (вход по общему коду).
+        db: сессия БД.
+
+    Returns:
+        Блок поздравлений.
+
+    Raises:
+        HTTPException: 404 — программа чужая или не найдена; 429 —
+            суточный потолок; 503 — LLM недоступен.
+    """
+    row = _свой_блок(db, program_id, sub)
+    _check_rate(db)
+    try:
+        state = await build_toasts_node(row.brief or {},
+                                        router=default_router,
+                                        count=body.count)
+    except LLMChainExhaustedError as e:
+        logger.warning("поздравления: LLM недоступен: {}", e)
+        raise HTTPException(status_code=503,
+                            detail="LLM недоступен, попробуйте позже")
+
+    row.toasts = state.get("block")
+    row.toast_errors = state.get("errors") or []
+    db.commit()
+    logger.info("поздравления: блок для {} собран, попыток={}",
+                row.id, state.get("attempts"))
+    return ToastsOut(toasts=row.toasts, warnings=list(row.toast_errors or []))
