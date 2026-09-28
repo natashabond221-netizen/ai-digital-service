@@ -1253,3 +1253,51 @@ class Payment(Base):
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Payment {self.order_id!r} {self.amount} {self.status}>"
+
+
+class ContestProgramRow(Base):
+    """Блок конкурсов, собранный ведущему под конкретный вечер.
+
+    Зачем хранить, а не отдавать и забывать: ведущий готовит праздник не в
+    один присест. Он собирает программу за неделю, показывает заказчику,
+    возвращается правкой за день до вечера и открывает её с телефона в
+    зале. Программа, живущая только во вкладке браузера, теряется на первом
+    же закрытии — вместе с доверием к продукту.
+
+    `brief` лежит рядом с результатом намеренно: по нему видно, из чего
+    собран блок, и можно пересобрать похожий вечер, не заполняя бриф
+    заново. ⚠ В брифе факты о живых людях — персональные данные, срок
+    хранения тот же, что у остальных материалов Studio.
+
+    `errors` — непрошедшие претензии валидатора. Пустой список = блок
+    чистый; непустой означает, что модель трижды не выправила брак и
+    ведущему показаны пометки «проверь это сам». Хранится, чтобы разобрать
+    жалобу «конкурсы так себе», не поднимая логи.
+    """
+
+    __tablename__ = "contest_programs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        default=uuid.uuid4, server_default=func.gen_random_uuid())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    event: Mapped[str] = mapped_column(String(32), nullable=False)
+    # Бриф вечера целиком. ⚠ Содержит имена и факты о живых людях.
+    brief: Mapped[dict[str, Any]] = mapped_column(
+        SAJson().with_variant(JSONB, "postgresql"),
+        server_default=text("'{}'::jsonb"), nullable=False)
+    # Готовый блок программы (ContestProgram). NULL — собрать не удалось.
+    program: Mapped[dict[str, Any] | None] = mapped_column(
+        SAJson().with_variant(JSONB, "postgresql"), nullable=True)
+    errors: Mapped[list[Any]] = mapped_column(
+        SAJson().with_variant(JSONB, "postgresql"),
+        server_default=text("'[]'::jsonb"), nullable=False)
+    # Кто заказал. NULL — вход по общему коду: его расход не считается,
+    # такого гостя держит глобальный суточный потолок.
+    subscriber_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subscribers.id", ondelete="SET NULL"),
+        nullable=True, index=True)
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<ContestProgram {self.event!r} {self.created_at}>"

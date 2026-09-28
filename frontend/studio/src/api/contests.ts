@@ -1,0 +1,93 @@
+/** API раздела «Конкурсы»: бриф вечера → блок программы.
+ *
+ * Отдельный модуль от `api/studio.ts`: раздел самостоятельный, ведущий
+ * приходит за конкурсами, не покупая песню. Путь относительный — cookie
+ * сессии уезжает сама (same-origin), как и в остальном Studio. */
+import { ApiError } from "@/api/studio";
+
+export type EventId =
+  | "wedding" | "birthday" | "corporate" | "friends" | "anniversary";
+
+export type VenueId =
+  | "banquet_long_table" | "banquet_round_tables" | "small_cafe"
+  | "outdoor" | "restaurant_with_stage";
+
+/** Бриф вечера. Только то, что меняет ВЫБОР конкурса. */
+export interface ContestBrief {
+  event: EventId;
+  venue?: VenueId | null;
+  guests_count?: number | null;
+  hours?: number | null;
+  heroes?: string;
+  ages?: string;
+  style?: string;
+  facts?: string[];
+  taboo?: string;
+  count?: number;
+}
+
+/** Один конкурс — всё, что нужно, чтобы провести его с листа. */
+export interface Contest {
+  title: string;
+  idea: string;
+  who_plays: string;
+  props: string[];
+  announce: string;
+  rules: string;
+  judging: string;
+  finish: string;
+  personal_hook: string;
+}
+
+/** Место конкурса в вечере. */
+export interface ProgramSlot {
+  position: number;
+  moment: string;
+  minutes: number;
+  kind: string;
+  contest: Contest;
+}
+
+/** Блок программы вечера. */
+export interface ContestProgram {
+  event_summary: string;
+  slots: ProgramSlot[];
+  total_minutes: number;
+  warnings: string[];
+}
+
+export interface ProgramOut {
+  program_id: string;
+  program: ContestProgram | null;
+  /** Претензии валидатора, которые модель не выправила: ведущему видно,
+   *  какой конкурс проверить самому. */
+  warnings: string[];
+}
+
+/** Собирает блок конкурсов под вечер.
+ *
+ * @throws ApiError 429 — суточный потолок, 503 — LLM недоступен. */
+export async function createProgram(brief: ContestBrief,
+                                    invite?: string): Promise<ProgramOut> {
+  const url = invite ? `/studio/contests?invite=${encodeURIComponent(invite)}`
+                     : "/studio/contests";
+  const r = await fetch(url, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(brief),
+  });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({}));
+    throw new ApiError(r.status,
+      (detail as { detail?: string }).detail ?? `HTTP ${r.status}`);
+  }
+  return r.json() as Promise<ProgramOut>;
+}
+
+/** Забирает ранее собранный блок — ведущий открывает его в зале. */
+export async function getProgram(programId: string,
+                                 invite?: string): Promise<ProgramOut> {
+  const q = invite ? `?invite=${encodeURIComponent(invite)}` : "";
+  const r = await fetch(`/studio/contests/${programId}${q}`);
+  if (!r.ok) throw new ApiError(r.status, `HTTP ${r.status}`);
+  return r.json() as Promise<ProgramOut>;
+}

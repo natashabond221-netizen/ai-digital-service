@@ -10,6 +10,7 @@ import ThemeGenreScreen from "@/screens/ThemeGenreScreen";
 import LyricsScreen from "@/screens/LyricsScreen";
 import GenerateScreen from "@/screens/GenerateScreen";
 import HistoryScreen from "@/screens/HistoryScreen";
+import ContestsScreen from "@/screens/ContestsScreen";
 import { Button } from "@/components/ui/button";
 import * as studioApi from "@/api/studio";
 import { songIdFromPath } from "@/lib/basePath";
@@ -18,6 +19,10 @@ function Wizard() {
   const { step, setStep, canProceed, setField, route } = useSongWizard();
   const [ready, setReady] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  // Конкурсы — самостоятельный раздел, а не шаг мастера песни:
+  // ведущий приходит за ними, не покупая песню. Поэтому свой
+  // переключатель и свой контейнер, как у «Моих песен».
+  const [showContests, setShowContests] = useState(false);
 
   useEffect(() => {
     const songId = songIdFromPath(window.location.pathname);
@@ -47,6 +52,13 @@ function Wizard() {
 
   if (!ready) return <div className="text-center py-10 text-muted">Загрузка…</div>;
 
+  if (showContests) return (
+    <div className="max-w-2xl mx-auto p-4 sm:p-6 space-y-4">
+      <Button variant="ghost" onClick={() => setShowContests(false)}>← Назад</Button>
+      <ContestsScreen />
+    </div>
+  );
+
   if (showHistory) return (
     <div className="max-w-2xl mx-auto p-4 sm:p-6 space-y-4">
       <Button variant="ghost" onClick={() => setShowHistory(false)}>← Назад</Button>
@@ -60,7 +72,8 @@ function Wizard() {
     <WizardShell step={step} totalSteps={route.length}
       onBack={step > 1 ? () => setStep(step - 1) : undefined}
       onNext={() => setStep(step + 1)} canNext={canProceed(current)}
-      onHistory={() => setShowHistory(true)}>
+      onHistory={() => setShowHistory(true)}
+      onContests={() => setShowContests(true)}>
       {current === "event" && <EventScreen />}
       {current === "mood" && <MoodScreen />}
       {current === "heroes" && <HeroesScreen />}

@@ -1,0 +1,189 @@
+"""API раздела «Конкурсы» Studio: бриф вечера → блок программы.
+
+Отдельный роутер, а не ручки внутри studio.py: раздел самостоятельный —
+ведущий приходит за конкурсами, не покупая песню, и его бриф не имеет
+ничего общего с брифом песни.
+
+Генерация синхронная, без фоновой задачи и SSE (в отличие от песни и
+клипа): здесь только текст, ответ приходит за десятки секунд, а не минуты.
+Фоновая задача с опросом статуса добавила бы таблицу job'ов и поток
+событий ради экономии, которой нет.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException
+from loguru import logger
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from backend.agents.contest.graph import run as run_contest_graph
+from backend.core.llm_router import LLMChainExhaustedError
+from backend.db import session as _session_module
+from backend.db.models import ContestProgramRow, Subscriber
+
+from backend.api.studio import требуется_доступ
+
+router = APIRouter(prefix="/studio/contests", tags=["contests"])
+
+# Суточный потолок по всему сервису. Смысл не в экономии — блок конкурсов
+# стоит около рубля против 334 ₽ за клип, и личной квоты у конкурсов нет
+# намеренно (решение 28.09: внутри доступа они бесплатны). Потолок здесь
+# против скрипта-перебора: кто-то с общим кодом в цикле сожжёт токены и
+# упрётся в лимиты провайдера, а тогда встанут ПЛАТНЫЕ ручки — песня и
+# портрет. Считается по БД, а не в памяти: словарь умирает при рестарте.
+DAILY_LIMIT = 200
+
+# Сколько конкурсов можно просить за один прогон. Верх — потолок
+# валидатора (MAX_SLOTS): больше гости за вечер не выдержат.
+MIN_COUNT, MAX_COUNT = 3, 8
+
+EVENTS = ("wedding", "birthday", "corporate", "friends", "anniversary")
+VENUES = ("banquet_long_table", "banquet_round_tables", "small_cafe",
+          "outdoor", "restaurant_with_stage")
+
+
+def get_db() -> Session:
+    """FastAPI-зависимость: открывает сессию на запрос, закрывает по выходу."""
+    db = _session_module.SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def _check_rate(db: Session) -> None:
+    """Ограничивает число сборок блока за сутки по всему сервису.
+
+    Args:
+        db: сессия БД.
+
+    Raises:
+        HTTPException: суточный потолок исчерпан (429).
+    """
+    since = datetime.now(timezone.utc) - timedelta(days=1)
+    made = db.execute(
+        select(func.count()).select_from(ContestProgramRow)
+        .where(ContestProgramRow.created_at >= since)).scalar_one()
+    if made >= DAILY_LIMIT:
+        logger.warning("конкурсы: суточный потолок {} исчерпан", DAILY_LIMIT)
+        raise HTTPException(status_code=429,
+                            detail="лимит сборок на сегодня исчерпан")
+
+
+class BriefIn(BaseModel):
+    """Бриф вечера — короткий, отдельный от брифа песни.
+
+    Только то, что меняет ВЫБОР конкурса: повод задаёт запретные темы,
+    площадка — физику, возраст гостей — кого можно поднимать со стула,
+    факты — чем конкурс отличается от найденного в интернете.
+    """
+
+    event: Literal[EVENTS]
+    venue: Literal[VENUES] | None = None
+    guests_count: int | None = Field(default=None, ge=1, le=1000)
+    hours: int | None = Field(default=None, ge=1, le=24)
+    heroes: str = Field(default="", max_length=200)
+    ages: str = Field(default="", max_length=200)
+    style: str = Field(default="", max_length=200)
+    # Факты о героях и гостях — то, из чего рождается персональный конкурс.
+    # ⚠ Персональные данные живых людей.
+    facts: list[Annotated[str, Field(max_length=300)]] = Field(
+        default=[], max_length=12)
+    # Что заказчик запретил трогать (развод, болезнь, бывшие, увольнения).
+    taboo: str = Field(default="", max_length=500)
+    count: int = Field(default=5, ge=MIN_COUNT, le=MAX_COUNT)
+
+
+class ProgramOut(BaseModel):
+    """Готовый блок или пометки, почему он собрался не полностью.
+
+    Attributes:
+        program_id: идентификатор для возврата к программе позже.
+        program: блок программы; None — собрать не удалось.
+        warnings: претензии валидатора, которые модель не выправила. Не
+            прячем: ведущему важнее знать, что конкурс 3 сомнителен, чем
+            получить гладкий блок с провалом в зале.
+    """
+
+    program_id: str
+    program: dict | None
+    warnings: list[str] = []
+
+
+@router.post("", response_model=ProgramOut)
+async def create_program(body: BriefIn,
+                         sub: Subscriber | None = Depends(требуется_доступ),
+                         db: Session = Depends(get_db)) -> ProgramOut:
+    """Собирает блок конкурсов под конкретный вечер.
+
+    Квоты не проверяются намеренно: внутри доступа конкурсы бесплатны
+    (решение 28.09) — себестоимость прогона около рубля, а раздел работает
+    крючком к платным песне и клипу. От перебора защищает суточный потолок.
+
+    Args:
+        body: бриф вечера.
+        sub: подписчик или None (вход по общему коду).
+        db: сессия БД.
+
+    Returns:
+        Блок программы с идентификатором для возврата к нему позже.
+
+    Raises:
+        HTTPException: 429 — суточный потолок; 503 — LLM недоступен.
+    """
+    _check_rate(db)
+    brief = body.model_dump(exclude={"count"})
+    try:
+        state = await run_contest_graph(brief=brief, count=body.count)
+    except LLMChainExhaustedError as e:
+        logger.warning("конкурсы: LLM недоступен: {}", e)
+        raise HTTPException(status_code=503,
+                            detail="LLM недоступен, попробуйте позже")
+
+    row = ContestProgramRow(
+        event=body.event, brief=brief, program=state.get("program"),
+        errors=state.get("errors") or [],
+        subscriber_id=sub.id if sub is not None else None)
+    db.add(row)
+    db.commit()
+    logger.info("конкурсы: блок {} собран, повод={}, попыток={}",
+                row.id, body.event, state.get("attempts"))
+    return ProgramOut(program_id=str(row.id), program=row.program,
+                      warnings=list(row.errors or []))
+
+
+@router.get("/{program_id}", response_model=ProgramOut)
+def get_program(program_id: str,
+                sub: Subscriber | None = Depends(требуется_доступ),
+                db: Session = Depends(get_db)) -> ProgramOut:
+    """Отдаёт ранее собранный блок конкурсов.
+
+    Args:
+        program_id: идентификатор блока.
+        sub: подписчик или None (вход по общему коду).
+        db: сессия БД.
+
+    Returns:
+        Блок программы.
+
+    Raises:
+        HTTPException: 404 — блока нет или он чужой.
+    """
+    try:
+        pid = uuid.UUID(program_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Программа не найдена")
+
+    row = db.get(ContestProgramRow, pid)
+    # Чужую программу не отдаём: в брифе имена и факты о живых людях.
+    # Вошедший по общему коду (sub is None) видит только «бесхозные» блоки
+    # — те, что собраны тем же общим кодом.
+    if row is None or row.subscriber_id != (sub.id if sub else None):
+        raise HTTPException(status_code=404, detail="Программа не найдена")
+    return ProgramOut(program_id=str(row.id), program=row.program,
+                      warnings=list(row.errors or []))
