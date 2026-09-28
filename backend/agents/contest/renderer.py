@@ -59,8 +59,12 @@ def render_program_html(program: dict, *, warnings: list[str] | None = None,
     if generated_at is None:
         generated_at = datetime.now(timezone.utc).strftime("%d.%m.%Y")
     template = _jinja_env.get_template("program.html")
+    # Короткая строка для колонтитула: полное описание события занимает
+    # три строки и в шапку страницы не помещается.
+    краткое = (program.get("event_summary") or "Программа вечера")
+    краткое = краткое.split(" — ")[0].split(",")[0].strip()[:60]
     return template.render(program=program, warnings=warnings or [],
-                           generated_at=generated_at)
+                           generated_at=generated_at, short_title=краткое)
 
 
 def render_program_pdf(program: dict, *,

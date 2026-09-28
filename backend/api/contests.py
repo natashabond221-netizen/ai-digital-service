@@ -79,6 +79,22 @@ def _check_rate(db: Session) -> None:
                             detail="лимит сборок на сегодня исчерпан")
 
 
+class GuestIn(BaseModel):
+    """Карточка гостя: кого ведущий может позвать поимённо.
+
+    До неё конкурсы звали «добровольца от стола» — гости оставались
+    безликими, и половина ценности персонализации терялась. Имя и роль
+    позволяют модели строить конкурс вокруг конкретного человека, а
+    хобби — придумать ему задание, которое он точно вытянет.
+
+    ⚠ Персональные данные живых людей.
+    """
+
+    name: str = Field(max_length=80)
+    role: str = Field(default="", max_length=80)    # сын, коллега, сватья
+    about: str = Field(default="", max_length=200)  # хобби, чем известен
+
+
 class BriefIn(BaseModel):
     """Бриф вечера — короткий, отдельный от брифа песни.
 
@@ -98,6 +114,9 @@ class BriefIn(BaseModel):
     # ⚠ Персональные данные живых людей.
     facts: list[Annotated[str, Field(max_length=300)]] = Field(
         default=[], max_length=12)
+    # Гости поимённо — кого можно звать в конкурс лично. Потолок 20:
+    # больше ведущий не держит в голове, а промпт раздувается.
+    guests: list[GuestIn] = Field(default=[], max_length=20)
     # Что заказчик запретил трогать (развод, болезнь, бывшие, увольнения).
     taboo: str = Field(default="", max_length=500)
     count: int = Field(default=5, ge=MIN_COUNT, le=MAX_COUNT)

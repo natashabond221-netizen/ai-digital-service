@@ -178,3 +178,47 @@ test("несобранная программа не предлагает печ
   // Пустой PDF ведущий примет за поломку — кнопки быть не должно.
   expect(screen.queryByText(/Скачать для печати/)).not.toBeInTheDocument();
 });
+
+test("гости разбираются в карточки: имя, роль, чем известен", async () => {
+  const spy = vi.spyOn(api, "createProgram").mockResolvedValue(_программа());
+  render(<ContestsScreen />);
+  fireEvent.click(screen.getByText(/Юбилей/));
+  fireEvent.change(screen.getByPlaceholderText(/владелец автосервиса/), {
+    target: { value: "Артём — сын — владелец автосервиса\nВаря — внучка" },
+  });
+  fireEvent.click(screen.getByText(/Собрать программу/));
+  await waitFor(() => expect(spy).toHaveBeenCalled());
+  // Без разбора модель получила бы строку целиком и не смогла бы звать
+  // гостя по имени — вся ценность карточек в этом.
+  expect(spy.mock.calls[0][0].guests).toEqual([
+    { name: "Артём", role: "сын", about: "владелец автосервиса" },
+    { name: "Варя", role: "внучка", about: "" },
+  ]);
+});
+
+test("гость через запятую тоже разбирается", async () => {
+  const spy = vi.spyOn(api, "createProgram").mockResolvedValue(_программа());
+  render(<ContestsScreen />);
+  fireEvent.click(screen.getByText(/Юбилей/));
+  fireEvent.change(screen.getByPlaceholderText(/владелец автосервиса/), {
+    target: { value: "Светлана, жена, любит садоводство" },
+  });
+  fireEvent.click(screen.getByText(/Собрать программу/));
+  await waitFor(() => expect(spy).toHaveBeenCalled());
+  // Ведущий печатает как привык, а не по нашей форме.
+  expect(spy.mock.calls[0][0].guests?.[0]).toEqual({
+    name: "Светлана", role: "жена", about: "любит садоводство",
+  });
+});
+
+test("пустые строки гостей отбрасываются", async () => {
+  const spy = vi.spyOn(api, "createProgram").mockResolvedValue(_программа());
+  render(<ContestsScreen />);
+  fireEvent.click(screen.getByText(/Юбилей/));
+  fireEvent.change(screen.getByPlaceholderText(/владелец автосервиса/), {
+    target: { value: "Артём — сын\n\n   \nВаря" },
+  });
+  fireEvent.click(screen.getByText(/Собрать программу/));
+  await waitFor(() => expect(spy).toHaveBeenCalled());
+  expect(spy.mock.calls[0][0].guests).toHaveLength(2);
+});

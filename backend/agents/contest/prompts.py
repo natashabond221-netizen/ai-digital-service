@@ -81,6 +81,21 @@ def build_brief_block(brief: dict) -> str:
             "(используй каждый хотя бы раз, не выдумывай вместо них своё):")
         lines.extend(f"- {f}" for f in facts)
 
+    guests = [g for g in (brief.get("guests") or [])
+              if (g.get("name") or "").strip()]
+    if guests:
+        lines.append(
+            "ГОСТИ ПОИМЁННО — этих людей можно звать в конкурс лично, "
+            "по имени, а не «доброволец от стола». Задействуй хотя бы "
+            "половину из них:")
+        for g in guests:
+            кусочки = [g["name"]]
+            if g.get("role"):
+                кусочки.append(f"({g['role']})")
+            if g.get("about"):
+                кусочки.append(f"— {g['about']}")
+            lines.append("- " + " ".join(кусочки))
+
     if brief.get("taboo"):
         lines.append(
             f"ЗАПРЕЩЕНО ЗАКАЗЧИКОМ (не трогай ни намёком): {brief['taboo']}")

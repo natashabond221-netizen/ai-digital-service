@@ -59,7 +59,20 @@ body {
 /* ── Титул: что за вечер и оглавление программы ───────────────── */
 
 .cover {
+  /* Колонтитул берётся НЕ отсюда: этот блок содержит всю титульную
+     страницу, и content() затягивал в шапку каждой страницы оглавление
+     целиком — оно налезало на заголовки конкурсов (прод 28.09.2026).
+     Источником строки служит .running-title — один короткий элемент. */
+}
+
+/* Невидимый источник колонтитула: короткое название события. Не
+   `display: none` — скрытый элемент не отдаёт content() в string-set. */
+.running-title {
   string-set: event-title content();
+  position: absolute;
+  height: 0;
+  overflow: hidden;
+  font-size: 0;
 }
 
 h1 {
@@ -88,19 +101,30 @@ h1 {
   padding-top: 4mm;
 }
 
-.toc-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 4mm;
-  padding: 2mm 0;
-  border-bottom: 0.5pt solid var(--line);
+/* Таблица, а не flex: flex не переносил длинные названия, и номер
+   отрывался от заголовка («2» на одной строке, «Стройотряд в Крыму» на
+   другой). Таблица держит две колонки и переносит текст внутри своей. */
+table.toc-table {
+  width: 100%;
+  border-collapse: collapse;
   font-size: 10pt;
 }
 
-.toc-when {
+table.toc-table td {
+  padding: 2mm 0;
+  border-bottom: 0.5pt solid var(--line);
+  vertical-align: top;
+}
+
+td.toc-name {
+  padding-right: 4mm;
+}
+
+td.toc-when {
   color: var(--muted);
   font-size: 9pt;
-  white-space: nowrap;
+  text-align: right;
+  width: 62mm;
 }
 
 /* Предупреждения валидатора — не прячем и в печати: ведущий должен

@@ -39,6 +39,7 @@ export default function ContestsScreen() {
   const [guestsCount, setGuestsCount] = useState("");
   const [ages, setAges] = useState("");
   const [facts, setFacts] = useState("");
+  const [guests, setGuests] = useState("");
   const [taboo, setTaboo] = useState("");
   const [count, setCount] = useState(5);
   const [invite, setInvite] = useState("");
@@ -50,6 +51,14 @@ export default function ContestsScreen() {
   const собрать = useCallback(async () => {
     if (!event) return;
     setLoading(true); setError(null);
+    // Строка гостя: «Имя — роль — чем известен». Разделители — тире или
+    // запятая: ведущий печатает как привык, а не по нашей форме.
+    const разбор = guests.split("\n").map((s) => s.trim()).filter(Boolean)
+      .slice(0, 20).map((строка) => {
+        const части = строка.split(/\s+[—–-]\s+|,\s*/).map((c) => c.trim());
+        return { name: части[0] || "", role: части[1] || "", about: части.slice(2).join(", ") };
+      }).filter((g) => g.name);
+
     const brief: ContestBrief = {
       event,
       venue: venue || null,
@@ -59,6 +68,7 @@ export default function ContestsScreen() {
       // Каждая строка — отдельный факт: так ведущий не думает про запятые,
       // а бэк получает список, который обязан использовать целиком.
       facts: facts.split("\n").map((f) => f.trim()).filter(Boolean).slice(0, 12),
+      guests: разбор,
       taboo: taboo.trim(),
       count,
     };
@@ -73,7 +83,7 @@ export default function ContestsScreen() {
         setError("Нужен доступ: войдите по ссылке из письма или введите код");
       else setError("Не удалось собрать программу");
     } finally { setLoading(false); }
-  }, [event, venue, guestsCount, heroes, ages, facts, taboo, count, invite]);
+  }, [event, venue, guestsCount, heroes, ages, facts, guests, taboo, count, invite]);
 
   if (out) return (
     <div className="space-y-4">
@@ -165,6 +175,19 @@ export default function ContestsScreen() {
         <span className="text-xs text-muted">
           Главное поле. Без фактов выйдет программа, которую можно провести на
           любом празднике — за такую ведущему не платят
+        </span>
+      </label>
+
+      <label className="block">
+        <span className="text-sm font-semibold">
+          Гости поимённо — по одному в строке
+        </span>
+        <Textarea className="mt-1 min-h-[100px]" value={guests}
+          onChange={(e) => setGuests(e.target.value)}
+          placeholder={"Артём — сын — владелец автосервиса\nВаря — внучка — пошла в первый класс\nСветлана — жена — любит садоводство"} />
+        <span className="text-xs text-muted">
+          Кого можно звать в конкурс лично, а не «доброволец от стола».
+          Формат: имя — кто — чем известен
         </span>
       </label>
 

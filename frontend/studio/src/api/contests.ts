@@ -12,6 +12,13 @@ export type VenueId =
   | "banquet_long_table" | "banquet_round_tables" | "small_cafe"
   | "outdoor" | "restaurant_with_stage";
 
+/** Карточка гостя: кого ведущий может позвать в конкурс поимённо. */
+export interface GuestCard {
+  name: string;
+  role?: string;
+  about?: string;
+}
+
 /** Бриф вечера. Только то, что меняет ВЫБОР конкурса. */
 export interface ContestBrief {
   event: EventId;
@@ -22,6 +29,7 @@ export interface ContestBrief {
   ages?: string;
   style?: string;
   facts?: string[];
+  guests?: GuestCard[];
   taboo?: string;
   count?: number;
 }

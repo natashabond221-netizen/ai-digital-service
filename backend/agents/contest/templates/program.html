@@ -8,6 +8,8 @@
 <body>
 
 <section class="cover">
+  {# Источник колонтитула: короткая строка, а не вся страница. #}
+  <div class="running-title">{{ short_title }}</div>
   <h1>Программа вечера</h1>
   <div class="summary">{{ program.event_summary }}</div>
   <div class="meta">
@@ -15,12 +17,14 @@
   </div>
 
   <div class="toc">
-    {% for slot in program.slots %}
-    <div class="toc-row">
-      <span>{{ slot.position }}. {{ slot.contest.title }}</span>
-      <span class="toc-when">{{ slot.moment }} · {{ slot.minutes }} мин</span>
-    </div>
-    {% endfor %}
+    <table class="toc-table">
+      {% for slot in program.slots %}
+      <tr>
+        <td class="toc-name">{{ slot.position }}. {{ slot.contest.title }}</td>
+        <td class="toc-when">{{ slot.minutes }} мин · {{ slot.kind }}</td>
+      </tr>
+      {% endfor %}
+    </table>
   </div>
 
   {% if warnings %}
