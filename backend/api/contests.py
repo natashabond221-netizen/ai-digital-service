@@ -23,10 +23,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from backend.agents.contest.advisor import ask_node
 from backend.agents.contest.graph import run as run_contest_graph
 from backend.agents.contest.renderer import (pdf_filename,
                                             render_program_pdf)
-from backend.core.llm_router import LLMChainExhaustedError
+from backend.core.llm_router import (LLMChainExhaustedError,
+                                     router as default_router)
 from backend.db import session as _session_module
 from backend.db.models import ContestProgramRow, Subscriber
 
@@ -178,6 +180,73 @@ async def create_program(body: BriefIn,
                 row.id, body.event, state.get("attempts"))
     return ProgramOut(program_id=str(row.id), program=row.program,
                       warnings=list(row.errors or []))
+
+
+class Message(BaseModel):
+    """Одна реплика переписки."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class AskIn(BaseModel):
+    """Вопрос ведущего помощнику.
+
+    История приходит от клиента и на сервере НЕ хранится: разговор живёт в
+    рамках подготовки к одному вечеру, после праздника не нужен, а несёт те
+    же персональные данные, что бриф. Хранить — значит заводить ещё один
+    носитель ПДн со своим сроком уборки.
+    """
+
+    messages: list[Message] = Field(min_length=1, max_length=40)
+    # Программа, если она уже собрана: помощник увидит конкурсы и бриф и
+    # сможет править конкретный номер. Пусто — общие вопросы ремесла.
+    program_id: str = Field(default="", max_length=64)
+
+
+class AskOut(BaseModel):
+    """Ответ помощника."""
+
+    reply: str
+
+
+@router.post("/ask", response_model=AskOut)
+async def ask_advisor(body: AskIn,
+                      sub: Subscriber | None = Depends(требуется_доступ),
+                      db: Session = Depends(get_db)) -> AskOut:
+    """Отвечает на вопрос ведущего — с программой на руках или без неё.
+
+    Ведущему нужен не только готовый блок, но и живой ответ в моменте: за
+    неделю до праздника или прямо в зале с телефона. Если указан
+    `program_id`, помощник видит бриф и все конкурсы и может править
+    конкретный номер.
+
+    Args:
+        body: переписка и, возможно, идентификатор программы.
+        sub: подписчик или None (вход по общему коду).
+        db: сессия БД.
+
+    Returns:
+        Ответ помощника.
+
+    Raises:
+        HTTPException: 404 — программа чужая или не найдена; 503 — LLM
+            недоступен.
+    """
+    program = brief = None
+    if body.program_id:
+        row = _свой_блок(db, body.program_id, sub)
+        program, brief = row.program, row.brief
+
+    try:
+        reply = await ask_node([m.model_dump() for m in body.messages],
+                               router=default_router,
+                               program=program, brief=brief)
+    except LLMChainExhaustedError as e:
+        logger.warning("советник: LLM недоступен: {}", e)
+        raise HTTPException(status_code=503,
+                            detail="LLM недоступен, попробуйте позже")
+    return AskOut(reply=reply)
 
 
 def _свой_блок(db: Session, program_id: str,

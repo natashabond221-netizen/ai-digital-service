@@ -109,3 +109,30 @@ export function programPdfUrl(programId: string, invite?: string): string {
   const q = invite ? `?invite=${encodeURIComponent(invite)}` : "";
   return `/studio/contests/${programId}/pdf${q}`;
 }
+
+/** Реплика переписки с помощником. */
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+/** Спрашивает помощника. `programId` — если программа уже собрана: тогда
+ *  помощник видит бриф и конкурсы и может править конкретный номер. */
+export async function askAdvisor(messages: ChatMessage[], opts: {
+  programId?: string; invite?: string;
+} = {}): Promise<string> {
+  const url = opts.invite
+    ? `/studio/contests/ask?invite=${encodeURIComponent(opts.invite)}`
+    : "/studio/contests/ask";
+  const r = await fetch(url, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages, program_id: opts.programId ?? "" }),
+  });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({}));
+    throw new ApiError(r.status,
+      (detail as { detail?: string }).detail ?? `HTTP ${r.status}`);
+  }
+  const out = await r.json() as { reply: string };
+  return out.reply;
+}

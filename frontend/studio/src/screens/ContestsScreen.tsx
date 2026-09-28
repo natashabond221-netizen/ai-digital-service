@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ContestProgramView } from "@/components/ContestProgramView";
+import { AdvisorChat } from "@/components/AdvisorChat";
 
 /** Раздел «Конкурсы» — самостоятельный вход, не шаг мастера песни.
  *
@@ -88,6 +89,9 @@ export default function ContestsScreen() {
   if (out) return (
     <div className="space-y-4">
       <ContestProgramView out={out} invite={invite || undefined} />
+      <div className="border-t border-white/10 pt-4">
+        <AdvisorChat programId={out.program_id} invite={invite || undefined} />
+      </div>
       <Button variant="ghost" onClick={() => setOut(null)}>
         ← Собрать другую программу
       </Button>
@@ -219,6 +223,10 @@ export default function ContestsScreen() {
         {loading ? "Придумываем конкурсы…" : "🎲 Собрать программу"}
       </Button>
       {error && <p className="text-red-300 text-sm">{error}</p>}
+
+      <div className="border-t border-white/10 pt-4">
+        <AdvisorChat invite={invite || undefined} />
+      </div>
     </div>
   );
 }
