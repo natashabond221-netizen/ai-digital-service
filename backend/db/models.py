@@ -568,7 +568,8 @@ class ProduceJob(Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
-    # 'running' / 'done' / 'done_partial' / 'failed'
+    # 'running' / 'awaiting' / 'done' / 'done_partial' / 'failed'
+    # awaiting — раскадровка готова, дальше платно: ждём человека
     script_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("content_scripts.id", ondelete="SET NULL"),
@@ -590,7 +591,7 @@ class ProduceJob(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('running', 'done', 'done_partial', 'failed')",
+            "status IN ('running', 'awaiting', 'done', 'done_partial', 'failed')",
             name="ck_produce_jobs_status",
         ),
     )

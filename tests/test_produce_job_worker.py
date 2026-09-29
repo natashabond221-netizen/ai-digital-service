@@ -126,3 +126,59 @@ def test_worker_no_storyboard_fails(script_id, db_factory):
         job = s.get(ProduceJob, uuid.UUID(job_id))
         assert job.status == "failed"
         assert "раскадров" in (job.error_msg or "").lower()
+
+
+def test_worker_stops_after_storyboard_when_gate_on(script_id, db_factory):
+    """С гейтом воркер останавливается ДО генерации: дорогая часть не запущена."""
+    from backend.db.models import Storyboard
+
+    called = {"generator": False}
+
+    async def fake_director(**kw):
+        sb_id = uuid.uuid4()
+        with db_factory() as s:
+            s.add(Storyboard(id=sb_id, niche="sales_reels", topic="t",
+                             video_provider="grok", subtitles_enabled=True,
+                             brief={}, scene_prompts=[], status="draft"))
+            s.commit()
+        return {"storyboard_id": str(sb_id)}
+
+    async def fake_generator(**kw):
+        called["generator"] = True
+        return {}
+
+    job_id = pj.create_produce_job(script_id, session_factory=db_factory)
+    asyncio.run(pj.run_produce_job(job_id, script_id, session_factory=db_factory,
+                                   director=fake_director, generator=fake_generator,
+                                   approve_gate=True))
+    assert called["generator"] is False
+    with db_factory() as s:
+        job = s.get(ProduceJob, uuid.UUID(job_id))
+        assert job.status == "awaiting"
+        assert job.stats["storyboard_id"]
+        sb = s.get(Storyboard, uuid.UUID(job.stats["storyboard_id"]))
+        assert sb.status == "draft"   # робот НЕ утверждает за человека
+
+
+def test_worker_without_gate_keeps_auto_approve(script_id, db_factory):
+    """Без гейта поведение прежнее — обратная совместимость."""
+    from backend.db.models import Storyboard
+
+    async def fake_director(**kw):
+        sb_id = uuid.uuid4()
+        with db_factory() as s:
+            s.add(Storyboard(id=sb_id, niche="sales_reels", topic="t",
+                             video_provider="grok", subtitles_enabled=True,
+                             brief={}, scene_prompts=[], status="draft"))
+            s.commit()
+        return {"storyboard_id": str(sb_id)}
+
+    async def fake_generator(**kw):
+        return {"scene_videos": [], "final_video_path": "final.mp4",
+                "storyboard_id": "sb-1", "draft_id": "d-1"}
+
+    job_id = pj.create_produce_job(script_id, session_factory=db_factory)
+    asyncio.run(pj.run_produce_job(job_id, script_id, session_factory=db_factory,
+                                   director=fake_director, generator=fake_generator))
+    with db_factory() as s:
+        assert s.get(ProduceJob, uuid.UUID(job_id)).status == "done"

@@ -15,14 +15,14 @@ import uuid
 
 from backend.agents.content.factory.mode_registry import MODES
 from backend.agents.content.factory.produce_job import (
-    create_produce_job, run_produce_job,
+    create_produce_job, run_generation_after_approve, run_produce_job,
 )
 from backend.agents.content.factory.screenwriter_graph import run as screenwriter_run
 from backend.agents.content.factory.script_repo import (
     choose_script, patch_script, set_lyrics_final,
 )
 from backend.db import session as _session_module
-from backend.db.models import ContentScript, ProduceJob
+from backend.db.models import ContentScript, ProduceJob, Storyboard
 
 router = APIRouter(prefix="/screenwriter", tags=["screenwriter"])
 
@@ -222,6 +222,7 @@ async def regenerate(variant_group: str, body: ScriptsIn) -> dict:
 
 @router.post("/scripts/{script_id}/produce", status_code=202)
 async def produce(script_id: str, background: BackgroundTasks,
+                  approve: bool = False,
                   db: Session = Depends(get_db)) -> dict:
     """Ставит производство ролика в фоновую очередь.
 
@@ -232,6 +233,8 @@ async def produce(script_id: str, background: BackgroundTasks,
     Args:
         script_id: UUID выбранного варианта.
         background: FastAPI BackgroundTasks.
+        approve: True — остановиться на раскадровке и ждать человека
+            (генерация сцен платная; смотреть до оплаты дешевле).
         db: сессия БД.
 
     Returns:
@@ -251,7 +254,8 @@ async def produce(script_id: str, background: BackgroundTasks,
     if existing is not None:
         return {"job_id": str(existing.id)}
     job_id = create_produce_job(script_id)
-    background.add_task(run_produce_job, job_id, script_id)
+    background.add_task(run_produce_job, job_id, script_id,
+                        approve_gate=approve)
     return {"job_id": job_id}
 
 
@@ -280,3 +284,81 @@ def produce_job_status(job_id: str, db: Session = Depends(get_db)) -> dict:
         "started_at": job.started_at.isoformat() if job.started_at else None,
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
     }
+
+
+class ApproveIn(BaseModel):
+    """Тело утверждения раскадровки."""
+
+    script_id: str
+
+
+@router.get("/storyboards/{storyboard_id}")
+def get_storyboard(storyboard_id: str, db: Session = Depends(get_db)) -> dict:
+    """Отдаёт раскадровку целиком — человеку посмотреть до оплаты генерации.
+
+    Args:
+        storyboard_id: UUID раскадровки.
+        db: сессия БД.
+
+    Returns:
+        dict со status/topic/brief/scene_prompts.
+
+    Raises:
+        HTTPException 404: раскадровка не найдена.
+    """
+    try:
+        row = db.get(Storyboard, uuid.UUID(storyboard_id))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Раскадровка не найдена") from None
+    if row is None:
+        raise HTTPException(status_code=404, detail="Раскадровка не найдена")
+    return {
+        "id": str(row.id), "status": row.status, "niche": row.niche,
+        "topic": row.topic, "subtitles_enabled": row.subtitles_enabled,
+        "brief": row.brief, "scene_prompts": row.scene_prompts,
+    }
+
+
+@router.post("/storyboards/{storyboard_id}/approve", status_code=202)
+def approve_storyboard(storyboard_id: str, body: ApproveIn,
+                       background: BackgroundTasks,
+                       db: Session = Depends(get_db)) -> dict:
+    """Человек утвердил раскадровку → запускает платную генерацию.
+
+    Режиссёр уже отработал, повторно не зовём: продолжаем с линии B2.
+    Идемпотентно по статусу: approved-раскадровку повторно не запускаем.
+
+    Args:
+        storyboard_id: UUID раскадровки.
+        body: script_id — сценарий, к которому она относится.
+        background: FastAPI BackgroundTasks.
+        db: сессия БД.
+
+    Returns:
+        dict {job_id}.
+
+    Raises:
+        HTTPException 404: раскадровка не найдена.
+        HTTPException 409: раскадровка уже утверждена.
+    """
+    try:
+        row = db.get(Storyboard, uuid.UUID(storyboard_id))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Раскадровка не найдена") from None
+    if row is None:
+        raise HTTPException(status_code=404, detail="Раскадровка не найдена")
+    if row.status != "draft":
+        raise HTTPException(status_code=409,
+                            detail=f"Раскадровка уже в статусе {row.status}")
+    row.status = "approved"
+    db.commit()
+    job = db.execute(
+        select(ProduceJob)
+        .where(ProduceJob.script_id == uuid.UUID(body.script_id))
+        .where(ProduceJob.status == "awaiting")
+    ).scalars().first()
+    job_id = str(job.id) if job is not None else create_produce_job(body.script_id)
+    background.add_task(run_generation_after_approve, job_id, body.script_id,
+                        storyboard_id=storyboard_id)
+    logger.info("storyboard {} утверждена, генерация job {}", storyboard_id, job_id)
+    return {"job_id": job_id}

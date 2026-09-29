@@ -102,3 +102,86 @@ def test_get_job_status(client, db_factory):
 def test_get_job_404(client):
     r = client.get(f"/screenwriter/produce-jobs/{uuid.uuid4()}")
     assert r.status_code == 404
+
+
+def test_produce_with_gate_passes_flag_to_worker(client, monkeypatch, seeded_script_id):
+    """?approve=true → воркер получает approve_gate и встаёт на паузу."""
+    captured = {}
+
+    async def _capture(job_id, script_id, **kw):
+        captured.update(kw)
+
+    monkeypatch.setattr("backend.api.screenwriter.run_produce_job", _capture)
+    r = client.post(f"/screenwriter/scripts/{seeded_script_id}/produce?approve=true")
+    assert r.status_code == 202
+    assert captured.get("approve_gate") is True
+
+
+def test_produce_without_gate_defaults_to_false(client, monkeypatch, seeded_script_id):
+    captured = {}
+
+    async def _capture(job_id, script_id, **kw):
+        captured.update(kw)
+
+    monkeypatch.setattr("backend.api.screenwriter.run_produce_job", _capture)
+    client.post(f"/screenwriter/scripts/{seeded_script_id}/produce")
+    assert captured.get("approve_gate") is False
+
+
+def test_get_storyboard_returns_scenes(client, db_factory):
+    """Человеку нужно видеть, что снимут, до оплаты генерации."""
+    from backend.db.models import Storyboard
+
+    sb_id = uuid.uuid4()
+    brief = {"world": "мастерская", "style_preset": "cinematic",
+             "scenes": [{"index": 0, "visual_desc": "мастер у станка", "motion": "наезд",
+                         "shot_type": "средний", "duration_sec": 2.5,
+                         "cast_in_scene": [], "lines": [], "subtitle_ru": "",
+                         "sfx": None, "continuity_from_prev": False,
+                         "last_frame_desc": ""}]}
+    with db_factory() as s:
+        s.add(Storyboard(id=sb_id, niche="sales_reels", topic="t",
+                         video_provider="grok", subtitles_enabled=True,
+                         brief=brief, scene_prompts=[], status="draft"))
+        s.commit()
+    r = client.get(f"/screenwriter/storyboards/{sb_id}")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "draft"
+    assert body["brief"]["scenes"][0]["visual_desc"] == "мастер у станка"
+
+
+def test_get_storyboard_404(client):
+    assert client.get(f"/screenwriter/storyboards/{uuid.uuid4()}").status_code == 404
+
+
+def test_approve_storyboard_marks_approved_and_starts_generation(
+        client, monkeypatch, db_factory, seeded_script_id):
+    """Утверждение переводит draft→approved и запускает платную часть."""
+    from backend.db.models import Storyboard
+
+    sb_id = uuid.uuid4()
+    with db_factory() as s:
+        s.add(Storyboard(id=sb_id, niche="sales_reels", topic="t",
+                         video_provider="grok", subtitles_enabled=True,
+                         brief={}, scene_prompts=[], status="draft"))
+        s.commit()
+
+    started = {}
+
+    async def _capture(job_id, script_id, **kw):
+        started["job_id"] = job_id
+
+    monkeypatch.setattr("backend.api.screenwriter.run_generation_after_approve", _capture)
+    r = client.post(f"/screenwriter/storyboards/{sb_id}/approve",
+                    json={"script_id": seeded_script_id})
+    assert r.status_code == 202
+    assert started.get("job_id")
+    with db_factory() as s:
+        assert s.get(Storyboard, sb_id).status == "approved"
+
+
+def test_approve_storyboard_404(client, seeded_script_id):
+    r = client.post(f"/screenwriter/storyboards/{uuid.uuid4()}/approve",
+                    json={"script_id": seeded_script_id})
+    assert r.status_code == 404
