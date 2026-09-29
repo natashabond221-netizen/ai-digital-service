@@ -76,3 +76,21 @@ def test_graph_run_end_to_end_with_fakes():
                             router=_FakeRouter([_valid_three()]), session_factory=sf))
     assert out["variant_group"]
     assert len(out["scripts"]) == 3
+
+
+def test_write_scripts_passes_timeout_for_long_answer():
+    """max_tokens=4000 требует своего timeout_s: дефолт 30с рвёт длинный ответ.
+
+    Тот же дефект уже ронял песенную студию в 503 (см. song_lyrics_node,
+    timeout_s=90.0): подняли max_tokens, а таймаут остался дефолтным.
+    """
+    captured: dict = {}
+
+    class _CapturingRouter(_FakeRouter):
+        async def acomplete(self, **kw):
+            captured.update(kw)
+            return await super().acomplete(**kw)
+
+    r = _CapturingRouter([_valid_three()])
+    asyncio.run(write_scripts_node(_state(), router=r))
+    assert captured.get("timeout_s") == 90.0

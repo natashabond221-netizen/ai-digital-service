@@ -96,3 +96,36 @@ def test_direct_storyboard_passes_script_into_prompt():
              "storyboard_id": None, "script": sc, "aspect_ratio": "9:16"}
     asyncio.run(direct_storyboard_node(state, router=r))
     assert "LOGLINE_MARKER" in r.last_prompt
+
+
+def test_direct_storyboard_passes_timeout_for_long_answer():
+    """max_tokens=4000 требует своего timeout_s: дефолт 30с рвёт длинный ответ.
+
+    Раскадровка (hero+cast+6 сцен) — самый длинный JSON фабрики; тот же дефект
+    уже ронял песенную студию в 503 (song_lyrics_node, timeout_s=90.0).
+    """
+    from backend.agents.content.factory.production_nodes import direct_storyboard_node
+
+    brief_json = json.dumps({
+        "world": "СТО, тёплый свет", "style_preset": "cinematic",
+        "scenes": [{"index": 0, "visual_desc": "мастер у машины", "motion": "наезд",
+                    "shot_type": "средний", "duration_sec": 2.5, "cast_in_scene": ["мастер"],
+                    "dialogue": "Опять забыл!", "subtitle_ru": "", "sfx": None,
+                    "continuity_from_prev": False, "last_frame_desc": ""}]})
+    captured: dict = {}
+
+    class _CapturingRouter(_Router):
+        async def acomplete(self, **kw):
+            captured.update(kw)
+            return await super().acomplete(**kw)
+
+    sc = Script(mode="sales_reels", topic="t", logline="l", tone="тепло",
+                message="m", pain="боль", beats=[Beat(index=0, purpose="завязка", action="a")])
+    state = {"niche": "sto", "topic": "t", "provider": "grok", "forced_topic": None,
+             "plan_id": None, "subtitles_enabled": False,
+             "cast": [HeroProfile(name="И", appearance="крепкий мастер в робе, борода, 40",
+                                  voice_desc="низкий", role="мастер")],
+             "brief": None, "scene_prompts": [], "validation_attempts": 0, "errors": [],
+             "storyboard_id": None, "script": sc, "aspect_ratio": "9:16"}
+    asyncio.run(direct_storyboard_node(state, router=_CapturingRouter(brief_json)))
+    assert captured.get("timeout_s") == 90.0

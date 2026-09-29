@@ -90,6 +90,9 @@ async def write_scripts_node(state: ScreenwriterState, *, router) -> dict:
         raw = await router.acomplete(
             prompt=prompt, system_prompt=SCREENWRITER_SYSTEM_PROMPT,
             task_type="content", raise_on_exhausted=True, max_tokens=4000,
+            # max_tokens=4000 → ответ идёт ~60с; дефолтные 30с в llm_router
+            # рвут цепочку и отдают 503 (тот же дефект чинили в song_lyrics_node).
+            timeout_s=90.0,
         )
         try:
             scripts = _parse_three(raw)

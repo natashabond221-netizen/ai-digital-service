@@ -224,6 +224,9 @@ async def direct_storyboard_node(state: ProductionState, *, router) -> dict:
             # дефолт 1000 обрывал полный JSON (hero+cast+6 сцен) на середине —
             # Unterminated string. 4000 доводит раскадровку до конца (E2E 2026-07-07).
             max_tokens=4000,
+            # длинный ответ идёт ~60с; дефолтные 30с в llm_router рвут
+            # цепочку и отдают 503 (как в song_lyrics_node).
+            timeout_s=90.0,
         )
         try:
             brief = _build_brief(state, raw)
