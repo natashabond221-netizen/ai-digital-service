@@ -107,4 +107,5 @@ services:
       start_period: 20s
       retries: 3
     ports:
-      - "127.0.0.1:8502:8502"   # nginx проксирует сюда (маршрут добавить отдельно)
+      - "127.0.0.1:8502:8502"   # nginx проксирует сюда:
+      # deploy/nginx/reels.aidigitalservice.ru.conf (поддомен завести до выката)
