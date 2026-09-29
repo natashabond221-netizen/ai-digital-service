@@ -155,3 +155,15 @@ def test_from_env_without_voice_raises(monkeypatch):
     monkeypatch.delenv("ELEVENLABS_VOICE_ID", raising=False)
     with pytest.raises(ElevenLabsError, match="ELEVENLABS_VOICE_ID"):
         ElevenLabsClient.from_env()
+
+
+def test_401_missing_permission_says_about_rights(tmp_path):
+    """401 из-за прав — не то же, что неверный ключ: причина разная, лечение тоже."""
+    def handler(request):
+        return httpx.Response(401, json={"detail": {
+            "status": "missing_permissions",
+            "message": "The API key you used is missing the permission "
+                       "text_to_speech to execute this operation."}})
+
+    with pytest.raises(ElevenLabsError, match="[Пп]рав"):
+        _client(handler).synthesize("текст", str(tmp_path / "v.mp3"))

@@ -143,14 +143,24 @@ def _explain(r: httpx.Response) -> str:
         Текст ошибки: своя формулировка для типовых кодов плюс то, что
         сказал сервер (в нём обычно и лежит настоящая причина).
     """
+    status = ""
     try:
         detail = r.json().get("detail", "")
         if isinstance(detail, list):
             detail = "; ".join(str(d.get("msg", d)) for d in detail)
+        elif isinstance(detail, dict):
+            # 401 приходит объектом: {status, message, code…}
+            status = str(detail.get("status", ""))
+            detail = str(detail.get("message", detail))
     except Exception:  # noqa: BLE001 — тело может быть не JSON
         detail = r.text[:200]
 
     if r.status_code == 401:
+        # Ключ верный, но без разрешения — чинится в правах ключа, не заменой.
+        if status == "missing_permissions" or "permission" in str(detail).lower():
+            return ("У ключа ElevenLabs нет прав на синтез речи. "
+                    "My Account → API Keys → права ключа → включить "
+                    f"Text to Speech. Ответ сервера: {detail}")
         return f"Неверный ключ ElevenLabs (401): {detail}"
     if r.status_code == 429:
         return f"Квота символов исчерпана (429): {detail}"
