@@ -313,3 +313,20 @@ def test_перебор_числа_поздравлений_отбивается
     r = client.post(f"/studio/contests/{pid}/toasts?invite={КОД}",
                     json={"count": 50})
     assert r.status_code == 422
+
+
+def test_бюджет_поздравлений_растёт_с_заказом():
+    """Та же грабля, что у конкурсов: жёсткий потолок рвал большой заказ."""
+    мало, _ = toast_nodes.budget_for(3)
+    много, _ = toast_nodes.budget_for(12)
+    assert мало < много
+    assert много <= toast_nodes.MAX_TOKENS_CAP
+
+
+def test_обрыв_поздравлений_не_переспрашивается():
+    """Три платные попытки на одном и том же обрыве — деньги впустую."""
+    роутер = _Роутер(['{"event_summary": "ок", "toasts": [{"speaker": "обрыв'])
+    итог = asyncio.run(toast_nodes.build_toasts_node(
+        {"event": "birthday"}, router=роутер, cfg=_конфиг(), count=12))
+    assert len(роутер.запросы) == 1
+    assert "не уместила" in итог["errors"][0]

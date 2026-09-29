@@ -30,8 +30,38 @@ MAX_RETRIES = 3
 # Длинный структурированный JSON через прокси идёт заметно дольше коротких
 # реплик: дефолтные 30 с роутера рвут ответ на середине (та же причина, что
 # у song_agent с его timeout_s=90).
-TIMEOUT_S = 90.0
-MAX_TOKENS = 4000
+#
+# ⚠ Прод 28.09: на 8 конкурсах ответ обрывался на середине, JSON не
+# разбирался, три попытки подряд давали брак — «не удалось собрать
+# программу», при этом ДЕНЬГИ за все три списывались. Причина была не в
+# таймауте, а в потолке токенов: жёсткие 4000 хватало на 5 конкурсов
+# (~3400), но не на 8 (~5300). Потолок обязан расти вместе с заказом,
+# иначе верхняя граница выбора (MAX_SLOTS=8) не работает в принципе.
+BASE_TOKENS = 700          # шапка: event_summary, total_minutes, warnings
+TOKENS_PER_CONTEST = 750   # замер по живым ответам, с запасом на длинные подводки
+MAX_TOKENS_CAP = 12000     # предохранитель от опечатки в count
+
+# Время тоже растёт: больше конкурсов — дольше ответ. 90 с хватало на 5,
+# на 8 впритык. Считаем от объёма, с тем же потолком по здравому смыслу.
+BASE_TIMEOUT_S = 60.0
+TIMEOUT_PER_CONTEST_S = 12.0
+MAX_TIMEOUT_S = 240.0
+
+
+def budget_for(count: int) -> tuple[int, float]:
+    """Считает потолок токенов и таймаут под заказанное число конкурсов.
+
+    Args:
+        count: сколько конкурсов просят.
+
+    Returns:
+        Кортеж (max_tokens, timeout_s).
+    """
+    tokens = min(BASE_TOKENS + TOKENS_PER_CONTEST * max(count, 1),
+                 MAX_TOKENS_CAP)
+    timeout = min(BASE_TIMEOUT_S + TIMEOUT_PER_CONTEST_S * max(count, 1),
+                  MAX_TIMEOUT_S)
+    return tokens, timeout
 
 _FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.IGNORECASE)
 
@@ -51,6 +81,30 @@ def strip_fence(raw: str) -> str:
     # первой фигурной скобки до последней — внутри JSON скобки сбалансированы.
     start, end = text.find("{"), text.rfind("}")
     return text[start:end + 1] if 0 <= start < end else text
+
+
+def looks_truncated(raw: str) -> bool:
+    """Похож ли ответ на оборванный по лимиту токенов.
+
+    Признак — незакрытые скобки: модель писала JSON и упёрлась в потолок
+    на середине. Отличать это от прочего брака важно, потому что
+    переспрашивать бессмысленно — второй раз упрётся так же, а деньги
+    спишутся (прод 28.09: три попытки подряд на 8 конкурсах).
+
+    Args:
+        raw: сырой ответ LLM.
+
+    Returns:
+        True, если ответ выглядит оборванным.
+    """
+    text = strip_fence(raw).strip()
+    if not text:
+        return False
+    # Считаем скобки вне строковых литералов — грубо, но для диагностики
+    # достаточно: внутри значений фигурные скобки почти не встречаются.
+    if not text.endswith("}"):
+        return True
+    return text.count("{") != text.count("}")
 
 
 def parse_program(raw: str) -> tuple[ContestProgram | None, list[str]]:
@@ -101,6 +155,9 @@ async def build_program_node(brief: dict, *, router,
     cfg = cfg or load_contest_config()
     banned = cfg.craft.banned
     prompt = build_program_prompt(brief, cfg, count=count)
+    max_tokens, timeout_s = budget_for(count)
+    logger.info("конкурсы: заказано {}, бюджет {} токенов / {:.0f} с",
+                count, max_tokens, timeout_s)
 
     best: ContestProgram | None = None
     best_errors: list[str] = ["ни одной попытки не сделано"]
@@ -111,9 +168,22 @@ async def build_program_node(brief: dict, *, router,
                     attempt, MAX_RETRIES, brief.get("event"))
         raw = await router.acomplete(
             prompt=prompt, system_prompt=SYSTEM, task_type="content",
-            raise_on_exhausted=True, max_tokens=MAX_TOKENS,
-            timeout_s=TIMEOUT_S,
+            raise_on_exhausted=True, max_tokens=max_tokens,
+            timeout_s=timeout_s,
         )
+        if looks_truncated(raw):
+            # Потолок токенов, а не качество: следующая попытка упрётся в
+            # тот же предел и спишет деньги впустую.
+            logger.error(
+                "конкурсы: ответ оборван на попытке {} — не хватило потолка "
+                "{} токенов на {} конкурсов", attempt, max_tokens, count)
+            return {"program": best.model_dump() if best else None,
+                    "errors": [
+                        f"Модель не уместила {count} конкурсов в ответ. "
+                        "Попробуйте заказать меньше — или напишите нам, "
+                        "мы поднимем лимит."],
+                    "attempts": attempt}
+
         program, errors = parse_program(raw)
         if program is not None:
             errors = validate_program(program, banned=banned)

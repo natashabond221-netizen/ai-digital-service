@@ -12,15 +12,39 @@ from loguru import logger
 from pydantic import ValidationError
 
 from backend.agents.contest.config import ContestConfig, load_contest_config
-from backend.agents.contest.nodes import strip_fence
+from backend.agents.contest.nodes import looks_truncated, strip_fence
 from backend.agents.contest.schemas import ToastBlock
 from backend.agents.contest.toast_prompts import (SYSTEM, build_toast_prompt)
 from backend.agents.contest.prompts import build_retry_prompt
 from backend.agents.contest.toast_validation import validate_toasts
 
 MAX_RETRIES = 3
-TIMEOUT_S = 90.0
-MAX_TOKENS = 4000
+
+# Та же грабля, что у конкурсов (прод 28.09): жёсткий потолок токенов не
+# вмещал большой заказ, ответ обрывался, три попытки списывали деньги
+# впустую. Бюджет растёт вместе с числом поздравлений.
+BASE_TOKENS = 600
+TOKENS_PER_TOAST = 420     # подводка короче конкурса: нет правил и реквизита
+MAX_TOKENS_CAP = 10000
+
+BASE_TIMEOUT_S = 60.0
+TIMEOUT_PER_TOAST_S = 8.0
+MAX_TIMEOUT_S = 240.0
+
+
+def budget_for(count: int) -> tuple[int, float]:
+    """Считает потолок токенов и таймаут под заказанное число поздравлений.
+
+    Args:
+        count: сколько поздравлений просят.
+
+    Returns:
+        Кортеж (max_tokens, timeout_s).
+    """
+    tokens = min(BASE_TOKENS + TOKENS_PER_TOAST * max(count, 1), MAX_TOKENS_CAP)
+    timeout = min(BASE_TIMEOUT_S + TIMEOUT_PER_TOAST_S * max(count, 1),
+                  MAX_TIMEOUT_S)
+    return tokens, timeout
 
 
 def parse_block(raw: str) -> tuple[ToastBlock | None, list[str]]:
@@ -66,6 +90,9 @@ async def build_toasts_node(brief: dict, *, router,
     cfg = cfg or load_contest_config()
     banned = cfg.toasts.banned
     prompt = build_toast_prompt(brief, cfg, count=count)
+    max_tokens, timeout_s = budget_for(count)
+    logger.info("поздравления: заказано {}, бюджет {} токенов / {:.0f} с",
+                count, max_tokens, timeout_s)
 
     best: ToastBlock | None = None
     best_errors: list[str] = ["ни одной попытки не сделано"]
@@ -75,8 +102,19 @@ async def build_toasts_node(brief: dict, *, router,
                     attempt, MAX_RETRIES, brief.get("event"))
         raw = await router.acomplete(
             prompt=prompt, system_prompt=SYSTEM, task_type="content",
-            raise_on_exhausted=True, max_tokens=MAX_TOKENS,
-            timeout_s=TIMEOUT_S)
+            raise_on_exhausted=True, max_tokens=max_tokens,
+            timeout_s=timeout_s)
+
+        if looks_truncated(raw):
+            logger.error(
+                "поздравления: ответ оборван на попытке {} — не хватило "
+                "потолка {} токенов на {}", attempt, max_tokens, count)
+            return {"block": best.model_dump() if best else None,
+                    "errors": [
+                        f"Модель не уместила {count} поздравлений в ответ. "
+                        "Попробуйте заказать меньше."],
+                    "attempts": attempt}
+
         block, errors = parse_block(raw)
         if block is not None:
             errors = validate_toasts(block, banned=banned)

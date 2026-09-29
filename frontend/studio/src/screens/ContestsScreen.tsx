@@ -227,6 +227,13 @@ export default function ContestsScreen() {
       <Button onClick={() => void собрать()} disabled={loading || !event}>
         {loading ? "Придумываем конкурсы…" : "🎲 Собрать программу"}
       </Button>
+      {loading && (
+        <p className="text-xs text-muted">
+          Обычно занимает {count <= 5 ? "до минуты" : "полторы-две минуты"} —
+          модель придумывает каждый конкурс под ваши факты. Не закрывайте
+          вкладку.
+        </p>
+      )}
       {error && <p className="text-red-300 text-sm">{error}</p>}
 
       <div className="border-t border-white/10 pt-4">
