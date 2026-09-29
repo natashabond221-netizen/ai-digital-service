@@ -170,11 +170,19 @@ if chosen:
         except httpx.HTTPError as e:
             st.error(f"Не удалось зафиксировать лирику: {e}")
 
+    gate = st.checkbox(
+        "Показать раскадровку перед генерацией", value=True,
+        help="Генерация сцен платная. Сначала Режиссёр раскладывает сценарий "
+             "по кадрам, ты смотришь — и только потом запускается генерация.")
+
     if st.button("🚀 Запустить производство", type="primary"):
         try:
-            res = _post(f"/screenwriter/scripts/{sid}/produce", {})
+            suffix = "?approve=true" if gate else ""
+            res = _post(f"/screenwriter/scripts/{sid}/produce{suffix}", {})
             jid = res.get("job_id")
             st.session_state["produce_job_id"] = jid
+            st.session_state["produce_script_id"] = sid
+            st.session_state.pop("sw_storyboard", None)
             st.success(f"▶️ Задача запущена: `{jid[:8]}`. Работаю в фоне — "
                        f"нажми «Обновить статус» позже.")
         except httpx.HTTPError as e:
@@ -191,6 +199,10 @@ if chosen:
                 st.warning("Статус недоступен.")
             elif job["status"] == "running":
                 st.info("⏳ Ещё идёт…")
+            elif job["status"] == "awaiting":
+                sb_id = (job.get("stats") or {}).get("storyboard_id")
+                st.session_state["sw_storyboard"] = sb_id
+                st.info("🎬 Раскадровка готова — посмотри её ниже и утверди.")
             elif job["status"] in ("done", "done_partial"):
                 s = job.get("stats") or {}
                 ok, total = s.get("scenes_ok", "?"), s.get("scenes_total", "?")
@@ -210,3 +222,37 @@ if chosen:
                     st.write(f"Файл: `{job['final_video_path']}`")
             elif job["status"] == "failed":
                 st.error(f"❌ Упало: {job.get('error_msg') or 'unknown'}")
+
+# ───────────────────────── Раскадровка: смотрим и утверждаем ─────────────────
+sb_id = st.session_state.get("sw_storyboard")
+if sb_id:
+    st.divider()
+    st.subheader("Раскадровка — что снимем")
+    try:
+        sb = _api_get(f"/screenwriter/storyboards/{sb_id}")
+    except Exception as e:  # noqa: BLE001
+        sb = None
+        st.error(f"Не удалось прочитать раскадровку: {e}")
+    if sb:
+        brief = sb.get("brief") or {}
+        st.caption(f"Мир: {brief.get('world', '—')} · стиль: "
+                   f"{brief.get('style_preset', '—')}")
+        for scene in brief.get("scenes") or []:
+            lines = "; ".join(ln.get("text", "") for ln in scene.get("lines") or [])
+            st.markdown(
+                f"**{scene.get('index')}.** {scene.get('visual_desc', '')}  \n"
+                f"_{scene.get('shot_type', '')}, {scene.get('motion', '')}, "
+                f"{scene.get('duration_sec', '?')} с_"
+                + (f"  \n🗣 {lines}" if lines else ""))
+        if sb.get("status") == "draft":
+            st.warning("Дальше идут платные сцены. Утверждаешь?")
+            if st.button("✅ Утвердить и снимать", type="primary"):
+                try:
+                    _post(f"/screenwriter/storyboards/{sb_id}/approve",
+                          {"script_id": st.session_state.get("produce_script_id", "")})
+                    st.session_state.pop("sw_storyboard", None)
+                    st.success("Генерация запущена — жми «Обновить статус».")
+                except httpx.HTTPError as e:
+                    st.error(f"Не удалось утвердить: {e}")
+        else:
+            st.success(f"Статус раскадровки: {sb.get('status')}")
