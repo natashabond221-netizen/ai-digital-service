@@ -5,12 +5,14 @@ during iterative brief generation for short-form vertical videos (Reels).
 """
 from __future__ import annotations
 
+from backend.agents.content.factory.mode_registry import get_mode
 from backend.agents.content.factory.schemas import HeroProfile
 from backend.agents.content.factory.script_schemas import Script
 
 DIRECTOR_SYSTEM_PROMPT = (
-    "Ты видео-режиссёр коротких вертикальных роликов (Reels) о пользе "
-    "AI-агентов для бизнеса. Строишь раскадровку из 4-6 сцен по ~2-3 секунды.\n"
+    "Ты видео-режиссёр коротких вертикальных роликов (Reels). Тему и сюжет "
+    "задаёт сценарий, твоё дело — разложить их по кадрам. "
+    "Строишь раскадровку из 4-6 сцен по ~2-3 секунды.\n"
     "Верни СТРОГО JSON-объект VideoBrief с ключами:\n"
     "- world (строка): локация, свет, палитра;\n"
     "- style_preset (строка): стиль, например \"cinematic\";\n"
@@ -74,6 +76,11 @@ def build_director_prompt(
     subs = "Заполни subtitle_ru для реплик." if subtitles_enabled else "Субтитры не нужны."
     orient = {"9:16": "вертикальный", "16:9": "горизонтальный", "1:1": "квадратный"}.get(
         aspect_ratio, "вертикальный")
+    # Цель раскадровки — из реестра режимов (формат = данные). Без сценария
+    # режим неизвестен: остаётся историческая формулировка про AI-агентов.
+    goal = "показывающую, как AI-агент снимает эту рутину бизнеса"
+    if script is not None:
+        goal = get_mode(script.mode).director_goal
     script_block = ""
     if script is not None:
         beats = "\n".join(
@@ -97,8 +104,7 @@ def build_director_prompt(
         f"В cast_in_scene каждой сцены указывай ТОЛЬКО роли из этого списка, "
         f"дословно, без имени и скобок: {roles_list}.\n"
         f"{subs}\n{script_block}"
-        f"Построй раскадровку 4-6 сцен, показывающую, как AI-агент снимает эту "
-        f"рутину бизнеса. Соблюдай непрерывность сцен. "
+        f"Построй раскадровку 4-6 сцен, {goal}. Соблюдай непрерывность сцен. "
         f"Каждая сцена несёт ровно одну реплику рассказчика (role \"narrator\"), "
         f"визуал сцены иллюстрирует смысл её текста."
     )

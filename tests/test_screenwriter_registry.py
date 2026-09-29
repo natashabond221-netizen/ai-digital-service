@@ -38,3 +38,27 @@ def test_sales_reels_formula_is_monolog():
 def test_sales_reels_has_dialogue_unchanged():
     # has_dialogue НЕ трогаем (не читается потребителями; music_clip=False реально без речи)
     assert get_mode("sales_reels").has_dialogue is True
+
+
+def test_every_mode_has_director_goal():
+    """У каждого режима своя цель раскадровки — иначе Режиссёр снимает про AI-агентов.
+
+    Промпт Режиссёра был вшит в «как AI-агент снимает рутину бизнеса»: для
+    ad_custom (реклама песен/клипов) это чужой сюжет.
+    """
+    from backend.agents.content.factory.mode_registry import MODES
+
+    for name, m in MODES.items():
+        assert m.director_goal, f"режим {name} без director_goal"
+
+
+def test_ad_custom_goal_is_not_about_ai_agents():
+    from backend.agents.content.factory.mode_registry import get_mode
+
+    assert "AI-агент" not in get_mode("ad_custom").director_goal
+
+
+def test_sales_reels_goal_keeps_ai_agents():
+    from backend.agents.content.factory.mode_registry import get_mode
+
+    assert "AI-агент" in get_mode("sales_reels").director_goal

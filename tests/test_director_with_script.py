@@ -129,3 +129,30 @@ def test_direct_storyboard_passes_timeout_for_long_answer():
              "storyboard_id": None, "script": sc, "aspect_ratio": "9:16"}
     asyncio.run(direct_storyboard_node(state, router=_CapturingRouter(brief_json)))
     assert captured.get("timeout_s") == 90.0
+
+
+def test_director_prompt_goal_follows_mode_ad_custom():
+    """Для рекламы песен/клипов Режиссёр не должен снимать про AI-агентов."""
+    sc = Script(mode="ad_custom", topic="t", logline="l", tone="тепло",
+                message="m", pain="боль", beats=[Beat(index=0, purpose="завязка", action="a")])
+    p = build_director_prompt("ad_custom", "t", [], True, script=sc)
+    assert "AI-агент" not in p
+    assert "продукт заказчика" in p
+
+
+def test_director_prompt_goal_keeps_ai_agents_for_sales_reels():
+    sc = Script(mode="sales_reels", topic="t", logline="l", tone="деловой",
+                message="m", pain="боль", beats=[Beat(index=0, purpose="завязка", action="a")])
+    p = build_director_prompt("sales_reels", "t", [], True, script=sc)
+    assert "AI-агент" in p
+
+
+def test_director_prompt_goal_defaults_without_script():
+    """Без сценария режим неизвестен — остаётся прежняя формулировка (обратная совместимость)."""
+    p = build_director_prompt("sto", "t", [], True)
+    assert "AI-агент" in p
+
+
+def test_system_prompt_is_product_neutral():
+    """Системный промпт не должен вшивать один продукт: сюжет задаёт Сценарист."""
+    assert "AI-агент" not in DIRECTOR_SYSTEM_PROMPT
