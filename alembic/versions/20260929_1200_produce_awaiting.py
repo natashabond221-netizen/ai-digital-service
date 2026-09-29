@@ -1,12 +1,17 @@
 """produce_jobs: статус awaiting — гейт раскадровки
 
 Revision ID: 20260929_1200
-Revises: 20260921_1200
+Revises: 20260928_1400
+
+Ветки рилсов и конкурсов отошли от одной точки (20260921_1200) и дали две
+головы — `alembic upgrade head` на такой цепочке падает. Перецеплено за
+конкурсы: эта миграция трогает только produce_jobs, пересечений с ними нет,
+поэтому порядок между ними свободный.
 """
 from alembic import op
 
 revision = "20260929_1200"
-down_revision = "20260921_1200"
+down_revision = "20260928_1400"
 branch_labels = None
 depends_on = None
 
