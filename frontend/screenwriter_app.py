@@ -87,6 +87,26 @@ with st.form("gen"):
             "Модель видео", ["wan-2.6", "seedance-1-5-pro"], index=0)
     submitted = st.form_submit_button("Сгенерировать 3 сценария")
 
+# ─────────────────── Промпты агентов: чем кормят Сценариста и Режиссёра ──────
+with st.expander("🧠 Промпты агентов (режим: " + mode + ")"):
+    st.caption("Только чтение: промпты живут в коде, чтобы правка попадала в git. "
+               "Промпт КОНКРЕТНОЙ сцены правится ниже, после раскадровки.")
+    try:
+        pr = _api_get(f"/screenwriter/prompts?mode={mode}")
+    except Exception as e:  # noqa: BLE001
+        pr = None
+        st.error(f"Не удалось прочитать промпты: {e}")
+    if pr:
+        m = pr["mode"]
+        st.markdown(f"**Формула режима:** {m['formula']}")
+        st.markdown(f"**Цель раскадровки:** {m['director_goal']}")
+        st.caption(f"Боль из: {m['pain_source']} · кадр {m['default_aspect']} · "
+                   f"ориентир {m['default_duration_sec']} с")
+        st.text_area("Системный промпт СЦЕНАРИСТА", value=pr["screenwriter_system"],
+                     height=200, disabled=True, key="pr_sw")
+        st.text_area("Системный промпт РЕЖИССЁРА", value=pr["director_system"],
+                     height=260, disabled=True, key="pr_dir")
+
 if submitted and topic.strip():
     with st.spinner("Сценарист пишет 3 варианта…"):
         try:
@@ -235,24 +255,66 @@ if sb_id:
         st.error(f"Не удалось прочитать раскадровку: {e}")
     if sb:
         brief = sb.get("brief") or {}
+        editable = sb.get("status") == "draft"
         st.caption(f"Мир: {brief.get('world', '—')} · стиль: "
                    f"{brief.get('style_preset', '—')}")
+        if not editable:
+            st.info(f"Статус: {sb.get('status')} — правки уже не применить.")
+
+        prompts_by_idx = {str(p.get("index")): p.get("provider_prompt", "")
+                          for p in (sb.get("scene_prompts") or [])}
+        scene_edits: dict[str, dict] = {}
+        prompt_edits: dict[str, str] = {}
+
         for scene in brief.get("scenes") or []:
+            idx = str(scene.get("index"))
             lines = "; ".join(ln.get("text", "") for ln in scene.get("lines") or [])
-            st.markdown(
-                f"**{scene.get('index')}.** {scene.get('visual_desc', '')}  \n"
-                f"_{scene.get('shot_type', '')}, {scene.get('motion', '')}, "
-                f"{scene.get('duration_sec', '?')} с_"
-                + (f"  \n🗣 {lines}" if lines else ""))
-        if sb.get("status") == "draft":
+            with st.expander(
+                    f"Сцена {idx} · {scene.get('duration_sec', '?')} с — "
+                    f"{(scene.get('visual_desc') or '')[:60]}",
+                    expanded=editable):
+                if lines:
+                    st.caption(f"🗣 Закадр: {lines}")
+                visual = st.text_area(
+                    "Что в кадре (visual_desc)", value=scene.get("visual_desc", ""),
+                    key=f"sb_vis_{idx}", height=70, disabled=not editable)
+                c1, c2, c3 = st.columns(3)
+                motion = c1.text_input("Движение камеры", value=scene.get("motion", ""),
+                                       key=f"sb_mot_{idx}", disabled=not editable)
+                shot = c2.text_input("План", value=scene.get("shot_type", ""),
+                                     key=f"sb_shot_{idx}", disabled=not editable)
+                dur = c3.number_input(
+                    "Длительность, с", min_value=1.0, max_value=15.0, step=0.5,
+                    value=float(scene.get("duration_sec") or 2.5),
+                    key=f"sb_dur_{idx}", disabled=not editable)
+                prompt = st.text_area(
+                    "ПРОМПТ СЦЕНЫ — уходит в видеомодель дословно",
+                    value=prompts_by_idx.get(idx, ""), key=f"sb_pr_{idx}", height=170,
+                    disabled=not editable,
+                    help="Собран Режиссёром из мира, стиля, персонажей и кадра. "
+                         "Правь как хочешь — генерация возьмёт этот текст.")
+                if editable:
+                    scene_edits[idx] = {"visual_desc": visual, "motion": motion,
+                                        "shot_type": shot, "duration_sec": float(dur)}
+                    prompt_edits[idx] = prompt
+
+        if editable:
+            if st.button("💾 Сохранить правки раскадровки"):
+                try:
+                    _patch(f"/screenwriter/storyboards/{sb_id}",
+                           {"scenes": scene_edits, "scene_prompts": prompt_edits})
+                    st.success("Правки сохранены — генерация возьмёт их.")
+                except httpx.HTTPError as e:
+                    st.error(f"Не удалось сохранить: {e}")
+
             st.warning("Дальше идут платные сцены. Утверждаешь?")
             if st.button("✅ Утвердить и снимать", type="primary"):
                 try:
+                    _patch(f"/screenwriter/storyboards/{sb_id}",
+                           {"scenes": scene_edits, "scene_prompts": prompt_edits})
                     _post(f"/screenwriter/storyboards/{sb_id}/approve",
                           {"script_id": st.session_state.get("produce_script_id", "")})
                     st.session_state.pop("sw_storyboard", None)
                     st.success("Генерация запущена — жми «Обновить статус».")
                 except httpx.HTTPError as e:
                     st.error(f"Не удалось утвердить: {e}")
-        else:
-            st.success(f"Статус раскадровки: {sb.get('status')}")

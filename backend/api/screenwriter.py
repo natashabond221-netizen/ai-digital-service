@@ -13,7 +13,11 @@ from sqlalchemy.orm import Session
 
 import uuid
 
-from backend.agents.content.factory.mode_registry import MODES
+from backend.agents.content.factory.director_prompts import DIRECTOR_SYSTEM_PROMPT
+from backend.agents.content.factory.mode_registry import MODES, get_mode
+from backend.agents.content.factory.screenwriter_prompts import (
+    SCREENWRITER_SYSTEM_PROMPT,
+)
 from backend.agents.content.factory.produce_job import (
     create_produce_job, run_generation_after_approve, run_produce_job,
 )
@@ -292,6 +296,16 @@ class ApproveIn(BaseModel):
     script_id: str
 
 
+class StoryboardPatchIn(BaseModel):
+    """Правки раскадровки: промпты сцен и/или поля самих сцен.
+
+    Ключ — индекс сцены строкой (JSON-объект не знает целочисленных ключей).
+    """
+
+    scene_prompts: dict[str, str] | None = None
+    scenes: dict[str, dict] | None = None
+
+
 @router.get("/storyboards/{storyboard_id}")
 def get_storyboard(storyboard_id: str, db: Session = Depends(get_db)) -> dict:
     """Отдаёт раскадровку целиком — человеку посмотреть до оплаты генерации.
@@ -362,3 +376,92 @@ def approve_storyboard(storyboard_id: str, body: ApproveIn,
                         storyboard_id=storyboard_id)
     logger.info("storyboard {} утверждена, генерация job {}", storyboard_id, job_id)
     return {"job_id": job_id}
+
+
+@router.patch("/storyboards/{storyboard_id}")
+def patch_storyboard(storyboard_id: str, body: StoryboardPatchIn,
+                     db: Session = Depends(get_db)) -> dict:
+    """Правит раскадровку до утверждения: промпты сцен и поля сцен.
+
+    Промпт сцены (`provider_prompt`) — ровно тот текст, что уйдёт в
+    видеомодель, поэтому правится дословно. Поля сцены (visual_desc, motion,
+    shot_type, duration_sec…) обновляются точечно: переданные ключи
+    перезаписываются, остальные остаются как были.
+
+    Args:
+        storyboard_id: UUID раскадровки.
+        body: правки — scene_prompts и/или scenes, ключ = индекс сцены строкой.
+        db: сессия БД.
+
+    Returns:
+        dict с обновлёнными brief/scene_prompts.
+
+    Raises:
+        HTTPException 404: раскадровка не найдена.
+        HTTPException 409: раскадровка уже утверждена (генерация платная).
+    """
+    try:
+        row = db.get(Storyboard, uuid.UUID(storyboard_id))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Раскадровка не найдена") from None
+    if row is None:
+        raise HTTPException(status_code=404, detail="Раскадровка не найдена")
+    if row.status != "draft":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Раскадровка в статусе {row.status} — правки уже не применить")
+
+    if body.scene_prompts:
+        # JSONB меняем копией: SQLAlchemy не замечает правок «на месте».
+        prompts = [dict(p) for p in (row.scene_prompts or [])]
+        for idx_str, text in body.scene_prompts.items():
+            for p in prompts:
+                if str(p.get("index")) == idx_str:
+                    p["provider_prompt"] = text
+        row.scene_prompts = prompts
+
+    if body.scenes:
+        brief = dict(row.brief or {})
+        scenes = [dict(sc) for sc in (brief.get("scenes") or [])]
+        for idx_str, patch in body.scenes.items():
+            for sc in scenes:
+                if str(sc.get("index")) == idx_str:
+                    sc.update(patch)
+        brief["scenes"] = scenes
+        row.brief = brief
+
+    db.commit()
+    logger.info("storyboard {} правки применены", storyboard_id)
+    return {"id": str(row.id), "status": row.status,
+            "brief": row.brief, "scene_prompts": row.scene_prompts}
+
+
+@router.get("/prompts")
+def get_prompts(mode: str) -> dict:
+    """Отдаёт системные промпты Сценариста и Режиссёра плюс запись режима.
+
+    Нужно, чтобы человек видел, чем кормят агентов: сюжет задаёт Сценарист,
+    Режиссёр раскладывает его по кадрам, а формула и цель приходят из режима.
+    Промпты только для чтения — правятся в коде, чтобы правка была в git.
+
+    Args:
+        mode: режим из реестра.
+
+    Returns:
+        dict со screenwriter_system, director_system и полями режима.
+
+    Raises:
+        HTTPException 400: неизвестный режим.
+    """
+    if mode not in MODES:
+        raise HTTPException(status_code=400, detail=f"неизвестный режим {mode!r}")
+    m = get_mode(mode)
+    return {
+        "screenwriter_system": SCREENWRITER_SYSTEM_PROMPT,
+        "director_system": DIRECTOR_SYSTEM_PROMPT,
+        "mode": {
+            "name": m.name, "formula": m.formula, "director_goal": m.director_goal,
+            "pain_source": m.pain_source, "default_aspect": m.default_aspect,
+            "default_duration_sec": m.default_duration_sec,
+        },
+    }

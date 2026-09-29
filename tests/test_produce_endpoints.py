@@ -185,3 +185,89 @@ def test_approve_storyboard_404(client, seeded_script_id):
     r = client.post(f"/screenwriter/storyboards/{uuid.uuid4()}/approve",
                     json={"script_id": seeded_script_id})
     assert r.status_code == 404
+
+
+def _seed_storyboard(db_factory, status="draft"):
+    from backend.db.models import Storyboard
+
+    sb_id = uuid.uuid4()
+    brief = {"world": "мастерская", "style_preset": "cinematic",
+             "scenes": [{"index": 0, "visual_desc": "мастер у станка", "motion": "наезд",
+                         "shot_type": "средний", "duration_sec": 2.5,
+                         "cast_in_scene": [], "lines": [], "subtitle_ru": "",
+                         "sfx": None, "continuity_from_prev": False,
+                         "last_frame_desc": ""}]}
+    with db_factory() as s:
+        s.add(Storyboard(id=sb_id, niche="sales_reels", topic="t",
+                         video_provider="grok", subtitles_enabled=True,
+                         brief=brief, status=status,
+                         scene_prompts=[{"index": 0, "provider_prompt": "старый промпт",
+                                         "is_continuity": False, "cast": []}]))
+        s.commit()
+    return sb_id
+
+
+def test_get_storyboard_returns_scene_prompts(client, db_factory):
+    """Промпты сцен видны целиком — именно они уходят в модель."""
+    sb_id = _seed_storyboard(db_factory)
+    body = client.get(f"/screenwriter/storyboards/{sb_id}").json()
+    assert body["scene_prompts"][0]["provider_prompt"] == "старый промпт"
+
+
+def test_patch_storyboard_edits_scene_prompt(client, db_factory):
+    """Правка промпта сцены сохраняется — генерация возьмёт новый текст."""
+    from backend.db.models import Storyboard
+
+    sb_id = _seed_storyboard(db_factory)
+    r = client.patch(f"/screenwriter/storyboards/{sb_id}",
+                     json={"scene_prompts": {"0": "новый промпт, кинематографично"}})
+    assert r.status_code == 200
+    with db_factory() as s:
+        row = s.get(Storyboard, sb_id)
+        assert row.scene_prompts[0]["provider_prompt"] == "новый промпт, кинематографично"
+        assert row.scene_prompts[0]["index"] == 0   # остальные поля целы
+
+
+def test_patch_storyboard_edits_visual_desc(client, db_factory):
+    """Правка описания кадра — то, что Режиссёр придумал, человек может переписать."""
+    from backend.db.models import Storyboard
+
+    sb_id = _seed_storyboard(db_factory)
+    r = client.patch(f"/screenwriter/storyboards/{sb_id}",
+                     json={"scenes": {"0": {"visual_desc": "ведущий на сцене с микрофоном",
+                                            "motion": "облёт камерой"}}})
+    assert r.status_code == 200
+    with db_factory() as s:
+        sc = s.get(Storyboard, sb_id).brief["scenes"][0]
+        assert sc["visual_desc"] == "ведущий на сцене с микрофоном"
+        assert sc["motion"] == "облёт камерой"
+        assert sc["shot_type"] == "средний"   # не затёрли соседние поля
+
+
+def test_patch_storyboard_rejects_after_approve(client, db_factory):
+    """Утверждённую раскадровку не правят: генерация уже идёт за деньги."""
+    sb_id = _seed_storyboard(db_factory, status="approved")
+    r = client.patch(f"/screenwriter/storyboards/{sb_id}",
+                     json={"scene_prompts": {"0": "поздно"}})
+    assert r.status_code == 409
+
+
+def test_patch_storyboard_404(client):
+    r = client.patch(f"/screenwriter/storyboards/{uuid.uuid4()}",
+                     json={"scene_prompts": {"0": "x"}})
+    assert r.status_code == 404
+
+
+def test_prompts_endpoint_shows_system_prompts(client):
+    """Панель показывает промпты Сценариста и Режиссёра — чтобы видеть, чем их кормят."""
+    r = client.get("/screenwriter/prompts?mode=ad_custom")
+    assert r.status_code == 200
+    body = r.json()
+    assert "Ты видео-режиссёр" in body["director_system"]
+    assert "сценарист-драматург" in body["screenwriter_system"]
+    assert body["mode"]["name"] == "ad_custom"
+    assert body["mode"]["director_goal"]
+
+
+def test_prompts_endpoint_unknown_mode(client):
+    assert client.get("/screenwriter/prompts?mode=nope").status_code == 400
