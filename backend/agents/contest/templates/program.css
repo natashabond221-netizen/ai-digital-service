@@ -1,0 +1,297 @@
+/* ─────────────────────────────────────────────────────────────────
+   program.css — печатные стили блока конкурсов (WeasyPrint).
+
+   Это НЕ корпоративный документ, а рабочий лист ведущего: он держит
+   его в руке рядом с микрофоном, в полумраке зала, и подглядывает
+   между фразами. Отсюда все решения:
+
+     - Каждый конкурс с НОВОЙ СТРАНИЦЫ. Ведущий переворачивает лист,
+       а не ищет глазами, где кончился предыдущий конкурс.
+     - Подводка — самый крупный текст на странице (13pt против 10pt
+       служебного): её читают почти дословно, стоя, при плохом свете.
+     - Служебное (реквизит, кто судит) мелко и в таблице: это
+       проверяют ДО выхода к гостям, а не в момент речи.
+     - Шрифт с засечками для подводки: печатный текст с засечками
+       читается вслух увереннее, глаз не теряет строку.
+     - Никаких заливок на весь блок: печать на чёрно-белом принтере в
+       офисе — норма, серый фон съедает текст.
+   ───────────────────────────────────────────────────────────────── */
+
+:root {
+  --ink:        #111111;   /* основной текст: почти чёрный для печати */
+  --muted:      #666666;   /* служебное */
+  --accent:     #6D3BC4;   /* фирменный фиолетовый, только линии */
+  --line:       #D8D8D8;
+}
+
+@page {
+  size: A4;
+  margin: 18mm 16mm 16mm 16mm;
+
+  @top-left {
+    content: string(event-title);
+    font-family: 'DejaVu Sans', sans-serif;
+    font-size: 8pt;
+    color: #666666;
+  }
+  @top-right {
+    content: counter(page) " / " counter(pages);
+    font-family: 'DejaVu Sans', sans-serif;
+    font-size: 8pt;
+    color: #666666;
+  }
+}
+
+/* Титульная страница — без колонтитулов. */
+@page :first {
+  @top-left { content: ""; }
+  @top-right { content: ""; }
+}
+
+body {
+  font-family: 'DejaVu Sans', sans-serif;
+  font-size: 10pt;
+  line-height: 1.5;
+  color: var(--ink);
+  margin: 0;
+}
+
+/* ── Титул: что за вечер и оглавление программы ───────────────── */
+
+.cover {
+  /* Колонтитул берётся НЕ отсюда: этот блок содержит всю титульную
+     страницу, и content() затягивал в шапку каждой страницы оглавление
+     целиком — оно налезало на заголовки конкурсов (прод 28.09.2026).
+     Источником строки служит .running-title — один короткий элемент. */
+}
+
+/* Невидимый источник колонтитула: короткое название события. Не
+   `display: none` — скрытый элемент не отдаёт content() в string-set. */
+.running-title {
+  string-set: event-title content();
+  position: absolute;
+  height: 0;
+  overflow: hidden;
+  font-size: 0;
+}
+
+h1 {
+  font-size: 22pt;
+  font-weight: 700;
+  margin: 0 0 4mm 0;
+  color: var(--ink);
+}
+
+.summary {
+  font-size: 12pt;
+  color: var(--ink);
+  margin-bottom: 2mm;
+}
+
+.meta {
+  font-size: 9pt;
+  color: var(--muted);
+  margin-bottom: 8mm;
+}
+
+/* Оглавление — ведущий видит порядок вечера одним взглядом и может
+   переставить конкурсы до праздника, а не в зале. */
+.toc {
+  border-top: 1.5pt solid var(--accent);
+  padding-top: 4mm;
+}
+
+/* Таблица, а не flex: flex не переносил длинные названия, и номер
+   отрывался от заголовка («2» на одной строке, «Стройотряд в Крыму» на
+   другой). Таблица держит две колонки и переносит текст внутри своей. */
+table.toc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10pt;
+}
+
+table.toc-table td {
+  padding: 2mm 0;
+  border-bottom: 0.5pt solid var(--line);
+  vertical-align: top;
+}
+
+td.toc-name {
+  padding-right: 4mm;
+}
+
+td.toc-when {
+  color: var(--muted);
+  font-size: 9pt;
+  text-align: right;
+  width: 62mm;
+}
+
+/* Предупреждения валидатора — не прячем и в печати: ведущий должен
+   увидеть их ДО того, как выйдет с этим к гостям. */
+.warnings {
+  margin-top: 8mm;
+  border: 0.75pt solid var(--muted);
+  padding: 3mm 4mm;
+  font-size: 9pt;
+  color: var(--ink);
+}
+
+.warnings-title {
+  font-weight: 700;
+  margin-bottom: 1.5mm;
+}
+
+.warnings ul {
+  margin: 0;
+  padding-left: 5mm;
+}
+
+/* ── Конкурс: одна страница на конкурс ────────────────────────── */
+
+.contest {
+  page-break-before: always;
+}
+
+.contest-head {
+  border-bottom: 1.5pt solid var(--accent);
+  padding-bottom: 2mm;
+  margin-bottom: 4mm;
+}
+
+.contest-title {
+  font-size: 17pt;
+  font-weight: 700;
+  margin: 0 0 1mm 0;
+}
+
+.contest-when {
+  font-size: 9pt;
+  color: var(--muted);
+}
+
+/* Подводка — главное на странице. Её произносят вслух. */
+.announce {
+  border-left: 2.5pt solid var(--accent);
+  padding: 0 0 0 4mm;
+  margin: 0 0 5mm 0;
+}
+
+.announce-label {
+  font-size: 8pt;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: 1.5mm;
+}
+
+.announce-text {
+  /* DejaVu Serif приходит с fonts-dejavu-core (стоит в Dockerfile);
+     Georgia — для локальной разработки на macOS; родовой serif —
+     страховка, если образ соберут без шрифтовых пакетов. */
+  font-family: 'DejaVu Serif', Georgia, 'Liberation Serif', serif;
+  font-size: 13pt;
+  line-height: 1.55;
+}
+
+.idea {
+  font-size: 10.5pt;
+  margin-bottom: 4mm;
+}
+
+/* Служебная таблица: проверяется до выхода к гостям. */
+table.details {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9.5pt;
+}
+
+table.details th {
+  text-align: left;
+  vertical-align: top;
+  /* 34мм, а не 28: подпись «Чем закончить» в 28мм не влезала и
+     склеивалась со значением («Чем закончитьпобедителю первый тост»). */
+  width: 34mm;
+  padding-right: 4mm;
+  font-weight: 400;
+  color: var(--muted);
+  padding: 1.5mm 3mm 1.5mm 0;
+  border-bottom: 0.5pt solid var(--line);
+}
+
+table.details td {
+  vertical-align: top;
+  padding: 1.5mm 0;
+  border-bottom: 0.5pt solid var(--line);
+}
+
+.hook {
+  margin-top: 5mm;
+  font-size: 9pt;
+  color: var(--muted);
+}
+
+/* Место под пометки ведущего от руки: кого вызвать, что не сработало.
+   Бумажный лист тем и хорош, что на нём можно писать. */
+.notes {
+  margin-top: 8mm;
+  border-top: 0.5pt dashed var(--line);
+  padding-top: 2mm;
+  font-size: 8pt;
+  color: var(--muted);
+}
+
+
+/* ── Поздравления: своя страница после конкурсов ──────────────── */
+
+/* Поздравления идут подряд, а не по странице на каждое: подводка к
+   тосту короче конкурса, и лист с одной фразой ведущий воспримет как
+   типографский брак. Но разрывать одно поздравление между страницами
+   нельзя — ведущий потеряет передачу слова. */
+.toast {
+  page-break-inside: avoid;
+  margin-bottom: 6mm;
+  padding-bottom: 4mm;
+  border-bottom: 0.5pt solid var(--line);
+}
+
+.toast-head {
+  margin-bottom: 2mm;
+}
+
+/* Отдельными строками, а не в одну: инлайновые спаны без пробела в
+   разметке слипались («Артём, сын юбиляра через двадцать минут» шло
+   как одно слово), а перенос строки читается лучше. */
+.toast-who {
+  display: block;
+  font-weight: 700;
+  font-size: 11pt;
+}
+
+.toast-when {
+  display: block;
+  color: var(--muted);
+  font-size: 8.5pt;
+  margin-top: 0.5mm;
+}
+
+/* Передача слова — отдельной строкой и жирным: это сигнал гостю, и
+   ведущий должен поймать её глазом, не дочитывая абзац. */
+.handover {
+  margin-top: 2mm;
+  font-weight: 700;
+  font-size: 11pt;
+}
+
+.toast-theme {
+  margin-top: 2mm;
+  font-size: 8.5pt;
+  color: var(--muted);
+}
+
+.closing {
+  margin-top: 4mm;
+  border-left: 2.5pt solid var(--accent);
+  padding-left: 4mm;
+  page-break-inside: avoid;
+}

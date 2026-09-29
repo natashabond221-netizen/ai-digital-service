@@ -87,6 +87,18 @@ def _запросы(draft_id: str):
                    "mood": "тёплое"}}),
         ("обложка (платно)", "post", f"/studio/song/{draft_id}/cover",
          {"json": {}}),
+        # Конкурсы: LLM-вызов и чтение брифа с фактами о живых людях.
+        ("сборка конкурсов (LLM)", "post", "/studio/contests",
+         {"json": {"event": "birthday"}}),
+        ("чтение программы (ПДн)", "get",
+         "/studio/contests/00000000-0000-0000-0000-000000000000", {}),
+        ("печатный лист программы (ПДн)", "get",
+         "/studio/contests/00000000-0000-0000-0000-000000000000/pdf", {}),
+        ("поздравления (LLM)", "post",
+         "/studio/contests/00000000-0000-0000-0000-000000000000/toasts",
+         {"json": {}}),
+        ("чат-помощник (LLM)", "post", "/studio/contests/ask",
+         {"json": {"messages": [{"role": "user", "content": "как быть?"}]}}),
     ]
 
 

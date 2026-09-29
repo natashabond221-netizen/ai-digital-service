@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>{{ program.event_summary }}</title>
+  <link rel="stylesheet" href="program.css">
+</head>
+<body>
+
+<section class="cover">
+  {# Источник колонтитула: короткая строка, а не вся страница. #}
+  <div class="running-title">{{ short_title }}</div>
+  <h1>Программа вечера</h1>
+  <div class="summary">{{ program.event_summary }}</div>
+  <div class="meta">
+    {{ program.slots | length }} конкурсов · {{ program.total_minutes }} мин всего{% if generated_at %} · собрано {{ generated_at }}{% endif %}
+  </div>
+
+  <div class="toc">
+    <table class="toc-table">
+      {% for slot in program.slots %}
+      <tr>
+        <td class="toc-name">{{ slot.position }}. {{ slot.contest.title }}</td>
+        <td class="toc-when">{{ slot.minutes }} мин · {{ slot.kind }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  {% if warnings %}
+  <div class="warnings">
+    <div class="warnings-title">Проверьте сами перед праздником</div>
+    <ul>
+      {% for w in warnings %}<li>{{ w }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if program.warnings %}
+  <div class="warnings">
+    <div class="warnings-title">Что учесть на площадке</div>
+    <ul>
+      {% for w in program.warnings %}<li>{{ w }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+</section>
+
+{% for slot in program.slots %}
+<section class="contest">
+  <div class="contest-head">
+    <div class="contest-title">{{ slot.position }}. {{ slot.contest.title }}</div>
+    <div class="contest-when">
+      {{ slot.moment }} · {{ slot.minutes }} мин · {{ slot.kind }}
+    </div>
+  </div>
+
+  <div class="announce">
+    <div class="announce-label">Объявляете так</div>
+    <div class="announce-text">{{ slot.contest.announce }}</div>
+  </div>
+
+  <div class="idea">{{ slot.contest.idea }}</div>
+
+  <table class="details">
+    <tr>
+      <th>Правила</th>
+      <td>{{ slot.contest.rules }}</td>
+    </tr>
+    <tr>
+      <th>Кто играет</th>
+      <td>{{ slot.contest.who_plays }}</td>
+    </tr>
+    <tr>
+      <th>Реквизит</th>
+      <td>{% if slot.contest.props %}{{ slot.contest.props | join(', ') }}{% else %}не нужен{% endif %}</td>
+    </tr>
+    <tr>
+      <th>Судит</th>
+      <td>{{ slot.contest.judging }}</td>
+    </tr>
+    <tr>
+      <th>Чем закончить</th>
+      <td>{{ slot.contest.finish }}</td>
+    </tr>
+  </table>
+
+  {% if slot.contest.personal_hook %}
+  <div class="hook">Про этих людей: {{ slot.contest.personal_hook }}</div>
+  {% endif %}
+
+  <div class="notes">Пометки:</div>
+</section>
+{% endfor %}
+
+{% if toasts and toasts.toasts %}
+<section class="contest">
+  <div class="contest-head">
+    <div class="contest-title">Поздравления и тосты</div>
+    <div class="contest-when">
+      {{ toasts.toasts | length }} {{ toasts.toasts | length | плюрал("поздравление", "поздравления", "поздравлений") }} · {{ toasts.total_minutes }} мин
+    </div>
+  </div>
+
+  {% for t in toasts.toasts %}
+  <div class="toast">
+    <div class="toast-head">
+      <span class="toast-who">{{ t.position }}. {{ t.speaker }}</span>
+      <span class="toast-when">{{ t.moment }} · {{ t.minutes }} мин</span>
+    </div>
+    <div class="announce">
+      <div class="announce-label">Говорите так</div>
+      <div class="announce-text">{{ t.announce }}</div>
+      <div class="handover">{{ t.handover }}</div>
+    </div>
+    <div class="toast-theme">Если растеряется, подскажите тему: {{ t.theme }}</div>
+  </div>
+  {% endfor %}
+
+  {% if toasts.closing %}
+  <div class="closing">
+    <div class="announce-label">Закрываете официальную часть</div>
+    <div class="announce-text">{{ toasts.closing }}</div>
+  </div>
+  {% endif %}
+
+  {% if toasts.warnings %}
+  <div class="warnings">
+    <div class="warnings-title">Согласовать с заказчиком</div>
+    <ul>{% for w in toasts.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
+</body>
+</html>
