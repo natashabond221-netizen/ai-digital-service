@@ -82,6 +82,10 @@ CLIP_TEXT_VIDEO_MODEL = "grok-imagine/text-to-video"
 # Alibaba «Requests rate limit exceeded», и клип умер за 40 секунд.
 CLIP_VIDEO_CONCURRENCY = 4
 KIE_AVATAR_MODEL = "kling/ai-avatar-standard"   # говорящая сцена (image_url+audio_url)
+# Цена выверена живой пробой 29.09.2026 (task 2227ff5f125e2f27fa67786a69bf9de1):
+# 32 кредита за 4.8 с = 6.7 кр/с = 16 ₽ по курсу 0.5 ₽/кр. Длительность сцены
+# задаёт длина поданного аудио, отдельного параметра нет.
+AVATAR_CREDITS_PER_SEC = 6.7
 
 # Немые (b-roll) сцены: Kling v2.5 Turbo image→video (контракт выверен smoke
 # 2026-07-09 — model на jobs/createTask, ответ ложится на KieClient). Анимирует
