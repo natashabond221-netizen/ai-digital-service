@@ -4,11 +4,15 @@
  * Оплата подтверждается вебхуком Продамуса на сервере, но у сервера нет
  * cookie посетителя — привязать покупку к рекламе он не может. Поэтому
  * сигнал отдаёт браузер покупателя: Продамус возвращает его сюда по
- * адресу успеха ссылки, /spasibo.html?plan=song|song_clip|host.
+ * общему адресу успеха (Success URL в настройках платёжной страницы).
+ *
+ * Тариф: метка ?plan= в адресе, если есть; иначе — запомненный при клике
+ * по кнопке оплаты на главной. У статических ссылок своего адреса успеха
+ * нет — поле urlSuccess задаётся только при создании ссылки.
  *
  * Своих параметров (номер заказа, сумма) Продамус в адрес успеха не
  * подставляет — сверено по справке 01.10. Отсюда два следствия:
- *  - тариф — из нашей метки plan, сумма — из блока тарифов лендинга
+ *  - сумма — из блока тарифов лендинга
  *    (источник истины для цен, см. backend/api/payments.py);
  *  - заход сюда — не доказательство оплаты, а сигнал для рекламы.
  *    Доступ выдаёт только вебхук.
@@ -20,6 +24,10 @@
   // кнопок plan_song / plan_song_clip / plan_host.
   var PLANS = ['song', 'song_clip', 'host'];
   var SENT = 'purchase_sent';
+  var CLICKED = 'checkout_plan';
+  // Сколько живёт память клика. Оплата через приложение банка или
+  // повторная попытка — дело минут, но не дней.
+  var CLICK_TTL = 24 * 60 * 60 * 1000;
 
   function storage(fn) {
     // sessionStorage может быть закрыт (приватный режим) — не повод
@@ -63,8 +71,21 @@
     if (typeof window.track === 'function') window.track('purchase', params);
   }
 
+  /*
+   * Тариф, запомненный при клике по кнопке оплаты. Память стирается при
+   * чтении: следующий заход на «Спасибо» её не повторит.
+   */
+  function clickedPlan() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(CLICKED));
+      localStorage.removeItem(CLICKED);
+      return saved && Date.now() - saved.at < CLICK_TTL ? saved.plan : null;
+    } catch (e) { return null; }
+  }
+
   var url = new URL(window.location.href);
-  var plan = url.searchParams.get('plan');
+  var fromClick = clickedPlan();
+  var plan = url.searchParams.get('plan') || fromClick;
   if (url.searchParams.has('plan')) {
     // Метку стираем сразу: обновление страницы не должно дать вторую покупку.
     url.searchParams.delete('plan');

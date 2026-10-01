@@ -25,7 +25,7 @@ function open(search, { indexOk = true } = {}) {
   return window.spasiboReady;
 }
 
-beforeEach(() => { sessionStorage.clear(); });
+beforeEach(() => { sessionStorage.clear(); localStorage.clear(); });
 
 test.each([
   ['song', 490], ['song_clip', 3490], ['host', 7900],
@@ -68,4 +68,33 @@ test('без тарифа или с чужим тарифом — не поку�
 test('цены не достать — покупка всё равно засчитана, без суммы', async () => {
   await open('?plan=song', { indexOk: false });
   expect(track).toHaveBeenCalledWith('purchase', { plan: 'song' });
+});
+
+// --- Общий Success URL: тариф из памяти клика по кнопке оплаты ---
+
+function remember(plan, agoMs) {
+  localStorage.setItem('checkout_plan',
+    JSON.stringify({ plan: plan, at: Date.now() - agoMs }));
+}
+
+test('без метки в адресе тариф берётся из клика по кнопке оплаты', async () => {
+  remember('host', 10 * 60 * 1000);
+  await open('');
+  expect(track).toHaveBeenCalledWith('purchase',
+    { plan: 'host', order_price: 7900, currency: 'RUB' });
+  // Использованная память стирается: следующий визит её не повторит.
+  expect(localStorage.getItem('checkout_plan')).toBeNull();
+});
+
+test('клик старше суток — не покупка', async () => {
+  remember('host', 25 * 60 * 60 * 1000);
+  await open('');
+  expect(track).not.toHaveBeenCalled();
+});
+
+test('метка в адресе главнее памяти клика', async () => {
+  remember('host', 1000);
+  await open('?plan=song');
+  expect(track).toHaveBeenCalledWith('purchase',
+    { plan: 'song', order_price: 490, currency: 'RUB' });
 });

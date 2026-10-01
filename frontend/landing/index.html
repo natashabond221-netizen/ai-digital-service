@@ -134,7 +134,7 @@
         </p>
 
         <div class="hero__actions rise rise--2">
-          <a class="btn btn--primary" data-track="signup_hero"
+          <a class="btn btn--primary" data-track="signup_hero" data-plan="song_clip"
              href="https://link.payform.ru/?paymentLinkId=24354896-87f5-44c1-8762-9b9b5a05273e">
             Заказать песню и клип
           </a>
@@ -388,7 +388,7 @@
             <li>Вокал на выбор</li>
             <li>Файл остаётся у вас навсегда</li>
           </ul>
-          <a class="btn btn--ghost plan__btn" data-track="plan_song"
+          <a class="btn btn--ghost plan__btn" data-track="plan_song" data-plan="song"
              href="https://link.payform.ru/?paymentLinkId=140b6ff8-f92f-4e32-b592-eef08f9d7d6c">Заказать песню</a>
         </div>
 
@@ -402,7 +402,7 @@
             <li>Субтитры по словам песни</li>
             <li>Вертикальный формат для телефона</li>
           </ul>
-          <a class="btn btn--primary plan__btn" data-track="plan_song_clip"
+          <a class="btn btn--primary plan__btn" data-track="plan_song_clip" data-plan="song_clip"
              href="https://link.payform.ru/?paymentLinkId=24354896-87f5-44c1-8762-9b9b5a05273e">Заказать песню и клип</a>
         </div>
 
@@ -415,7 +415,7 @@
             <li>Хватает на все выходные сезона</li>
             <li>Сверх пакета — по половине цены</li>
           </ul>
-          <a class="btn btn--ghost plan__btn" data-track="plan_host"
+          <a class="btn btn--ghost plan__btn" data-track="plan_host" data-plan="host"
              href="https://link.payform.ru/?paymentLinkId=e9b42061-0d28-45fa-a2c0-840837769d35">Купить пакет</a>
         </div>
       </div>
@@ -503,11 +503,11 @@
       </p>
 
       <div class="final__actions reveal">
-        <a class="btn btn--primary" data-track="signup_final"
+        <a class="btn btn--primary" data-track="signup_final" data-plan="song_clip"
            href="https://link.payform.ru/?paymentLinkId=24354896-87f5-44c1-8762-9b9b5a05273e">
           Заказать песню и клип — 3 490 ₽
         </a>
-        <a class="btn btn--ghost" data-track="final_song"
+        <a class="btn btn--ghost" data-track="final_song" data-plan="song"
            href="https://link.payform.ru/?paymentLinkId=140b6ff8-f92f-4e32-b592-eef08f9d7d6c">
           Только песню — 490 ₽
         </a>
@@ -1022,6 +1022,20 @@
   document.addEventListener('click', function (e) {
     var el = e.target.closest('[data-track]');
     if (el) send(el.getAttribute('data-track'));
+  });
+
+  // Кнопка оплаты запоминает тариф. Продамус возвращает на ОДИН общий
+  // адрес /spasibo.html (своего у статической ссылки нет), и купленный
+  // тариф «Спасибо» узнаёт отсюда. localStorage, а не sessionStorage:
+  // после оплаты через приложение банка человек может вернуться в новой
+  // вкладке.
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-plan]');
+    if (!el) return;
+    try {
+      localStorage.setItem('checkout_plan',
+        JSON.stringify({ plan: el.getAttribute('data-plan'), at: Date.now() }));
+    } catch (err) { /* приватный режим: покупку посчитает first_login */ }
   });
 
   // Запуск песни. Считаем ОДИН раз за посещение: человек может ставить
