@@ -115,8 +115,9 @@ async def make_scene(text: str, photo: Path, *, dry_run: bool = False) -> str | 
         Args:
             task_id: идентификатор созданной (уже оплаченной) задачи KIE.
         """
+        # Сначала печать: если запись файла упадёт, task_id останется в выводе.
+        print(f"    task_id={task_id} (сохраняю в {task_file.name})")
         task_file.write_text(task_id + "\n")
-        print(f"    task_id={task_id} (сохранён в {task_file.name})")
 
     url, task_id = await client.create_and_wait(
         model=cfg.KIE_AVATAR_MODEL,
