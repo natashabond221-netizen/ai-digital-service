@@ -14,10 +14,25 @@
   'use strict';
 
   // Номер счётчика Яндекс.Метрики. Пустая строка = счётчик выключен.
-  // Вписать сюда номер после регистрации — больше ничего менять не надо.
-  var YM_ID = '';
+  // Числом: так его выдаёт кабинет, и цели сверяются с этим же номером.
+  var YM_ID = 113243443;
 
   var queue = [];
+  // Метрика инициализирована: события уходят сразу, а не копятся.
+  var loaded = false;
+
+  function send(name, payload) {
+    // Метрика могла не догрузиться (блокировщик, медленная сеть) —
+    // заглушка ym копит вызовы до прихода tag.js.
+    if (YM_ID && typeof window.ym === 'function') {
+      try {
+        window.ym(YM_ID, 'reachGoal', name, payload);
+      } catch (e) {
+        // Счётчик не должен ронять страницу НИКОГДА. Молча проглатываем:
+        // потеря одного события дешевле сломанной кнопки.
+      }
+    }
+  }
 
   /*
    * Отправить событие.
@@ -28,19 +43,14 @@
   function track(name, params) {
     var payload = params || {};
 
-    // Метрика могла не догрузиться (блокировщик, медленная сеть).
-    // Тогда событие просто ложится в очередь, а страница живёт дальше.
-    if (YM_ID && typeof window.ym === 'function') {
-      try {
-        window.ym(YM_ID, 'reachGoal', name, payload);
-      } catch (e) {
-        // Счётчик не должен ронять страницу НИКОГДА. Молча проглатываем:
-        // потеря одного события дешевле сломанной кнопки.
-      }
-    }
-
     queue.push({ name: name, params: payload, at: Date.now() });
     if (queue.length > 200) queue.shift();
+
+    // Событие до загрузки счётчика не теряется: load() дошлёт очередь.
+    // И само событие — повод грузить: «Спасибо» шлёт покупку сразу при
+    // открытии, и ждать 4 с там нельзя — вкладку могут закрыть.
+    if (loaded) send(name, payload);
+    else start();
   }
 
   /*
@@ -55,7 +65,7 @@
     if (!YM_ID) return;
 
     var s = document.createElement('script');
-    s.src = 'https://mc.yandex.ru/metrika/tag.js';
+    s.src = 'https://mc.yandex.ru/metrika/tag.js?id=' + YM_ID;
     s.async = true;
     document.head.appendChild(s);
 
@@ -65,11 +75,16 @@
     window.ym.l = Number(new Date());
 
     window.ym(YM_ID, 'init', {
+      ssr: true,
+      ecommerce: 'dataLayer',
       clickmap: true,
       trackLinks: true,
       accurateTrackBounce: true,
       webvisor: true
     });
+
+    loaded = true;
+    queue.forEach(function (e) { send(e.name, e.params); });
   }
 
   var started = false;
