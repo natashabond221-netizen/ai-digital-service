@@ -6,6 +6,9 @@ Allow: /
 Disallow: /login.html
 Disallow: /signup.html
 
+# «Спасибо» — служебная, после оплаты: визит из выдачи посчитался бы покупкой.
+Disallow: /spasibo.html
+
 # Studio живёт под /app/ за basic-auth: робот туда всё равно не войдёт,
 # а 401 в логах индексации ни к чему.
 Disallow: /app/

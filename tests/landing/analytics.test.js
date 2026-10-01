@@ -7,15 +7,17 @@ const path = require('path');
 
 const SRC = fs.readFileSync(path.join(__dirname, '../../frontend/landing/assets/analytics.js'), 'utf8');
 
-function boot() {
+function boot(pixelId) {
   // Каждый тест — с чистого листа: свежий head, без ym и пикселя.
   document.head.innerHTML = '';
   delete window.ym;
   delete window._tmr;
   delete window.dataLayer;
   delete window.track;
+  // ID пикселя в коде пуст (выключен) — для проверки вписываем как Михаил.
+  var src = pixelId ? SRC.replace("var VK_PIXEL_ID = '';", "var VK_PIXEL_ID = '" + pixelId + "';") : SRC;
   // Скрипт — IIFE на глобальном окне, как в браузере.
-  new Function(SRC)();
+  new Function(src)();
 }
 
 function scripts() {
@@ -82,4 +84,38 @@ test('очередь для отладки остаётся', () => {
   boot();
   window.track('plan_host');
   expect(window.trackQueue.map((e) => e.name)).toEqual(['plan_host']);
+});
+
+// --- Пиксель VK Рекламы (Top.Mail.Ru): формат из справки top.mail.ru ---
+
+test('пиксель выключен пустым ID — его скрипта нет', () => {
+  boot();
+  vi.advanceTimersByTime(4000);
+  expect(scripts().some((u) => u.includes('mail.ru'))).toBe(false);
+  expect(window._tmr).toBeUndefined();
+});
+
+test('пиксель с ID грузится отложенно и шлёт pageView', () => {
+  boot('3600000');
+  expect(scripts().some((u) => u.includes('mail.ru'))).toBe(false);
+  vi.advanceTimersByTime(4000);
+  expect(scripts()).toContain('https://top-fwz1.mail.ru/js/code.js');
+  expect(window._tmr[0]).toMatchObject({ id: '3600000', type: 'pageView' });
+});
+
+test('track() шлёт ту же цель и в пиксель, сумма — в value', () => {
+  boot('3600000');
+  window.track('purchase', { plan: 'song', order_price: 490, currency: 'RUB' });
+  const goals = window._tmr.filter((e) => e.type === 'reachGoal');
+  expect(goals).toEqual([
+    { id: '3600000', type: 'reachGoal', goal: 'purchase', value: 490 },
+  ]);
+});
+
+test('цель без суммы уходит в пиксель без value', () => {
+  boot('3600000');
+  vi.advanceTimersByTime(4000);
+  window.track('plan_song');
+  const goal = window._tmr.find((e) => e.type === 'reachGoal');
+  expect(goal).toEqual({ id: '3600000', type: 'reachGoal', goal: 'plan_song' });
 });
