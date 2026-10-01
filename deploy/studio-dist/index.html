@@ -5,7 +5,11 @@
     <link rel="icon" type="image/svg+xml" href="/app/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>studio</title>
-    <script type="module" crossorigin src="/app/assets/index-DZkY6_wz.js"></script>
+    <!-- Счётчик лендинга, тот же файл: один домен, один счётчик — иначе путь
+         «лендинг → оплата → первый вход» рвётся. Абсолютный путь ведёт в
+         корень, где живёт лендинг; vite такой скрипт не трогает. -->
+    <script src="/assets/analytics.js" defer></script>
+    <script type="module" crossorigin src="/app/assets/index-bftrapou.js"></script>
     <link rel="stylesheet" crossorigin href="/app/assets/index-B5zlmHix.css">
   </head>
   <body>
