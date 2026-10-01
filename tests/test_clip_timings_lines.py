@@ -291,3 +291,19 @@ def test_chorus_line_with_address_is_not_split():
                                             "Мама ТОня, пироги на стол"]
     assert lines[1]["start"] == 11.2
     assert [w["text"] for w in lines[1]["words"]][0] == "Мама"
+
+
+def test_punctuation_only_word_sticks_to_next_word():
+    """«(» после `[drop]` прилипает к следующему слову и его таймингу.
+
+    В живых данных `'drop]\\n\\n\\n('` — отдельное «слово» из одной скобки
+    со своим таймингом на проигрыше. Отдельным словом караоке оно давало
+    «( Пусть» и поднимало строку на ~0.7 с раньше вокала.
+    """
+    lines = timings_to_lines(aligned())
+    line = next(ln for ln in lines if ln["text"].startswith("(Пусть"))
+
+    first = line["words"][0]
+    assert first["text"] == "(Пусть"
+    assert line["start"] == first["start"] == 89.218
+    assert all(any(ch.isalnum() for ch in w["text"]) for w in line["words"])

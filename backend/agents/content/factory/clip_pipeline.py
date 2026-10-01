@@ -209,6 +209,9 @@ def timings_to_lines(aligned: list[dict]) -> list[dict] | None:
         # На экране это видимый мусор, в кадр такое пускать нельзя.
         if not re.search(r"\w", text):
             return
+        # Строка начинается с первого СЛОВА, а не со скобки на проигрыше:
+        # «(» после `[drop]` иначе поднимал титр на ~0.7 с раньше вокала.
+        start = next(w[0] for w in buf_snapshot if re.search(r"\w", w[2]))
         if end <= start:
             # Нулевой или обратный интервал: ffmpeg отверг бы весь файл.
             dropped += 1
@@ -216,9 +219,23 @@ def timings_to_lines(aligned: list[dict]) -> list[dict] | None:
         # Слова с их таймингами едут вместе со строкой — из них строится
         # караоке-подсветка (ASS-теги \k). Без этого пословная разбивка,
         # которую Suno уже прислала, терялась бы при склейке в строку.
-        words_out = [{"text": w[2].strip(), "start": round(w[0], 3),
-                      "end": round(w[1], 3)}
-                     for w in buf_snapshot if w[2].strip()]
+        # Слово из одной пунктуации («(») прилипает к следующему и берёт
+        # его тайминг: отдельным словом караоке оно давало «( Пусть».
+        words_out: list[dict] = []
+        prefix = ""
+        for w in buf_snapshot:
+            piece = w[2].strip()
+            if not piece:
+                continue
+            if not re.search(r"\w", piece):
+                prefix += piece
+                continue
+            words_out.append({"text": prefix + piece,
+                              "start": round(w[0], 3),
+                              "end": round(w[1], 3)})
+            prefix = ""
+        if prefix and words_out:
+            words_out[-1]["text"] += prefix
         lines.append({"start": round(start, 3), "end": round(end, 3),
                       "text": text, "words": words_out})
 
