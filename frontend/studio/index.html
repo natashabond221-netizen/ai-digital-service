@@ -5,6 +5,10 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>studio</title>
+    <!-- Счётчик лендинга, тот же файл: один домен, один счётчик — иначе путь
+         «лендинг → оплата → первый вход» рвётся. Абсолютный путь ведёт в
+         корень, где живёт лендинг; vite такой скрипт не трогает. -->
+    <script src="/assets/analytics.js" defer></script>
   </head>
   <body>
     <div id="root"></div>

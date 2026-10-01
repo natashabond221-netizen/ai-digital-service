@@ -6,18 +6,46 @@
  * ещё не выбран окончательно, а когда выберем — менять придётся ОДНО
  * место, а не пятнадцать вызовов по разметке.
  *
- * Пока YM_ID пуст, события копятся в очереди и никуда не уходят.
- * Страница при этом работает целиком: разметка не знает, подключён
- * счётчик или нет, и падать ей не от чего.
+ * Событие уходит в Метрику и в пиксель VK Рекламы — в тот, что включён
+ * (пустой номер = выключен). До загрузки счётчиков события копятся в
+ * очереди и досылаются после. Страница при этом работает целиком:
+ * разметка не знает, подключён счётчик или нет, и падать ей не от чего.
  */
 (function () {
   'use strict';
 
   // Номер счётчика Яндекс.Метрики. Пустая строка = счётчик выключен.
-  // Вписать сюда номер после регистрации — больше ничего менять не надо.
-  var YM_ID = '';
+  // Числом: так его выдаёт кабинет, и цели сверяются с этим же номером.
+  var YM_ID = 113243443;
+
+  // ID пикселя VK Рекламы (кабинет: «Конверсии» → «Пиксели»). Пустая
+  // строка = пиксель выключен. Вписать номер в кавычках — и всё.
+  var VK_PIXEL_ID = '';
 
   var queue = [];
+  // Метрика инициализирована: события уходят сразу, а не копятся.
+  var loaded = false;
+
+  function send(name, payload) {
+    // Метрика могла не догрузиться (блокировщик, медленная сеть) —
+    // заглушка ym копит вызовы до прихода tag.js.
+    if (YM_ID && typeof window.ym === 'function') {
+      try {
+        window.ym(YM_ID, 'reachGoal', name, payload);
+      } catch (e) {
+        // Счётчик не должен ронять страницу НИКОГДА. Молча проглатываем:
+        // потеря одного события дешевле сломанной кнопки.
+      }
+    }
+
+    // Пиксель VK: формат цели — из справки Top.Mail.Ru (на нём пиксель и
+    // работает). Сумма покупки — в value, она суммируется по цели.
+    if (VK_PIXEL_ID) {
+      var goal = { id: VK_PIXEL_ID, type: 'reachGoal', goal: name };
+      if (payload.order_price) goal.value = payload.order_price;
+      (window._tmr = window._tmr || []).push(goal);
+    }
+  }
 
   /*
    * Отправить событие.
@@ -28,19 +56,14 @@
   function track(name, params) {
     var payload = params || {};
 
-    // Метрика могла не догрузиться (блокировщик, медленная сеть).
-    // Тогда событие просто ложится в очередь, а страница живёт дальше.
-    if (YM_ID && typeof window.ym === 'function') {
-      try {
-        window.ym(YM_ID, 'reachGoal', name, payload);
-      } catch (e) {
-        // Счётчик не должен ронять страницу НИКОГДА. Молча проглатываем:
-        // потеря одного события дешевле сломанной кнопки.
-      }
-    }
-
     queue.push({ name: name, params: payload, at: Date.now() });
     if (queue.length > 200) queue.shift();
+
+    // Событие до загрузки счётчика не теряется: load() дошлёт очередь.
+    // И само событие — повод грузить: «Спасибо» шлёт покупку сразу при
+    // открытии, и ждать 4 с там нельзя — вкладку могут закрыть.
+    if (loaded) send(name, payload);
+    else start();
   }
 
   /*
@@ -52,10 +75,20 @@
    * впервые шевельнулся, первый экран давно отрисован.
    */
   function load() {
-    if (!YM_ID) return;
+    if (VK_PIXEL_ID) {
+      (window._tmr = window._tmr || []).push(
+        { id: VK_PIXEL_ID, type: 'pageView', start: Number(new Date()) });
+      var p = document.createElement('script');
+      p.src = 'https://top-fwz1.mail.ru/js/code.js';
+      p.async = true;
+      p.id = 'tmr-code';
+      document.head.appendChild(p);
+    }
+    loaded = true;
+    if (!YM_ID) return flush();
 
     var s = document.createElement('script');
-    s.src = 'https://mc.yandex.ru/metrika/tag.js';
+    s.src = 'https://mc.yandex.ru/metrika/tag.js?id=' + YM_ID;
     s.async = true;
     document.head.appendChild(s);
 
@@ -65,11 +98,20 @@
     window.ym.l = Number(new Date());
 
     window.ym(YM_ID, 'init', {
+      ssr: true,
+      ecommerce: 'dataLayer',
       clickmap: true,
       trackLinks: true,
       accurateTrackBounce: true,
       webvisor: true
     });
+
+    flush();
+  }
+
+  // Дослать события, накопленные до загрузки счётчиков.
+  function flush() {
+    queue.forEach(function (e) { send(e.name, e.params); });
   }
 
   var started = false;

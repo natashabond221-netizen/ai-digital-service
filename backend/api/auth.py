@@ -15,6 +15,7 @@ docs/superpowers/specs/2026-09-18-access-after-payment-design.md
 from __future__ import annotations
 
 import re
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException
 from fastapi.responses import RedirectResponse
@@ -143,8 +144,16 @@ def enter(token: str = "", db: Session = Depends(get_db)) -> RedirectResponse:
             detail="Ссылка не работает: она одноразовая и живёт семь дней. "
                    "Ответьте на письмо — пришлём новую")
 
-    response = RedirectResponse(url=settings.studio_base_url,
-                                status_code=303)
+    # Метка первого входа: по ней Studio шлёт цель `first_login` в
+    # Метрику. Страховка сигнала покупки — на «Спасибо» возвращаются не
+    # все, а по ссылке из письма входят все оплатившие. Ссылка одноразовая,
+    # так что метка приходит один раз на покупку.
+    user = access.user_by_session(db, session_token)
+    sub = db.get(Subscriber, user.subscriber_id) if user and user.subscriber_id else None
+    tariff = sub.tariff if sub else ""
+    url = f"{settings.studio_base_url}?{urlencode({'first_login': tariff})}"
+
+    response = RedirectResponse(url=url, status_code=303)
     response.set_cookie(
         SESSION_COOKIE, session_token,
         max_age=int(access.SESSION_TTL.total_seconds()),
