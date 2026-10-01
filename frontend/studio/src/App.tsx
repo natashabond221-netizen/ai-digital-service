@@ -14,6 +14,7 @@ import ContestsScreen from "@/screens/ContestsScreen";
 import { Button } from "@/components/ui/button";
 import * as studioApi from "@/api/studio";
 import { songIdFromPath } from "@/lib/basePath";
+import { reportFirstLogin } from "@/lib/firstLogin";
 
 function Wizard() {
   const { step, setStep, canProceed, setField, route } = useSongWizard();
@@ -25,6 +26,7 @@ function Wizard() {
   const [showContests, setShowContests] = useState(false);
 
   useEffect(() => {
+    reportFirstLogin();
     const songId = songIdFromPath(window.location.pathname);
     if (!songId) { setReady(true); return; }
     void (async () => {

@@ -127,3 +127,18 @@ def test_кто_я_без_сессии_отбивается(client):
     """Без cookie — не пускать."""
     r = client.get("/auth/me")
     assert r.status_code == 401
+
+
+def test_вход_несёт_метку_первого_входа_с_тарифом(client):
+    """Studio шлёт цель `first_login` по метке в адресе переброса.
+
+    Страховка сигнала покупки: на «Спасибо» возвращаются не все (закрыли
+    вкладку), а по ссылке из письма входят все оплатившие. Ссылка
+    одноразовая — метка приходит ровно один раз на покупку.
+    """
+    from urllib.parse import parse_qs, urlparse
+    token = _grant(client)
+    r = client.get(f"/auth/enter?token={token}", follow_redirects=False)
+
+    query = parse_qs(urlparse(r.headers["location"]).query)
+    assert query.get("first_login") == ["bundle"]
