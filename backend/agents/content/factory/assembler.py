@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import re
 import subprocess
 
 XF = 0.5    # длительность xfade/acrossfade перехода, сек
@@ -400,6 +401,39 @@ def build_ass(scenes: list[dict]) -> str:
     return header + "\n".join(lines) + "\n"
 
 
+# Кириллическое слово без дефиса и апострофа: они делят слово на части,
+# и каждая часть чистится сама («Ростов-нА-Дону»).
+_CYR_WORD = re.compile(r"[А-Яа-яЁё]+")
+
+
+def _drop_stress_caps(text: str) -> str:
+    """Убирает из титра заглавные-ударения: «ТОня» → «Тоня».
+
+    Михаил помечает ударение заглавной гласной («ТОня», «пирОги») — Suno
+    так поёт правильно, но на экране это выглядит опечаткой. Только для
+    показа: текст, уходящий в Suno, не трогается.
+
+    Не трогаются: однобуквенные слова и слова целиком из заглавных
+    («ДР», «МЧС», «ТОНЯ» в припеве) — ударения в них не различить, а
+    аббревиатуру испортить нельзя. Только кириллица: латинские бренды
+    вроде «iPhone» пометкой ударения не бывают.
+
+    Args:
+        text: текст слова или строки титра.
+
+    Returns:
+        Текст, где в каждом слове с заглавной не на первом месте первая
+        буква сохранена, остальные строчные.
+    """
+    def _fix(m: re.Match) -> str:
+        word = m.group()
+        if len(word) < 2 or word.isupper() or word[1:].islower():
+            return word
+        return word[0] + word[1:].lower()
+
+    return _CYR_WORD.sub(_fix, text)
+
+
 def build_karaoke_ass(lines: list[dict]) -> str:
     """Генерит ASS-субтитры с караоке-подсветкой по словам.
 
@@ -449,7 +483,7 @@ def build_karaoke_ass(lines: list[dict]) -> str:
         if not words:
             # Старая песня без alignedWords: обычный титр, клип всё равно
             # обязан собраться.
-            body = _escape_ass(text)
+            body = _escape_ass(_drop_stress_caps(text))
         else:
             parts = []
             # Пауза от начала строки до первого слова: без неё подсветка
@@ -459,7 +493,8 @@ def build_karaoke_ass(lines: list[dict]) -> str:
                 parts.append(f"{{\\k{lead}}}")
             for w in words:
                 dur = _cs(float(w["end"]) - float(w["start"]))
-                parts.append(f"{{\\k{dur}}}{_escape_ass(str(w['text']))}")
+                parts.append(f"{{\\k{dur}}}"
+                             f"{_escape_ass(_drop_stress_caps(str(w['text'])))}")
             body = " ".join(parts).replace("} {", "}{")
         events.append(f"Dialogue: 0,{_ts(ln['start'])},{_ts(ln['end'])},"
                       f"Karaoke,{body}")
