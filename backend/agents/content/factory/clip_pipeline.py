@@ -223,6 +223,13 @@ def timings_to_lines(aligned: list[dict]) -> list[dict] | None:
                       "text": text, "words": words_out})
 
     for word in words:
+        # Перенос ПЕРЕД словом (`'[chorus]\nМама '` после чистки метки)
+        # закрывает ПРЕДЫДУЩУЮ строку, а слово открывает новую. Резать после
+        # него — значит оторвать первое слово секции отдельным титром.
+        if "\n" in word[2] and word[2].rsplit("\n", 1)[1].strip():
+            _flush()
+            buf.append(word)
+            continue
         buf.append(word)
         if "\n" in word[2]:
             _flush()

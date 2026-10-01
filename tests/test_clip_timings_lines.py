@@ -175,7 +175,7 @@ def test_subtitle_lines_uses_timings_when_given():
     subs = subtitle_lines(LYRICS, scenes=8, timings=timings)
 
     assert subs[0]["start"] == 14.362, "первый титр ждёт начала вокала"
-    assert subs[0]["text"] == "Догорал"
+    assert subs[0]["text"] == "Догорал третий день,"
     # Текст берётся из таймкодов: это то, что реально спето.
     assert "Первая строка" not in [s["text"] for s in subs]
 
@@ -248,3 +248,46 @@ def test_subtitle_lines_all_timings_beyond_clip_fall_back():
 
     assert [s["text"] for s in subs] == ["Первая строка", "Вторая строка",
                                          "Третья строка"]
+
+
+# --- Первое слово секции не отрывается от строки (прод 2026-10-01) ---
+
+def test_section_first_word_stays_with_its_line():
+    """Метка секции несёт перенос ПЕРЕД словом — строку он не обрывает.
+
+    Suno приклеивает метку к первому слову секции: `'[chorus]\\nПоследний '`.
+    Перенос стоит ДО слова, а строка резалась ПОСЛЕ него — первое слово
+    каждой секции висело отдельным титром ~0.5 с. В живых данных так
+    отрывались «Догорал», «Танцуем», «Последний», «Танцы».
+    """
+    texts = [ln["text"] for ln in timings_to_lines(aligned())]
+
+    assert "Догорал третий день," in texts
+    assert "Танцуем под бит ночи," in texts
+    assert "Последний день лета, последний рассвет," in texts
+    assert "Танцы до утра," in texts
+    for lone in ("Догорал", "Танцуем", "Последний", "Танцы"):
+        assert lone not in texts, f"«{lone}» оторвалось отдельной строкой"
+
+
+def test_chorus_line_with_address_is_not_split():
+    """«Мама ТОня, пироги на стол» в начале припева — одна строка.
+
+    Реконструкция прод-жалобы по форме живых данных: сами alignedWords
+    того клипа в репозиторий не сохранены.
+    """
+    aligned_words = [
+        {"word": "домой.\n\n", "startS": 10.0, "endS": 11.0},
+        {"word": "[chorus]\nМама ", "startS": 11.2, "endS": 11.7},
+        {"word": "ТОня, ", "startS": 11.8, "endS": 12.3},
+        {"word": "пироги ", "startS": 12.4, "endS": 12.9},
+        {"word": "на ", "startS": 13.0, "endS": 13.1},
+        {"word": "стол\n", "startS": 13.2, "endS": 14.0},
+    ]
+
+    lines = timings_to_lines(aligned_words)
+
+    assert [ln["text"] for ln in lines] == ["домой.",
+                                            "Мама ТОня, пироги на стол"]
+    assert lines[1]["start"] == 11.2
+    assert [w["text"] for w in lines[1]["words"]][0] == "Мама"
