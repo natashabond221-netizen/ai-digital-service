@@ -107,11 +107,23 @@ async def make_scene(text: str, photo: Path, *, dry_run: bool = False) -> str | 
 
     print("3/3 Kling Avatar оживляет портрет (до 10 минут)…")
     client = KieClient(base_url="https://api.kie.ai", api_key=kie_key)
+    task_file = mp4_path.with_name(mp4_path.name + ".task_id.txt")
+
+    def save_task_id(task_id: str) -> None:
+        """Сохраняет task_id до опроса: при обрыве связи результат можно забрать.
+
+        Args:
+            task_id: идентификатор созданной (уже оплаченной) задачи KIE.
+        """
+        task_file.write_text(task_id + "\n")
+        print(f"    task_id={task_id} (сохранён в {task_file.name})")
+
     url, task_id = await client.create_and_wait(
         model=cfg.KIE_AVATAR_MODEL,
         input={"image_url": image_url, "audio_url": audio_url,
                "prompt": "человек говорит на камеру, спокойная мимика"},
-        max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL)
+        max_wait=cfg.VIDEO_MAX_WAIT, poll_interval=cfg.VIDEO_POLL,
+        on_created=save_task_id)
 
     import httpx
     with httpx.Client(timeout=120.0) as c:

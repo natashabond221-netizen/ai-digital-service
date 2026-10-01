@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import Callable
 
 import httpx
 from loguru import logger
@@ -50,6 +51,7 @@ class KieClient:
 
     async def create_and_wait(
         self, *, model: str, input: dict, max_wait: int, poll_interval: int,
+        on_created: Callable[[str], None] | None = None,
     ) -> tuple[str, str]:
         """Создаёт задачу, поллит до готовности, возвращает URL результата.
 
@@ -58,6 +60,8 @@ class KieClient:
             input: тело параметров генерации.
             max_wait: максимум секунд ожидания результата.
             poll_interval: пауза между опросами статуса, сек.
+            on_created: вызывается с task_id сразу после создания задачи,
+                до опроса — чтобы оплаченный task_id не потерялся при обрыве.
 
         Returns:
             Кортеж (url готового медиа, task_id для аудита).
@@ -67,6 +71,8 @@ class KieClient:
             KieError: задача упала / сетевой сбой / кривой ответ.
         """
         task_id = await self._create_task(model=model, input=input)
+        if on_created is not None:
+            on_created(task_id)
         url = await self._poll(task_id, max_wait=max_wait, poll_interval=poll_interval)
         return url, task_id
 
