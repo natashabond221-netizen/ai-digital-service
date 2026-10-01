@@ -100,3 +100,54 @@ def test_assemble_clip_writes_karaoke_subs(tmp_path):
                                      job_id="job-k", timings=timings))
 
     assert r"\k" in written.get("ass", ""), "титры должны быть караоке"
+
+
+# --- Ударение заглавной гласной не утекает в титры (прод 2026-10-01) ---
+
+def _stress_line(words: list[str]) -> dict:
+    """Строка караоке из слов с равными таймингами по 0.5 с."""
+    return {
+        "start": 0.0, "end": 0.5 * len(words), "text": " ".join(words),
+        "words": [{"text": w, "start": 0.5 * i, "end": 0.5 * (i + 1)}
+                  for i, w in enumerate(words)],
+    }
+
+
+def test_stress_capitals_are_lowered_in_karaoke_words():
+    """«ТОня», «пирОги» — пометка ударения, на экране «Тоня», «пироги».
+
+    Михаил ставит ударение заглавной гласной в тексте песни: Suno так
+    поёт правильно, но в титрах «ТОня» выглядит опечаткой.
+    """
+    ass = build_karaoke_ass([_stress_line(["Мама", "ТОня,", "пирОги"])])
+
+    assert "}Тоня," in ass and "}пироги" in ass
+    assert "ТОня" not in ass and "пирОги" not in ass
+
+
+def test_stress_capitals_are_lowered_in_plain_line():
+    """Строка без пословных таймингов (фолбэк) чистится так же."""
+    ass = build_karaoke_ass([{"start": 1.0, "end": 2.0,
+                              "text": "Мама ТОня, пирОги на стол"}])
+
+    assert "Мама Тоня, пироги на стол" in ass
+
+
+def test_abbreviations_and_single_letters_untouched():
+    """Слово целиком из заглавных (≥2) — аббревиатура или крик, не ударение.
+
+    «ТОНЯ» в припеве ударения не несёт (неизвестно, какая гласная), а
+    «ДР», «МЧС», «ООО» испортить нельзя. Однобуквенные «В», «Я» — как есть.
+    """
+    ass = build_karaoke_ass([{"start": 1.0, "end": 2.0,
+                              "text": "С ДР от МЧС и ООО, ТОНЯ! В Я"}])
+
+    assert "С ДР от МЧС и ООО, ТОНЯ! В Я" in ass
+
+
+def test_hyphen_and_apostrophe_parts_normalized_separately():
+    """Дефис и апостроф делят слово: каждая часть чистится сама."""
+    ass = build_karaoke_ass([{"start": 1.0, "end": 2.0,
+                              "text": "Ростов-нА-Дону, ТОня-ТОнечка, д'АртаньЯн"}])
+
+    assert "Ростов-на-Дону, Тоня-Тонечка, д'Артаньян" in ass
