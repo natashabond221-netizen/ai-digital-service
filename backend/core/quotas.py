@@ -21,6 +21,25 @@ from sqlalchemy.orm import Session
 
 from backend.db.models import ClipJob, SongDraft, Subscriber
 
+# Разовые покупки: квота выдаётся один раз и помесячно НЕ обновляется.
+# Лимит на подписчике у них накопительный (`access._apply_tariff`
+# прибавляет каждую покупку), расход считается с первой активации. Всё
+# остальное — пакет ведущего, доступ владельца и старые коды из
+# scripts/subscribers.py — помесячное, как было.
+ONE_OFF_TARIFFS = frozenset({"song", "bundle", "clip"})
+
+
+def is_one_off(sub: Subscriber) -> bool:
+    """Разовая ли покупка у подписчика (квота без помесячного сброса).
+
+    Args:
+        sub: подписчик.
+
+    Returns:
+        True для song/bundle/clip.
+    """
+    return sub.tariff in ONE_OFF_TARIFFS
+
 
 def _aware(dt: datetime) -> datetime:
     """Приводит дату к timezone-aware UTC.
@@ -97,7 +116,11 @@ def find_subscriber(db: Session, code: str) -> Subscriber | None:
 def period_start(sub: Subscriber, *, now: datetime | None = None) -> datetime:
     """Возвращает начало текущего расчётного периода подписчика.
 
-    Период — месяц ОТ ДАТЫ АКТИВАЦИИ, а не календарный: купивший 28-го
+    У разовых покупок (`ONE_OFF_TARIFFS`) период один — с активации и
+    навсегда: до 02.10.2026 они тоже получали квоту заново каждый месяц,
+    то есть песня за 490 ₽ превращалась в подписку на песню в месяц.
+
+    У помесячных тарифов период — месяц ОТ ДАТЫ АКТИВАЦИИ, а не календарный: купивший 28-го
     иначе получил бы месячную квоту на два дня и сразу следующую.
 
     Считается сдвигом по номеру месяца, а не «минус 30 дней»: у месяцев
@@ -121,7 +144,7 @@ def period_start(sub: Subscriber, *, now: datetime | None = None) -> datetime:
     # РАНЬШЕ начала своего же периода и в квоту не попадала — то есть
     # первый клип каждого нового подписчика был бесплатным.
     start = _aware(sub.activated_at).replace(microsecond=0)
-    if now <= start:
+    if is_one_off(sub) or now <= start:
         return start
 
     months = (now.year - start.year) * 12 + (now.month - start.month)

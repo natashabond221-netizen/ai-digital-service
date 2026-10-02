@@ -68,11 +68,17 @@ def _check_quota(db: Session, sub: Subscriber | None) -> None:
     if used >= sub.clips_limit:
         logger.info("квоты: {} исчерпал клипы {}/{}",
                     sub.name or sub.id, used, sub.clips_limit)
-        raise HTTPException(
-            status_code=429,
-            detail=f"Клипы на этот месяц закончились ({used} из "
-                   f"{sub.clips_limit}). Квота обновится в следующем "
-                   f"периоде — или напишите нам, чтобы докупить клип")
+        # Разовая покупка не обновляется — обещать ей «следующий период»
+        # значило бы врать (до 02.10.2026 она и правда обновлялась).
+        if quotas.is_one_off(sub):
+            detail = (f"Купленные клипы закончились ({used} из "
+                      f"{sub.clips_limit}). Купите ещё один клип — он "
+                      f"добавится к вашему доступу")
+        else:
+            detail = (f"Клипы на этот месяц закончились ({used} из "
+                      f"{sub.clips_limit}). Квота обновится в следующем "
+                      f"периоде — или напишите нам, чтобы докупить клип")
+        raise HTTPException(status_code=429, detail=detail)
 
 
 def _check_rate(db: Session) -> None:

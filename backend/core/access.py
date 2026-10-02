@@ -23,6 +23,7 @@ from loguru import logger
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
+from backend.core import quotas
 from backend.db.models import LoginToken, Session, Subscriber, User
 
 # Ссылка живёт неделю: письмо открывают не сразу, а лежит оно долго.
@@ -172,11 +173,25 @@ def grant_access(
 
 def _apply_tariff(db: DbSession, user: User, *, tariff: str,
                   limits: dict[str, int], now: datetime) -> None:
-    """Создаёт подписчика с квотой тарифа или продлевает существующего.
+    """Создаёт подписчика с квотой тарифа или добавляет покупку к прежней.
 
-    Квота НЕ накапливается между оплатами: период начинается заново от
-    даты оплаты. Накопление превратило бы разовые покупки в бессрочный
-    запас, за который мы уже заплатили генерациями.
+    Правила повторной покупки (аудит 02.10.2026 — раньше любая оплата
+    ПЕРЕЗАПИСЫВАЛА тариф и лимиты, и неиспользованное сгорало):
+
+    * разовая поверх разовой — лимиты ПРИБАВЛЯЮТСЯ, `activated_at` не
+      трогается. Лимит накопительный, расход считается с первой покупки
+      (`quotas.period_start` у разовых не сдвигается), поэтому остаток =
+      все купленные − все сделанные;
+    * разовая поверх живого помесячного (host, owner, старые коды) —
+      тариф и лимиты НЕ меняются, покупка записывается в `note`. Прибавить
+      нельзя: лимит host обновляется каждый месяц, и +1 песня превратилась
+      бы в +1 песню ежемесячно навсегда. Понизить тоже нельзя — человек
+      потерял бы пакет. Оплату такого случая разбираем руками по заметке;
+    * host поверх живого host — срок продлевается от max(сейчас, текущий
+      срок), помесячный цикл (`activated_at`) не сбивается;
+    * host поверх разового или истёкшего host — новый помесячный цикл с
+      сегодняшнего дня. Неистраченный разовый остаток не переносится
+      (помесячная квота host его не выражает) — пишется в `note`.
 
     Args:
         db: сессия БД.
@@ -197,7 +212,52 @@ def _apply_tariff(db: DbSession, user: User, *, tariff: str,
         db.add(sub)
         db.flush()
         user.subscriber_id = sub.id
+        _set_fresh(sub, tariff, limits, now)
+        return
 
+    sub.is_active = True
+    one_off_now = tariff in quotas.ONE_OFF_TARIFFS
+    alive = sub.expires_at is None or _aware(sub.expires_at) > now
+    monthly_alive = not quotas.is_one_off(sub) and alive
+
+    if one_off_now and quotas.is_one_off(sub):
+        sub.tariff = tariff
+        sub.songs_limit += limits["songs"]
+        sub.clips_limit += limits["clips"]
+        logger.info("доступ: {} докупил {} — остаток накоплен", user.email, tariff)
+    elif one_off_now and monthly_alive:
+        _note(sub, now, f"оплачен {tariff} поверх {sub.tariff} — квота не "
+                        f"изменена, разобрать руками")
+        logger.warning("доступ: {} купил {} поверх {} — квота не изменена",
+                       user.email, tariff, sub.tariff)
+    elif tariff == "host" and sub.tariff == "owner" and alive:
+        _note(sub, now, "оплачен host поверх owner — не изменено")
+        logger.warning("доступ: владелец {} оплатил host", user.email)
+    elif tariff == "host" and sub.tariff == "host" and alive:
+        sub.songs_limit = limits["songs"]
+        sub.clips_limit = limits["clips"]
+        sub.expires_at = _aware(sub.expires_at) + timedelta(days=31)
+        logger.info("доступ: {} продлил host до {}", user.email, sub.expires_at)
+    else:
+        if quotas.is_one_off(sub) and tariff == "host":
+            left_songs = sub.songs_limit - quotas.songs_used(db, sub)
+            left_clips = sub.clips_limit - quotas.clips_used(db, sub)
+            if left_songs > 0 or left_clips > 0:
+                _note(sub, now, f"переход на host: сгорел разовый остаток "
+                                f"песен {left_songs}, клипов {left_clips}")
+        _set_fresh(sub, tariff, limits, now)
+
+
+def _set_fresh(sub: Subscriber, tariff: str, limits: dict[str, int],
+               now: datetime) -> None:
+    """Начинает подписчику новый цикл тарифа с момента оплаты.
+
+    Args:
+        sub: подписчик.
+        tariff: ключ тарифа.
+        limits: лимиты песен и клипов.
+        now: момент оплаты.
+    """
     sub.tariff = tariff
     sub.songs_limit = limits["songs"]
     sub.clips_limit = limits["clips"]
@@ -206,6 +266,18 @@ def _apply_tariff(db: DbSession, user: User, *, tariff: str,
     # Пакет ведущего — месячный, разовые покупки не истекают: человек
     # заплатил за подарок и вправе сделать его тогда, когда праздник.
     sub.expires_at = now + timedelta(days=31) if tariff == "host" else None
+
+
+def _note(sub: Subscriber, now: datetime, text: str) -> None:
+    """Дописывает в заметку подписчика строку для ручного разбора.
+
+    Args:
+        sub: подписчик.
+        now: момент события.
+        text: что случилось.
+    """
+    line = f"{now:%Y-%m-%d} {text}"
+    sub.note = f"{sub.note}\n{line}" if sub.note else line
 
 
 def redeem_login_token(db: DbSession, token: str) -> str | None:

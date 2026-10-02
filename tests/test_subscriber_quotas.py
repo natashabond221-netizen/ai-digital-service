@@ -211,10 +211,15 @@ def test_period_clamps_short_month():
 
 
 def test_quota_resets_next_period(client):
-    """В новом периоде квота обновляется — иначе подписка продавалась бы раз."""
+    """В новом периоде квота обновляется — иначе подписка продавалась бы раз.
+
+    Только у помесячного пакета ведущего: разовые покупки не обновляются
+    (tests/test_tariff_one_off.py).
+    """
     from backend.db import session as sm
     # Активирован два месяца назад: прошлые клипы лежат за границей периода.
-    sid = _sub(clips=1, activated_at=datetime.now(timezone.utc) - timedelta(days=70))
+    sid = _sub(clips=1, tariff="host",
+               activated_at=datetime.now(timezone.utc) - timedelta(days=70))
     s = sm.SessionLocal()
     s.add(ClipJob(status="done", subscriber_id=sid,
                   started_at=datetime.now(timezone.utc) - timedelta(days=65)))

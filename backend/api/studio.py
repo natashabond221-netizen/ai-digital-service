@@ -228,10 +228,14 @@ def _проверить_квоту_песен(db: Session, sub: Subscriber | Non
     if used >= sub.songs_limit:
         logger.info("квоты: {} исчерпал песни {}/{}",
                     sub.name or sub.id, used, sub.songs_limit)
-        raise HTTPException(
-            status_code=429,
-            detail=f"Песни на этот период закончились ({used} из "
-                   f"{sub.songs_limit}). Напишите нам, чтобы докупить")
+        if quotas.is_one_off(sub):
+            detail = (f"Купленные песни закончились ({used} из "
+                      f"{sub.songs_limit}). Купите ещё одну — она добавится "
+                      f"к вашему доступу")
+        else:
+            detail = (f"Песни на этот период закончились ({used} из "
+                      f"{sub.songs_limit}). Напишите нам, чтобы докупить")
+        raise HTTPException(status_code=429, detail=detail)
 
 
 class PhotoCard(BaseModel):
