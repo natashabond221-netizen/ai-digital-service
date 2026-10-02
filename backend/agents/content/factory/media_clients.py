@@ -196,7 +196,7 @@ async def generate_music_suno(
 async def generate_song_suno(
     *, lyrics: str, style: str, title: str,
     callback_url: str, model: str, max_wait: int, poll_interval: int,
-    vocal_gender: str | None = None,
+    vocal_gender: str | None = None, style_weight: float | None = None,
 ) -> SunoSongResult:
     """Генерит песню с вокалом+текстом через Suno custom-mode (/api/v1/generate).
 
@@ -213,6 +213,8 @@ async def generate_song_suno(
         poll_interval: пауза между опросами.
         vocal_gender: пол вокала "m"/"f" → поле vocalGender (mixed идёт тегом
             в style, поле не шлём).
+        style_weight: поле styleWeight (0..1) — насколько строго держаться
+            style; None — поле не шлём, Suno берёт своё по умолчанию.
 
     Returns:
         SunoSongResult: taskId задачи и треки (1-2 варианта) с их audioId.
@@ -225,6 +227,8 @@ async def generate_song_suno(
             "callBackUrl": callback_url}
     if vocal_gender in ("m", "f"):
         body["vocalGender"] = vocal_gender
+    if style_weight is not None:
+        body["styleWeight"] = style_weight
     try:
         async with _client() as c:
             r = await c.post(SUNO_GENERATE_URL, json=body)

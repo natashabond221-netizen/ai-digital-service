@@ -311,6 +311,17 @@ class Guest(PhotoCard):
     transcript: str | None = None
 
 
+class SoundIn(BaseModel):
+    """Ручки «Звучание». По умолчанию — «как обычно», тегов не добавляет."""
+
+    tempo: Literal["slow", "normal", "fast"] = "normal"
+    bass: Literal["soft", "normal", "strong"] = "normal"
+    energy: Literal["soft", "normal", "strong"] = "normal"
+    festive: Literal["none", "some", "full"] = "none"
+    instruments: list[Literal["guitar", "piano", "strings", "accordion",
+                              "sax", "brass"]] = Field(default=[], max_length=6)
+
+
 class LyricsIn(BaseModel):
     event: str = Field(min_length=1, max_length=64)
     # Потолок героев: карточка героя теперь несёт фото, а форма без
@@ -330,6 +341,8 @@ class LyricsIn(BaseModel):
     vocal_timbre: Literal["normal", "deep", "raspy", "smooth"] | None = None
     own_lyrics: bool = False                       # свой текст без обращения к LLM
     lyrics: str = Field(default="", max_length=5000)  # текст при own_lyrics
+    # Необязательно: фронт без панели «Звучание» и старые клиенты шлют без него.
+    sound: SoundIn | None = None
 
     @model_validator(mode="after")
     def _heroes_or_feeling(self) -> "LyricsIn":
@@ -385,7 +398,8 @@ async def create_lyrics(body: LyricsIn,
         lyrics=lyrics, title=title,
         mood=body.mood or None, about=body.about or None,
         special=body.special or None,
-        vocal_gender=body.vocal_gender, vocal_timbre=body.vocal_timbre)
+        vocal_gender=body.vocal_gender, vocal_timbre=body.vocal_timbre,
+        sound=body.sound.model_dump() if body.sound else None)
     db.add(draft)
     db.commit()
     return LyricsOut(draft_id=str(draft.id), lyrics=lyrics, title=title or "")

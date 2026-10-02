@@ -114,6 +114,13 @@ METERS: dict[str, Meter] = {
     "house":   _DANCE,
     "trance":  _DANCE,
     "lofi":    _CHILL,
+    # Жанры 02.10.2026: баллада и гитара — длинная напевная строка,
+    # эстрада — поп, танцевальная поп и детская — короткая строка под бит.
+    "ballad":    _BALLAD,
+    "acoustic":  _BALLAD,
+    "estrada80": _POP,
+    "dancepop":  _DANCE,
+    "kids":      _DANCE,
 }
 METER_FALLBACK = _POP
 

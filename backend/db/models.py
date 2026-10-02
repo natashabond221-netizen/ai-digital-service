@@ -977,6 +977,9 @@ class SongDraft(Base):
     mood: Mapped[str | None] = mapped_column(Text)              # ветка «души»: настроение
     about: Mapped[str | None] = mapped_column(Text)             # ветка «души»: о чём песня
     special: Mapped[str | None] = mapped_column(Text)           # ветка «души»: что особенного
+    # Ручки «Звучание»: tempo/bass/energy/festive/instruments. NULL — черновик
+    # до 02.10.2026 или человек ничего не трогал: звучит как раньше.
+    sound: Mapped[dict | None] = mapped_column(JSONB)
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default="draft")
     # Кто заказал. NULL — записи, созданные до ввода подписчиков, и общий

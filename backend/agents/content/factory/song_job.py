@@ -68,6 +68,7 @@ async def run_song_job(job_id: str, draft_id: str, *,
         vocal_gender = draft.vocal_gender
         vocal_timbre = draft.vocal_timbre
         mood = draft.mood or ""
+        sound = draft.sound
     style = cfg.GENRE_STYLES.get(genre, cfg.GENRE_STYLE_FALLBACK)
     extra = []
     # Настроение — ПЕРВЫМ после жанра: Suno слушает начало style сильнее
@@ -79,13 +80,18 @@ async def run_song_job(job_id: str, draft_id: str, *,
         extra.append(cfg.VOCAL_TIMBRE_TAGS[vocal_timbre])
     if vocal_gender == "mixed":
         extra.append(cfg.VOCAL_MIXED_TAG)
+    # Ручки «Звучание» — после жанра, настроения и голоса: они уточняют
+    # аранжировку, а не спорят с жанром за начало строки.
+    extra += cfg.sound_style_tags(sound)
     if extra:
-        style = f"{style}, {', '.join(extra)}"
+        style = cfg.fit_style(f"{style}, {', '.join(extra)}")
+    festive = (sound or {}).get("festive") or "none"
     try:
         _set_stage(session_factory, jid, "tagging")
         try:
             tagged = (await song_tagger_node(
-                lyrics, genre=genre, router=default_router))["tagged_lyrics"]
+                lyrics, genre=genre, festive=festive,
+                router=default_router))["tagged_lyrics"]
         except Exception as e:  # noqa: BLE001 — теггер не критичен
             logger.warning("song_job {} tagger down ({}), фолбэк на чистый текст",
                            job_id, e)
@@ -95,7 +101,8 @@ async def run_song_job(job_id: str, draft_id: str, *,
             lyrics=tagged, style=style, title=title,
             callback_url=cfg.SUNO_CALLBACK_URL, model=cfg.SUNO_MODEL,
             max_wait=cfg.SONG_MAX_WAIT, poll_interval=cfg.SONG_POLL,
-            vocal_gender=vocal_gender)
+            vocal_gender=vocal_gender,
+            style_weight=cfg.sound_style_weight(sound))
         tracks = song.tracks
         _set_stage(session_factory, jid, "download")
         path = await _download_track(tracks[0]["url"])   # критичный первый

@@ -298,6 +298,92 @@ GENRE_STYLES.update({
     "phonk":  "phonk, dark, memphis, distorted 808, russian vocals",
 })
 
+# Жанры по решению Михаила 02.10.2026: перекос в клубную электронику
+# уравновешен тёплыми и семейными. techno/house с экрана убраны, ключи
+# выше остаются — по ним звучат старые черновики.
+GENRE_STYLES.update({
+    "ballad":    "emotional pop ballad, piano, strings, slow, heartfelt, russian vocals",
+    "estrada80": "80s soviet estrada, synth pop, retro, nostalgic, russian vocals",
+    "acoustic":  "acoustic guitar, warm, intimate, campfire, russian vocals",
+    "dancepop":  "dance pop, upbeat, four-on-the-floor, catchy, hand claps, russian vocals",
+    "kids":      "children's song, playful, cheerful, simple melody, russian vocals",
+})
+
+# Ручки «Звучание» (Studio) → style-теги Suno. Строки выверены платной
+# пробой 02.10.2026 (outputs/suno-probe-2026-10-02/, слушал Михаил):
+# быстрый темп и тяжёлый бас сделали песню танцевальнее (бас 50% против
+# 42%), баян и скрипки слышны. «normal» — тегов нет, звучит как раньше.
+SOUND_TEMPO_TAGS = {"slow": "slow tempo, 75 bpm", "fast": "fast tempo, 124 bpm"}
+SOUND_BASS_TAGS = {"soft": "light bass", "strong": "heavy bass, punchy drums"}
+SOUND_ENERGY_TAGS = {"soft": "soft, intimate, sparse arrangement",
+                     "strong": "energetic, powerful, full band"}
+SOUND_INSTRUMENT_TAGS = {
+    "guitar": "acoustic guitar", "piano": "piano", "strings": "strings",
+    "accordion": "accordion", "sax": "saxophone", "brass": "brass section",
+}
+# «Праздник» накопительный: full включает всё от some. Аплодисменты на
+# пробе еле слышны — поэтому в стиле их нет, только хлопки и подпевка.
+SOUND_FESTIVE_TAGS = {
+    "some": ["hand claps, gang vocals"],
+    "full": ["hand claps, gang vocals", "live party atmosphere, crowd sing-along"],
+}
+# styleWeight 0.85 на пробе E — «заметно танцевальнее и дерзче». Шлётся
+# только при полном празднике: на балладе та же дерзость была бы лишней.
+FESTIVE_STYLE_WEIGHT = 0.85
+# Потолок поля style у KIE для моделей V4_5+ (у V5 — 1000 символов).
+STYLE_MAX_LEN = 1000
+
+
+def sound_style_tags(sound: dict | None) -> list[str]:
+    """Переводит настройки звучания черновика в style-теги Suno.
+
+    Args:
+        sound: `SongDraft.sound` — tempo/bass/energy/festive/instruments,
+            либо None у черновиков до 02.10.2026.
+
+    Returns:
+        Теги в порядке темп → басы → подача → инструменты → праздник;
+        пустой список, если всё «как обычно».
+    """
+    if not sound:
+        return []
+    tags = [t for t in (SOUND_TEMPO_TAGS.get(sound.get("tempo")),
+                        SOUND_BASS_TAGS.get(sound.get("bass")),
+                        SOUND_ENERGY_TAGS.get(sound.get("energy"))) if t]
+    tags += [SOUND_INSTRUMENT_TAGS[i] for i in sound.get("instruments") or []
+             if i in SOUND_INSTRUMENT_TAGS]
+    tags += SOUND_FESTIVE_TAGS.get(sound.get("festive"), [])
+    return tags
+
+
+def sound_style_weight(sound: dict | None) -> float | None:
+    """styleWeight для тела KIE: только при полном «Празднике».
+
+    Args:
+        sound: `SongDraft.sound` либо None.
+
+    Returns:
+        FESTIVE_STYLE_WEIGHT или None (поле тогда не шлётся).
+    """
+    if sound and sound.get("festive") == "full":
+        return FESTIVE_STYLE_WEIGHT
+    return None
+
+
+def fit_style(style: str, limit: int = STYLE_MAX_LEN) -> str:
+    """Обрезает style до потолка KIE по последней целой запятой.
+
+    Args:
+        style: собранная строка тегов через ", ".
+        limit: потолок длины.
+
+    Returns:
+        Строка не длиннее limit, без разрезанного тега на конце.
+    """
+    if len(style) <= limit:
+        return style
+    return style[:limit + 1].rsplit(",", 1)[0].rstrip(", ")
+
 # Настроение (id плиток MoodTiles) → style-тег для Suno. Прод-ревью
 # 10.09.2026: в промпт ТЕКСТА настроение доезжало («Тон песни — весёлая»), а
 # в style трека — нет, там стоял только жанр. Рэп со style «hip-hop, boom bap,
