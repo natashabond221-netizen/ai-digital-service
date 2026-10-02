@@ -14,8 +14,9 @@ function boot(pixelId) {
   delete window._tmr;
   delete window.dataLayer;
   delete window.track;
-  // ID пикселя в коде пуст (выключен) — для проверки вписываем как Михаил.
-  var src = pixelId ? SRC.replace("var VK_PIXEL_ID = '';", "var VK_PIXEL_ID = '" + pixelId + "';") : SRC;
+  // Номер пикселя подменяем: тесты проверяют поведение и с выключенным
+  // пикселем (пустой номер), и с включённым — независимо от боевого.
+  var src = SRC.replace(/var VK_PIXEL_ID = [^;]*;/, 'var VK_PIXEL_ID = ' + (pixelId || "''") + ';');
   // Скрипт — IIFE на глобальном окне, как в браузере.
   new Function(src)();
 }
@@ -96,26 +97,30 @@ test('пиксель выключен пустым ID — его скрипта 
 });
 
 test('пиксель с ID грузится отложенно и шлёт pageView', () => {
-  boot('3600000');
+  boot(3600000);
   expect(scripts().some((u) => u.includes('mail.ru'))).toBe(false);
   vi.advanceTimersByTime(4000);
   expect(scripts()).toContain('https://top-fwz1.mail.ru/js/code.js');
-  expect(window._tmr[0]).toMatchObject({ id: '3600000', type: 'pageView' });
+  expect(window._tmr[0]).toMatchObject({ id: 3600000, type: 'pageView' });
 });
 
 test('track() шлёт ту же цель и в пиксель, сумма — в value', () => {
-  boot('3600000');
+  boot(3600000);
   window.track('purchase', { plan: 'song', order_price: 490, currency: 'RUB' });
   const goals = window._tmr.filter((e) => e.type === 'reachGoal');
   expect(goals).toEqual([
-    { id: '3600000', type: 'reachGoal', goal: 'purchase', value: 490 },
+    { id: 3600000, type: 'reachGoal', goal: 'purchase', value: 490 },
   ]);
 });
 
 test('цель без суммы уходит в пиксель без value', () => {
-  boot('3600000');
+  boot(3600000);
   vi.advanceTimersByTime(4000);
   window.track('plan_song');
   const goal = window._tmr.find((e) => e.type === 'reachGoal');
-  expect(goal).toEqual({ id: '3600000', type: 'reachGoal', goal: 'plan_song' });
+  expect(goal).toEqual({ id: 3600000, type: 'reachGoal', goal: 'plan_song' });
+});
+
+test('боевой номер пикселя VK — 3798754, числом, как в коде кабинета', () => {
+  expect(SRC).toContain('var VK_PIXEL_ID = 3798754;');
 });
