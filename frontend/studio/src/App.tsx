@@ -16,6 +16,8 @@ import * as studioApi from "@/api/studio";
 import { songIdFromPath } from "@/lib/basePath";
 import { reportFirstLogin } from "@/lib/firstLogin";
 
+const CONTEST_TARIFFS = ["host", "owner"];
+
 function Wizard() {
   const { step, setStep, canProceed, setField, route } = useSongWizard();
   const [ready, setReady] = useState(false);
@@ -24,9 +26,13 @@ function Wizard() {
   // ведущий приходит за ними, не покупая песню. Поэтому свой
   // переключатель и свой контейнер, как у «Моих песен».
   const [showContests, setShowContests] = useState(false);
+  // Конкурсы — только пакету ведущих и владельцу (решение 02.10.2026);
+  // остальным сервер всё равно ответит 403, кнопку не показываем.
+  const [tariff, setTariff] = useState("");
 
   useEffect(() => {
     reportFirstLogin();
+    void studioApi.getTariff().then(setTariff);
     const songId = songIdFromPath(window.location.pathname);
     if (!songId) { setReady(true); return; }
     void (async () => {
@@ -75,7 +81,8 @@ function Wizard() {
       onBack={step > 1 ? () => setStep(step - 1) : undefined}
       onNext={() => setStep(step + 1)} canNext={canProceed(current)}
       onHistory={() => setShowHistory(true)}
-      onContests={() => setShowContests(true)}>
+      onContests={CONTEST_TARIFFS.includes(tariff)
+        ? () => setShowContests(true) : undefined}>
       {current === "event" && <EventScreen />}
       {current === "mood" && <MoodScreen />}
       {current === "heroes" && <HeroesScreen />}

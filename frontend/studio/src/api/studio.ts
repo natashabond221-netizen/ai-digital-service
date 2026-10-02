@@ -188,7 +188,7 @@ export interface ClipPhotoPath {
  */
 export async function startClip(draftId: string, opts: {
   photos: ClipPhotoUpload[]; photoPaths?: ClipPhotoPath[];
-  contact: string; contactKind: string; invite?: string;
+  contact: string; contactKind: string;
 }): Promise<{ job_id: string; tg_deeplink?: string | null }> {
   const fd = new FormData();
   for (const p of opts.photos) fd.append("photos", p.file);
@@ -200,13 +200,29 @@ export async function startClip(draftId: string, opts: {
   fd.append("contact", opts.contact);
   fd.append("contact_kind", opts.contactKind);
   fd.append("consent", "true");       // форма шлётся только с отмеченной галкой
-  if (opts.invite) fd.append("invite", opts.invite);
   const r = await fetch(`/clip/${draftId}/start`, { method: "POST", body: fd });
   if (!r.ok) {
     const detail = await r.json().catch(() => ({}));
     throw new ApiError(r.status, (detail as { detail?: string }).detail ?? `HTTP ${r.status}`);
   }
   return r.json() as Promise<{ job_id: string; tg_deeplink?: string | null }>;
+}
+
+/**
+ * Тариф вошедшего — по нему Studio решает, показывать ли «Конкурсы».
+ *
+ * Сервер всё равно проверяет тариф сам (403 чужим): здесь только чтобы не
+ * показывать кнопку, за которой отказ. Без входа или при сбое — "".
+ */
+export async function getTariff(): Promise<string> {
+  try {
+    const r = await fetch("/auth/me");
+    if (!r.ok) return "";
+    const me = (await r.json()) as { tariff?: string };
+    return me.tariff ?? "";
+  } catch {
+    return "";
+  }
 }
 
 export async function getClip(jobId: string): Promise<ClipStatus> {

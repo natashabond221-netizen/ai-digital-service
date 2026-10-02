@@ -104,3 +104,24 @@ test("на failed предлагается повтор, а не вечный п
   await waitFor(() =>
     expect(screen.getByRole("button", { name: /Повторить/ })).toBeInTheDocument());
 });
+
+test("поля «Код доступа» нет: клип пускает только вход по ссылке", () => {
+  render(<ClipScreen draftId="d1" people={[HERO]} />);
+  expect(screen.queryByLabelText("Код доступа")).not.toBeInTheDocument();
+});
+
+test("кончились клипы — человеческий текст и предложение купить клип", async () => {
+  vi.spyOn(api, "startClip").mockRejectedValue(new api.ApiError(429,
+    "Клипы на этот месяц закончились (0 из 0). Квота обновится в следующем периоде"));
+  render(<ClipScreen draftId="d1" people={[HERO]} />);
+  fill();
+  await act(async () => {
+    screen.getByRole("button", { name: /сделать клип/i }).click();
+  });
+  await waitFor(() =>
+    expect(screen.getByText(/клипов не осталось/i)).toBeInTheDocument());
+  expect(screen.getByRole("link", { name: /Купить клип/ }))
+    .toHaveAttribute("href", "/#pricing");
+  // Сырое «0 из 0 … обновится в следующем периоде» покупателю песни врёт.
+  expect(screen.queryByText(/0 из 0/)).not.toBeInTheDocument();
+});

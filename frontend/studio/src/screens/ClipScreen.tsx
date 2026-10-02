@@ -42,7 +42,6 @@ export default function ClipScreen(
   const [places, setPlaces] = useState<(File | null)[]>([]);
   const [consent, setConsent] = useState(false);
   const [contact, setContact] = useState("");
-  const [invite, setInvite] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
   const [tgLink, setTgLink] = useState<string | null>(null);
   const [stage, setStage] = useState("queued");
@@ -51,6 +50,10 @@ export default function ClipScreen(
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Личная квота клипов исчерпана (или в тарифе клипа нет вовсе — песня
+  // за 490). Сырой текст сервера «0 из 0 … обновится в следующем периоде»
+  // покупателю песни врёт, поэтому свой текст и ссылка на покупку.
+  const [outOfClips, setOutOfClips] = useState(false);
   const closeRef = useRef<null | (() => void)>(null);
 
   useEffect(() => () => closeRef.current?.(), []);
@@ -77,11 +80,12 @@ export default function ClipScreen(
 
   async function start() {
     setError(null);
+    setOutOfClips(false);
     try {
       const { job_id, tg_deeplink } = await studioApi.startClip(draftId, {
         photos: collectPhotos(), photoPaths: collectPaths(), contact,
         contactKind: contact.includes("@") && !contact.startsWith("@")
-          ? "email" : "telegram", invite: invite || undefined,
+          ? "email" : "telegram",
       });
       setJobId(job_id);
       setTgLink(tg_deeplink ?? null);
@@ -96,6 +100,11 @@ export default function ClipScreen(
         } else if (e.status === "failed") { setFailed(true); closeRef.current?.(); }
       });
     } catch (err) {
+      if (err instanceof studioApi.ApiError && err.status === 429
+          && err.message.includes("закончились")) {
+        setOutOfClips(true);
+        return;
+      }
       setError(err instanceof studioApi.ApiError ? err.message : "Не удалось запустить сборку");
     }
   }
@@ -229,13 +238,13 @@ export default function ClipScreen(
         </span>
       </label>
 
-      <div className="space-y-1">
-        <span className="text-sm">Код доступа</span>
-        <Input value={invite} aria-label="Код доступа"
-               onChange={(e) => setInvite(e.target.value)} />
-      </div>
-
       {error && <p className="text-red-300 text-sm">{error}</p>}
+      {outOfClips && (
+        <p className="text-sm">
+          В вашем тарифе клипов не осталось.{" "}
+          <a href="/#pricing" className="underline">Купить клип</a>
+        </p>
+      )}
 
       <Button className="w-full" onClick={start}
               disabled={(freeform
