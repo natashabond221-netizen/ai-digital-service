@@ -117,7 +117,7 @@ def register_sqlite_json_merge(engine) -> None:  # type: ignore[type-arg]
         connection.create_function("_json_merge", 2, _sqlite_json_merge)
 
 
-def впустить(client, session_factory):
+def впустить(client, session_factory, tariff: str = "host"):
     """Даёт тестовому клиенту сессию оплатившего человека.
 
     Ручки Studio закрыты: пускают либо сессия покупателя, либо общий код.
@@ -131,6 +131,7 @@ def впустить(client, session_factory):
     Args:
         client: TestClient.
         session_factory: фабрика сессий БД этого теста.
+        tariff: тариф оплатившего (по умолчанию пакет ведущего).
 
     Returns:
         Тот же client, уже с cookie.
@@ -140,7 +141,7 @@ def впустить(client, session_factory):
     db = session_factory()
     try:
         _, token = access.grant_access(
-            db, email="тест@studio.local", name="Тест", tariff="host",
+            db, email="тест@studio.local", name="Тест", tariff=tariff,
             consents={"oferta": True, "pd": True, "cross_border": True})
     finally:
         db.close()

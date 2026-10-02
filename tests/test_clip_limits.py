@@ -48,16 +48,16 @@ def _draft() -> str:
 
 
 def _post(client, did, code="letmein"):
-    return client.post(f"/clip/{did}/start",
+    return client.post(f"/clip/{did}/start?invite={code}",
                        files={"photos": ("h.jpg", _photo(), "image/jpeg")},
                        data={"contact": "@m", "contact_kind": "telegram",
-                             "consent": "true", "invite": code,
+                             "consent": "true",
                              "roles": json.dumps([{"role": "hero", "ord": 0}])})
 
 
 def test_wrong_invite_rejected(client):
     """Публичная кнопка без кода сожгла бы баланс."""
-    assert _post(client, _draft(), code="nope").status_code == 403
+    assert _post(client, _draft(), code="nope").status_code == 401
 
 
 def test_daily_limit_enforced(client, monkeypatch):

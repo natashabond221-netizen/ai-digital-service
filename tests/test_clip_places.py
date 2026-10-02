@@ -44,7 +44,12 @@ def client(monkeypatch, tmp_path):
     Base.metadata.create_all(engine)
     monkeypatch.setattr(sm, "SessionLocal",
                         sm.sessionmaker(bind=engine, expire_on_commit=False))
-    return TestClient(app)
+    # Вход по общему коду в каждом запросе: здесь проверяется сама ручка,
+    # а не допуск (его держат test_clip_access и test_subscriber_quotas).
+    monkeypatch.setenv("CLIP_INVITE_CODE", "letmein")
+    client = TestClient(app)
+    client.params = {"invite": "letmein"}
+    return client
 
 
 def _img() -> bytes:

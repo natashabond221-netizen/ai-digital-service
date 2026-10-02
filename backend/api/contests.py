@@ -82,6 +82,46 @@ def _check_rate(db: Session) -> None:
                             detail="лимит сборок на сегодня исчерпан")
 
 
+# Кому открыт раздел. Решение Михаила 02.10.2026: конкурсы входят только в
+# пакет для ведущих (и в доступ владельца). Покупатель песни, клипа или
+# связки получает 403 — никаких «попробовать».
+CONTEST_TARIFFS = ("host", "owner")
+
+
+def требуется_ведущий(
+        sub: Subscriber | None = Depends(требуется_доступ)) -> Subscriber | None:
+    """Зависимость FastAPI: пускает в конкурсы только тарифы ведущих.
+
+    Поверх `требуется_доступ`, а не вместо: сперва «кто ты» (401), затем
+    «что ты купил» (403). Зависимостью, а не проверкой в теле: отказ
+    обязан случиться до разбора тела запроса (прод 24.09.2026).
+
+    Вход по общему коду (`sub is None`) — свои и демо, пускается.
+
+    Пакет ведущего месячный: `требуется_доступ` проверяет только
+    `is_active`, поэтому истёкший срок сверяется здесь.
+
+    Args:
+        sub: подписчик из `требуется_доступ` или None (общий код).
+
+    Returns:
+        Тот же подписчик или None.
+
+    Raises:
+        HTTPException: тариф не ведущего или пакет истёк (403).
+    """
+    if sub is None:
+        return None
+    expires = sub.expires_at
+    if expires is not None and expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)  # SQLite отдаёт naive
+    if (sub.tariff not in CONTEST_TARIFFS
+            or (expires is not None and expires <= datetime.now(timezone.utc))):
+        raise HTTPException(status_code=403,
+                            detail="Конкурсы входят в пакет для ведущих")
+    return sub
+
+
 class GuestIn(BaseModel):
     """Карточка гостя: кого ведущий может позвать поимённо.
 
@@ -147,7 +187,7 @@ class ProgramOut(BaseModel):
 
 @router.post("", response_model=ProgramOut)
 async def create_program(body: BriefIn,
-                         sub: Subscriber | None = Depends(требуется_доступ),
+                         sub: Subscriber | None = Depends(требуется_ведущий),
                          db: Session = Depends(get_db)) -> ProgramOut:
     """Собирает блок конкурсов под конкретный вечер.
 
@@ -217,7 +257,7 @@ class AskOut(BaseModel):
 
 @router.post("/ask", response_model=AskOut)
 async def ask_advisor(body: AskIn,
-                      sub: Subscriber | None = Depends(требуется_доступ),
+                      sub: Subscriber | None = Depends(требуется_ведущий),
                       db: Session = Depends(get_db)) -> AskOut:
     """Отвечает на вопрос ведущего — с программой на руках или без неё.
 
@@ -286,7 +326,7 @@ def _свой_блок(db: Session, program_id: str,
 
 @router.get("/{program_id}", response_model=ProgramOut)
 def get_program(program_id: str,
-                sub: Subscriber | None = Depends(требуется_доступ),
+                sub: Subscriber | None = Depends(требуется_ведущий),
                 db: Session = Depends(get_db)) -> ProgramOut:
     """Отдаёт ранее собранный блок конкурсов.
 
@@ -310,7 +350,7 @@ def get_program(program_id: str,
 
 @router.get("/{program_id}/pdf")
 def get_program_pdf(program_id: str,
-                    sub: Subscriber | None = Depends(требуется_доступ),
+                    sub: Subscriber | None = Depends(требуется_ведущий),
                     db: Session = Depends(get_db)) -> Response:
     """Отдаёт печатный лист программы — ведущий ведёт праздник с бумаги.
 
@@ -375,7 +415,7 @@ class ToastsOut(BaseModel):
 
 @router.post("/{program_id}/toasts", response_model=ToastsOut)
 async def create_toasts(program_id: str, body: ToastsIn,
-                        sub: Subscriber | None = Depends(требуется_доступ),
+                        sub: Subscriber | None = Depends(требуется_ведущий),
                         db: Session = Depends(get_db)) -> ToastsOut:
     """Собирает блок поздравлений к тому же вечеру.
 

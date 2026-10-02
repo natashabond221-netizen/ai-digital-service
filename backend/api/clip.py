@@ -26,6 +26,8 @@ from backend.core.image_validation import (EXT_BY_FORMAT, PhotoRejected,
 from backend.db import session as _session_module
 from backend.db.models import ClipJob, ClipPhoto, SongDraft, Subscriber
 
+from backend.api.studio import требуется_доступ
+
 router = APIRouter(prefix="/clip", tags=["clip"])
 
 UPLOAD_DIR = cfg.MEDIA_DIR / "clip" / "upload"
@@ -41,38 +43,6 @@ DAILY_LIMIT = int(os.environ.get("CLIP_DAILY_LIMIT", "5"))
 # и слово: подпись правят в UI чаще, чем думают, а совпадения хватает по
 # любой из двух примет.
 FREEFORM_EVENT_MARKS = ("💜", "на душе")
-
-
-def _check_invite(invite: str, db: Session) -> Subscriber | None:
-    """Пускает по персональному коду подписчика либо по общему коду.
-
-    Два пути намеренно: персональные коды (таблица `subscribers`) несут
-    личную квоту, общий `CLIP_INVITE_CODE` остаётся для своих и демо —
-    у них квоты нет, их держит только глобальный суточный потолок.
-
-    Персональный код проверяется ПЕРВЫМ: иначе выданный подписчику код,
-    случайно совпавший с общим, молча потерял бы свою квоту.
-
-    Переменная окружения читается на каждый запрос, а не на импорте: иначе
-    смена кода потребует перезапуска сервиса.
-
-    Args:
-        invite: код, присланный формой.
-        db: сессия БД.
-
-    Returns:
-        Подписчик, если вошли по персональному коду; иначе None.
-
-    Raises:
-        HTTPException: код не подошёл ни под один путь (403).
-    """
-    sub = quotas.find_subscriber(db, invite)
-    if sub is not None:
-        return sub
-    expected = os.environ.get("CLIP_INVITE_CODE", "")
-    if expected and invite != expected:
-        raise HTTPException(status_code=403, detail="нужен код доступа")
-    return None
 
 
 def _check_quota(db: Session, sub: Subscriber | None) -> None:
@@ -376,7 +346,7 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
                      contact: str = Form(...),
                      contact_kind: str = Form(...),
                      consent: str = Form(...),
-                     invite: str = Form(""),
+                     sub: Subscriber | None = Depends(требуется_доступ),
                      db: Session = Depends(get_db)) -> dict:
     """Принимает фото участников и запускает фоновую сборку клипа.
 
@@ -397,28 +367,31 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
         contact: куда доставить ссылку.
         contact_kind: telegram или email.
         consent: "true" — пользователь подтвердил права на ВСЕ фото.
-        invite: код доступа (если задан CLIP_INVITE_CODE).
+        sub: оплативший из `требуется_доступ` или None — вход по общему
+            коду (`?invite=`), свои и демо, без личной квоты.
         db: сессия БД.
 
     Returns:
         {"job_id": str}.
 
     Raises:
-        HTTPException: 403 — неверный код; 429 — личная квота или
-            суточный лимит; 404 —
-            черновик не найден; 400 — нет согласия, негодный состав
-            участников или фото не прошло проверку.
+        HTTPException: 401 — не вошли; 429 — личная квота или
+            суточный лимит; 404 — черновик не найден или чужой; 400 — нет
+            согласия, негодный состав участников или фото не прошло
+            проверку.
     """
     # Порядок намеренный: сперва то, что защищает баланс, — отказ не должен
     # зависеть от валидности остальной формы. Личная квота идёт перед
     # глобальным потолком: подписчику важнее внятное «клипы кончились»,
     # чем «сервис занят».
-    sub = _check_invite(invite, db)
+    # Доступ — зависимостью в сигнатуре, до разбора формы: прод 02.10.2026
+    # анонимный запуск при пустом CLIP_INVITE_CODE проходил как «свой».
     _check_quota(db, sub)
     _check_rate(db)
     did = _uuid_or_404(draft_id, "Черновик не найден")
     draft = db.get(SongDraft, did)
-    if draft is None:
+    # Чужой черновик — тот же 404: 403 подтвердил бы, что такой есть.
+    if draft is None or (sub is not None and draft.subscriber_id != sub.id):
         raise HTTPException(status_code=404, detail="Черновик не найден")
     if consent.strip().lower() != "true":
         raise HTTPException(

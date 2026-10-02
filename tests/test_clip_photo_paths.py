@@ -38,8 +38,12 @@ def client(monkeypatch, tmp_path):
     Base.metadata.create_all(engine)
     Session_ = sm.sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(sm, "SessionLocal", Session_)
-    from tests.conftest import впустить
-    return впустить(TestClient(app), Session_)
+    # Вход по общему коду в каждом запросе: здесь проверяется сама ручка,
+    # а не допуск (его держат test_clip_access и test_subscriber_quotas).
+    monkeypatch.setenv("CLIP_INVITE_CODE", "letmein")
+    client = TestClient(app)
+    client.params = {"invite": "letmein"}
+    return client
 
 
 def _photo() -> bytes:

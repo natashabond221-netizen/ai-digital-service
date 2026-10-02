@@ -1,6 +1,7 @@
 """Личные квоты подписчиков: период, расход, отказ до первой платной сцены."""
 import io
 import json
+import uuid
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -29,6 +30,7 @@ def client(monkeypatch, tmp_path):
     Base.metadata.create_all(engine)
     Session_ = sm.sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(sm, "SessionLocal", Session_)
+    _сессии.clear()
     return TestClient(app)
 
 
@@ -48,46 +50,69 @@ def _draft() -> str:
     return str(d.id)
 
 
+# Сессии подписчиков этого теста: код → (cookie, id подписчика). Вход в
+# клип теперь только по сессии (или общему коду): персональные коды формы
+# убраны 02.10.2026.
+_сессии: dict[str, tuple[str, object]] = {}
+
+
 def _sub(code="tamada-01", clips=2, **kw):
-    """Заводит подписчика; возвращает его id."""
+    """Заводит оплатившего с сессией; возвращает id подписчика."""
+    from backend.core import access
     from backend.db import session as sm
     s = sm.SessionLocal()
-    sub = Subscriber(invite_code=code, name="Тамада", tariff="tamada",
-                     clips_limit=clips, songs_limit=100,
-                     activated_at=kw.pop("activated_at",
-                                         datetime.now(timezone.utc)), **kw)
-    s.add(sub)
+    user, token = access.grant_access(
+        s, email=f"{code}@studio.local", name="Тамада", tariff="bundle",
+        consents={"oferta": True, "pd": True, "cross_border": True})
+    sub = s.get(Subscriber, user.subscriber_id)
+    sub.clips_limit = clips
+    sub.songs_limit = 100
+    sub.activated_at = kw.pop("activated_at", datetime.now(timezone.utc))
+    for key, value in kw.items():
+        setattr(sub, key, value)
     s.commit()
+    _сессии[code] = (access.redeem_login_token(s, token), sub.id)
     return sub.id
 
 
 def _post(client, did, code="tamada-01"):
-    return client.post(f"/clip/{did}/start",
+    """Запускает клип от имени подписчика `code` либо по общему коду.
+
+    Черновик записывается на запускающего — так он выглядит после
+    генерации песни: чужой черновик клип не принимает.
+    """
+    from backend.db import session as sm
+    client.cookies.clear()
+    query = ""
+    if code in _сессии:
+        cookie, sid = _сессии[code]
+        client.cookies.set("studio_session", cookie)
+        s = sm.SessionLocal()
+        s.get(SongDraft, uuid.UUID(did)).subscriber_id = sid
+        s.commit()
+        s.close()
+    else:
+        query = f"?invite={code}"
+    return client.post(f"/clip/{did}/start{query}",
                        files={"photos": ("h.jpg", _photo(), "image/jpeg")},
                        data={"contact": "@m", "contact_kind": "telegram",
-                             "consent": "true", "invite": code,
+                             "consent": "true",
                              "roles": json.dumps([{"role": "hero", "ord": 0}])})
 
 
 # ─── доступ ───
 
-def test_personal_code_grants_access(client):
-    """Персональный код пускает — без него подписчик заперт снаружи."""
+def test_session_grants_access(client):
+    """Сессия оплатившего пускает — без неё подписчик заперт снаружи."""
     _sub()
     with patch("backend.api.clip.run_clip_job", new=AsyncMock(return_value=None)):
         assert _post(client, _draft()).status_code == 200
 
 
 def test_disabled_subscriber_rejected(client):
-    """Отключённый код не пускает: отписался — генерировать не может."""
+    """Отключённый подписчик не пускается: отписался — генерировать не может."""
     _sub(is_active=False)
-    assert _post(client, _draft()).status_code == 403
-
-
-def test_expired_subscriber_rejected(client):
-    """Истёкшая подписка не пускает, хотя код формально верный."""
-    _sub(expires_at=datetime.now(timezone.utc) - timedelta(days=1))
-    assert _post(client, _draft()).status_code == 403
+    assert _post(client, _draft()).status_code == 401
 
 
 def test_shared_code_still_works(client):

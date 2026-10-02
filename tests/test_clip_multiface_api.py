@@ -30,7 +30,12 @@ def client(monkeypatch, tmp_path):
     Base.metadata.create_all(engine)
     Session_ = sm.sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(sm, "SessionLocal", Session_)
-    return TestClient(app)
+    # Вход по общему коду в каждом запросе: здесь проверяется сама ручка,
+    # а не допуск (его держат test_clip_access и test_subscriber_quotas).
+    monkeypatch.setenv("CLIP_INVITE_CODE", "letmein")
+    client = TestClient(app)
+    client.params = {"invite": "letmein"}
+    return client
 
 
 def _img(fmt="JPEG") -> bytes:
@@ -283,20 +288,18 @@ def test_start_is_idempotent(client):
     assert sm.SessionLocal().query(ClipJob).count() == 1
 
 
-def test_invite_checked_before_form_is_parsed(client, monkeypatch):
+def test_invite_checked_before_form_is_parsed(client):
     """Инвайт и лимит проверяются ДО разбора формы — защита баланса.
 
     Отказ не должен зависеть от валидности остальной формы: иначе неверный
-    код с битым фото давал бы 400 вместо 403.
+    код с битым фото давал бы 400 вместо 401.
     """
-    monkeypatch.setenv("CLIP_INVITE_CODE", "secret")
     did = _draft_id()
-    r = client.post(f"/clip/{did}/start",
-                    files=_files(2, [b"MZ\x90\x00" * 50, b"nope"]),
-                    data={"contact": "@m", "contact_kind": "telegram",
-                          "consent": "true", "roles": "не json",
-                          "invite": "wrong"})
-    assert r.status_code == 403
+    r = TestClient(app).post(f"/clip/{did}/start?invite=wrong",
+                             files=_files(2, [b"MZ\x90\x00" * 50, b"nope"]),
+                             data={"contact": "@m", "contact_kind": "telegram",
+                                   "consent": "true", "roles": "не json"})
+    assert r.status_code == 401
 
 
 def test_together_role_accepted(client):
