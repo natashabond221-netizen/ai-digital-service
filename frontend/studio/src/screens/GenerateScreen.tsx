@@ -44,6 +44,7 @@ export default function GenerateScreen() {
             theme: data.theme, genre: data.genre,
             mood: data.mood, about: data.about, special: data.special,
             vocal_gender: data.vocalGender || null, vocal_timbre: data.vocalTimbre,
+            sound: data.sound,
             own_lyrics: true, lyrics: data.lyrics,
           });
           draftId = out.draft_id;
@@ -94,6 +95,7 @@ export default function GenerateScreen() {
   if (trackPath) return (
     <div className="space-y-4">
       <h2 className="font-display text-xl">{data.title || "Ваша песня готова"} 🎉</h2>
+      {trackPath2 && <p className="text-sm text-muted">Мы сделали два варианта — выберите любимый</p>}
       <div className="space-y-2">
         <p className="text-sm text-muted">Вариант 1</p>
         <audio controls src={studioApi.mediaUrl(trackPath)} className="w-full" />

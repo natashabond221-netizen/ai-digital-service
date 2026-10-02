@@ -46,6 +46,7 @@ test("два трека → два плеера", async () => {
   await waitFor(() => expect(screen.getByText(/Вариант 1/)).toBeInTheDocument());
   expect(screen.getByText(/Вариант 2/)).toBeInTheDocument();
   expect(container.querySelectorAll("audio").length).toBe(2);
+  expect(screen.getByText(/Мы сделали два варианта — выберите любимый/)).toBeInTheDocument();
 });
 
 test("с готовой песни кнопка ведёт на экран клипа", async () => {

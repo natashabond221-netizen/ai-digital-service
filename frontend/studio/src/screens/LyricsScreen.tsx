@@ -18,6 +18,7 @@ export default function LyricsScreen() {
         mood: data.mood, about: data.about, special: data.special,
         facts: data.facts.map((f) => f.trim()).filter(Boolean),
         vocal_gender: data.vocalGender || null, vocal_timbre: data.vocalTimbre,
+        sound: data.sound,
       });
       setField("draftId", out.draft_id);
       setField("lyrics", out.lyrics);

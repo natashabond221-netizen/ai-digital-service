@@ -24,10 +24,20 @@ test("выбор жанра пишет ключ, ввод темы сохран�
   expect((theme as HTMLTextAreaElement).value).toBe("счастья");
 });
 
-test("новый жанр Техно пишет id techno", () => {
+test("новый жанр «Душевная баллада» пишет id ballad, у плитки подсказка", () => {
   render(<SongWizardProvider><ThemeGenreScreen /><Probe /></SongWizardProvider>);
-  fireEvent.click(screen.getByText(/Техно/));
-  expect(screen.getByTestId("g").textContent).toBe("techno");
+  fireEvent.click(screen.getByText(/Душевная баллада/));
+  expect(screen.getByTestId("g").textContent).toBe("ballad");
+  expect(screen.getByText(/Маме, бабушке, на годовщину/)).toBeTruthy();
+});
+
+test("Техно и Хаус убраны с экрана, Транс и Клубная остались", () => {
+  render(<SongWizardProvider><ThemeGenreScreen /><Probe /></SongWizardProvider>);
+  expect(screen.queryByText(/Техно/)).toBeNull();
+  expect(screen.queryByText(/Хаус/)).toBeNull();
+  expect(screen.getByText(/Транс/)).toBeTruthy();
+  expect(screen.getByText(/Клубная/)).toBeTruthy();
+  for (const g of ["Тёплые", "Весёлые", "Молодёжные"]) expect(screen.getByText(g)).toBeTruthy();
 });
 
 test("выбор вокала: пол и тембр", () => {

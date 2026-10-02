@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
-import type { Hero, Guest, ClipPerson } from "@/api/studio";
+import type { Hero, Guest, ClipPerson, Sound } from "@/api/studio";
 
 export type ScreenId =
   | "event" | "mood" | "heroes" | "guests" | "feeling" | "theme" | "lyrics" | "generate";
@@ -11,13 +11,19 @@ export interface WizardData {
   theme: string; genre: string;
   vocalGender: "m" | "f" | "mixed" | "";
   vocalTimbre: "normal" | "deep" | "raspy" | "smooth";
+  sound: Sound;
   draftId?: string; lyrics?: string; title?: string;
 }
+
+export const DEFAULT_SOUND: Sound = {
+  tempo: "normal", bass: "normal", energy: "normal", festive: "none", instruments: [],
+};
 
 const INITIAL: WizardData = {
   eventId: "", event: "", heroes: [], guests: [], mood: "", about: "", special: "",
   facts: [""],
   theme: "", genre: "", vocalGender: "", vocalTimbre: "normal",
+  sound: DEFAULT_SOUND,
 };
 
 // Потолок лиц в клипе: герой + восемь гостей (CLIP_MAX_GUESTS на бэке).

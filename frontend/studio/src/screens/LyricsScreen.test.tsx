@@ -54,3 +54,16 @@ test("403 (пакет истёк) показывает текст сервера
   fireEvent.click(screen.getByText(/Написать за меня/));
   await waitFor(() => expect(screen.getByText(/Срок пакета истёк/)).toBeInTheDocument());
 });
+
+test("звучание уходит в payload createLyrics", async () => {
+  const spy = vi.spyOn(api, "createLyrics").mockResolvedValue({
+    draft_id: "d1", lyrics: "x", title: "T" });
+  render(<SongWizardProvider><ThemeGenreScreen /><LyricsScreen /></SongWizardProvider>);
+  fireEvent.click(screen.getByText(/Настроить звучание/));
+  fireEvent.click(screen.getByRole("button", { name: "Быстро" }));
+  fireEvent.click(screen.getByLabelText("Баян"));
+  fireEvent.click(screen.getByText(/Написать за меня/));
+  await waitFor(() => expect(spy).toHaveBeenCalled());
+  expect(spy.mock.calls[0][0].sound).toEqual({
+    tempo: "fast", bass: "normal", energy: "normal", festive: "none", instruments: ["accordion"] });
+});

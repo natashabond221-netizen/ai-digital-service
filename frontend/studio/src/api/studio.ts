@@ -18,6 +18,13 @@ export interface PhotoCard {
 }
 export interface Hero extends PhotoCard { name: string; surname?: string; bio?: string; traits?: string; habits?: string; phrase?: string; }
 export interface Guest extends PhotoCard { name: string; role?: string; wish?: string; audio_path?: string | null; transcript?: string | null; }
+/** Ручки «Звучание». «normal»/«none» — как раньше, тегов не добавляет. */
+export type Level = "soft" | "normal" | "strong";
+export type Instrument = "guitar" | "piano" | "strings" | "accordion" | "sax" | "brass";
+export interface Sound {
+  tempo: "slow" | "normal" | "fast"; bass: Level; energy: Level;
+  festive: "none" | "some" | "full"; instruments: Instrument[];
+}
 export interface LyricsPayload {
   event: string; heroes: Hero[]; guests: Guest[];
   theme: string; theme_audio_path?: string | null; genre: string;
@@ -25,6 +32,7 @@ export interface LyricsPayload {
   vocal_gender?: "m" | "f" | "mixed" | null;
   vocal_timbre?: "normal" | "deep" | "raspy" | "smooth";
   own_lyrics?: boolean; lyrics?: string;
+  sound?: Sound;
 }
 export interface Draft {
   draft_id: string; event: string; genre: string; theme: string | null;
