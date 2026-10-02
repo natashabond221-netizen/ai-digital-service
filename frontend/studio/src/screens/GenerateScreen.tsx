@@ -17,6 +17,9 @@ export default function GenerateScreen() {
   const { data, setField, reset, clipPeople } = useSongWizard();
   const [stage, setStage] = useState("queued");
   const [failed, setFailed] = useState(false);
+  // Отказ сервера ДО запуска (403 — пакет истёк, 429 — песни кончились):
+  // без него экран вечно показывал «В очереди…».
+  const [refused, setRefused] = useState<string | null>(null);
   const [trackPath, setTrackPath] = useState<string | null>(null);
   const [trackPath2, setTrackPath2] = useState<string | null>(null);
   // ?clip=1 — вход прямо из «Мои песни»: открыть форму клипа сразу, минуя
@@ -32,36 +35,46 @@ export default function GenerateScreen() {
     if (!data.draftId && !data.lyrics) return;
     started.current = true;
     void (async () => {
-      let draftId = data.draftId;
-      if (!draftId) {
-        // свой текст без клика «Написать за меня» — создаём draft без LLM.
-        const out = await studioApi.createLyrics({
-          event: data.event, heroes: data.heroes, guests: data.guests,
-          theme: data.theme, genre: data.genre,
-          mood: data.mood, about: data.about, special: data.special,
-          vocal_gender: data.vocalGender || null, vocal_timbre: data.vocalTimbre,
-          own_lyrics: true, lyrics: data.lyrics,
+      try {
+        let draftId = data.draftId;
+        if (!draftId) {
+          // свой текст без клика «Написать за меня» — создаём draft без LLM.
+          const out = await studioApi.createLyrics({
+            event: data.event, heroes: data.heroes, guests: data.guests,
+            theme: data.theme, genre: data.genre,
+            mood: data.mood, about: data.about, special: data.special,
+            vocal_gender: data.vocalGender || null, vocal_timbre: data.vocalTimbre,
+            own_lyrics: true, lyrics: data.lyrics,
+          });
+          draftId = out.draft_id;
+          setField("draftId", draftId);
+          setField("title", out.title);
+        }
+        await studioApi.generateTrack(draftId, data.lyrics);
+        closeRef.current = studioApi.streamEvents(draftId, async (e: SseEvent) => {
+          setStage(e.stage);
+          if (e.status === "done") {
+            const d = await studioApi.getDraft(draftId);
+            setTrackPath(d.track_path);
+            setTrackPath2(d.track_path_2 ?? null);
+            if (d.title) setField("title", d.title);   // актуальное имя из draft (в т.ч. deep-link)
+            rememberSong(draftId);                      // ID в историю браузера
+            closeRef.current?.();
+          } else if (e.status === "failed") { setFailed(true); closeRef.current?.(); }
         });
-        draftId = out.draft_id;
-        setField("draftId", draftId);
-        setField("title", out.title);
+      } catch (e) {
+        setRefused(e instanceof studioApi.ApiError ? e.message : "Не удалось запустить генерацию");
       }
-      await studioApi.generateTrack(draftId, data.lyrics);
-      closeRef.current = studioApi.streamEvents(draftId, async (e: SseEvent) => {
-        setStage(e.stage);
-        if (e.status === "done") {
-          const d = await studioApi.getDraft(draftId);
-          setTrackPath(d.track_path);
-          setTrackPath2(d.track_path_2 ?? null);
-          if (d.title) setField("title", d.title);   // актуальное имя из draft (в т.ч. deep-link)
-          rememberSong(draftId);                      // ID в историю браузера
-          closeRef.current?.();
-        } else if (e.status === "failed") { setFailed(true); closeRef.current?.(); }
-      });
     })();
     return () => closeRef.current?.();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.draftId, data.lyrics]);
+
+  if (refused) return (
+    <div className="text-center space-y-3">
+      <p className="text-red-300">{refused}</p>
+    </div>
+  );
 
   if (failed) return (
     <div className="text-center space-y-3">

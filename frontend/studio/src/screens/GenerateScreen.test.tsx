@@ -98,3 +98,13 @@ test("свой текст без draftId → createLyrics(own_lyrics) перед
   expect(createSpy.mock.calls[0][0].own_lyrics).toBe(true);
   expect(createSpy.mock.calls[0][0].lyrics).toBe("мой текст");
 });
+
+test("отказ запуска (403 — пакет истёк) показан, а не вечная очередь", async () => {
+  vi.spyOn(api, "generateTrack").mockRejectedValue(
+    new api.ApiError(403, "Срок пакета истёк — продлите его"));
+  const streamSpy = vi.spyOn(api, "streamEvents");
+  streamSpy.mockClear();   // шпион общий с прошлыми тестами файла
+  render(<SongWizardProvider><Seed><GenerateScreen /></Seed></SongWizardProvider>);
+  await waitFor(() => expect(screen.getByText(/Срок пакета истёк/)).toBeInTheDocument());
+  expect(streamSpy).not.toHaveBeenCalled();
+});

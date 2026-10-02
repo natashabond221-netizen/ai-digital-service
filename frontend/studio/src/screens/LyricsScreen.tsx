@@ -23,8 +23,11 @@ export default function LyricsScreen() {
       setField("lyrics", out.lyrics);
       setField("title", out.title);
     } catch (e) {
+      // 403 — пакет истёк: текст сервера говорит, что делать.
       setError(e instanceof studioApi.ApiError && e.status === 503
-        ? "LLM занят, попробуйте ещё раз" : "Не удалось сгенерировать текст");
+        ? "LLM занят, попробуйте ещё раз"
+        : e instanceof studioApi.ApiError && e.status === 403
+          ? e.message : "Не удалось сгенерировать текст");
     } finally { setLoading(false); }
   }, [data]);
 

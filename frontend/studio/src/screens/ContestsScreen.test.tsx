@@ -222,3 +222,13 @@ test("пустые строки гостей отбрасываются", async 
   await waitFor(() => expect(spy).toHaveBeenCalled());
   expect(spy.mock.calls[0][0].guests).toHaveLength(2);
 });
+
+test("403 (пакет истёк) показывает текст сервера", async () => {
+  vi.spyOn(api, "createProgram")
+    .mockRejectedValue(new ApiError(403, "Срок пакета истёк — продлите его"));
+  render(<ContestsScreen />);
+  fireEvent.click(screen.getByText(/Юбилей/));
+  fireEvent.click(screen.getByText(/Собрать программу/));
+  await waitFor(() =>
+    expect(screen.getByText(/Срок пакета истёк/)).toBeInTheDocument());
+});

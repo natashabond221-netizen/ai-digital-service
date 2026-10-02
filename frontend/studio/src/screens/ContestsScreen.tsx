@@ -83,6 +83,8 @@ export default function ContestsScreen() {
         setError("На сегодня лимит сборок исчерпан");
       else if (e instanceof ApiError && e.status === 401)
         setError("Нужен доступ: войдите по ссылке из письма или введите код");
+      // 403 — не тот тариф или пакет истёк: текст сервера говорит, что делать.
+      else if (e instanceof ApiError && e.status === 403) setError(e.message);
       else setError("Не удалось собрать программу");
     } finally { setLoading(false); }
   }, [event, venue, guestsCount, heroes, ages, facts, guests, taboo, count, invite]);

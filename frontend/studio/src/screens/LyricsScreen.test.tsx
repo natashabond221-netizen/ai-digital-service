@@ -46,3 +46,11 @@ test("факты уходят в payload createLyrics", async () => {
   await waitFor(() => expect(spy).toHaveBeenCalled());
   expect(spy.mock.calls[0][0].facts).toEqual(["собака Байкал"]);
 });
+
+test("403 (пакет истёк) показывает текст сервера", async () => {
+  vi.spyOn(api, "createLyrics").mockRejectedValue(
+    new api.ApiError(403, "Срок пакета истёк — продлите его"));
+  render(<SongWizardProvider><LyricsScreen /></SongWizardProvider>);
+  fireEvent.click(screen.getByText(/Написать за меня/));
+  await waitFor(() => expect(screen.getByText(/Срок пакета истёк/)).toBeInTheDocument());
+});
