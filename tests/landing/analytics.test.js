@@ -14,8 +14,9 @@ function boot(pixelId) {
   delete window._tmr;
   delete window.dataLayer;
   delete window.track;
-  // ID пикселя в коде пуст (выключен) — для проверки вписываем как Михаил.
-  var src = pixelId ? SRC.replace("var VK_PIXEL_ID = '';", "var VK_PIXEL_ID = '" + pixelId + "';") : SRC;
+  // Номер пикселя подменяем: тесты проверяют поведение и с выключенным
+  // пикселем (пустой номер), и с включённым — независимо от боевого.
+  var src = SRC.replace(/var VK_PIXEL_ID = '[^']*';/, "var VK_PIXEL_ID = '" + (pixelId || '') + "';");
   // Скрипт — IIFE на глобальном окне, как в браузере.
   new Function(src)();
 }
@@ -118,4 +119,8 @@ test('цель без суммы уходит в пиксель без value', (
   window.track('plan_song');
   const goal = window._tmr.find((e) => e.type === 'reachGoal');
   expect(goal).toEqual({ id: '3600000', type: 'reachGoal', goal: 'plan_song' });
+});
+
+test('боевой номер пикселя VK — 3798754', () => {
+  expect(SRC).toContain("var VK_PIXEL_ID = '3798754';");
 });
