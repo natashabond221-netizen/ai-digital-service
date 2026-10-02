@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from typing import Annotated, Literal
@@ -95,10 +95,15 @@ def _кто_платит(db: Session, session_cookie: str, invite: str) -> Subsc
                         detail="Войдите по ссылке из письма")
 
 
-def требуется_доступ(invite: str = "",
-                     studio_session: str = Cookie(default=""),
-                     db: Session = Depends(get_db)) -> Subscriber | None:
+def требуется_вход(invite: str = "",
+                   studio_session: str = Cookie(default=""),
+                   db: Session = Depends(get_db)) -> Subscriber | None:
     """Зависимость FastAPI: пускает вошедшего либо владельца общего кода.
+
+    Только «кто ты», без срока пакета — для ручек, которые ОТДАЮТ уже
+    купленное (песни, клипы, статус). Непродливший пакет ведущего
+    заплатил за сделанное раньше и вправе его видеть. Всё, что тратит,
+    идёт через `требуется_доступ`.
 
     Именно ЗАВИСИМОСТЬ, а не вызов внутри функции: FastAPI разбирает тело
     запроса до входа в обработчик, и проверка внутри тела срабатывала
@@ -117,6 +122,92 @@ def требуется_доступ(invite: str = "",
         HTTPException: не подошёл ни один путь (401).
     """
     return _кто_платит(db, studio_session, invite)
+
+
+def _проверить_срок(sub: Subscriber | None) -> None:
+    """Не пускает тратить по истёкшему пакету.
+
+    Единственное место правила срока. Его получают все платные ручки через
+    зависимость `требуется_доступ` (текст песни, голос, фото, портрет,
+    обложка, запуск клипа, конкурсы через `требуется_ведущий`) и
+    `generate_track` напрямую — после идемпотентности, как и квоту. До
+    02.10.2026 срок не проверялся нигде, кроме конкурсов: непродлённый
+    пакет ведущего бесконечно получал 8 песен и 8 клипов в месяц.
+
+    Срок заполнен только у пакета ведущего (`access.grant_access`, 31 день)
+    и у кодов, выданных `scripts/subscribers.py add --months`; разовые
+    покупки (song/bundle/clip) не истекают — `expires_at` у них пуст.
+
+    403, а не 401: человек опознан, его сессия жива, повторный вход по
+    ссылке ничего не изменит — не хватает оплаты, а не входа. Фронт на
+    401 зовёт «войдите по ссылке из письма», и это был бы ложный совет.
+
+    Args:
+        sub: подписчик или None (общий код).
+
+    Raises:
+        HTTPException: пакет истёк (403).
+    """
+    if sub is None or sub.expires_at is None:
+        return
+    expires = sub.expires_at
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)  # SQLite отдаёт naive
+    if expires <= datetime.now(timezone.utc):
+        logger.info("доступ: пакет {} истёк {}", sub.name or sub.id, expires)
+        raise HTTPException(
+            status_code=403,
+            detail="Срок пакета истёк — продлите его, чтобы создавать "
+                   "новые песни и клипы. Готовые остаются в «Моих песнях»")
+
+
+def требуется_доступ(
+        sub: Subscriber | None = Depends(требуется_вход)) -> Subscriber | None:
+    """Зависимость FastAPI для всего, что ТРАТИТ: вход плюс срок пакета.
+
+    Args:
+        sub: подписчик из `требуется_вход` или None (общий код).
+
+    Returns:
+        Тот же подписчик или None.
+
+    Raises:
+        HTTPException: пакет истёк (403).
+    """
+    _проверить_срок(sub)
+    return sub
+
+
+def свой_черновик(db: Session, draft_id: str,
+                  sub: Subscriber | None) -> SongDraft:
+    """Отдаёт черновик песни, если он виден этому входу; иначе 404.
+
+    Вход по общему коду (`sub is None`) видит всё — свои и демо. Подписчик
+    видит свой черновик и ещё ничей: после экрана текста владелец не
+    записан (квота песен считается по черновикам с владельцем, и запись
+    на шаге текста съела бы песню без трека) — его закрепляет генерация.
+    Чужой — 404, а не 403: существование не подтверждаем.
+
+    Args:
+        db: сессия БД.
+        draft_id: UUID черновика строкой.
+        sub: подписчик или None.
+
+    Returns:
+        Черновик.
+
+    Raises:
+        HTTPException: черновика нет, id битый или он чужой (404).
+    """
+    try:
+        did = uuid.UUID(draft_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Черновик не найден")
+    draft = db.get(SongDraft, did)
+    if draft is None or (sub is not None and draft.subscriber_id is not None
+                         and draft.subscriber_id != sub.id):
+        raise HTTPException(status_code=404, detail="Черновик не найден")
+    return draft
 
 
 def _проверить_квоту_песен(db: Session, sub: Subscriber | None) -> None:
@@ -266,7 +357,7 @@ class GenerateIn(BaseModel):
 @router.post("/song/{draft_id}/generate")
 async def generate_track(draft_id: str, body: GenerateIn,
                          bg: BackgroundTasks,
-                         sub: Subscriber | None = Depends(требуется_доступ),
+                         sub: Subscriber | None = Depends(требуется_вход),
                          db: Session = Depends(get_db)) -> dict:
     """Запускает фоновую Suno-генерацию трека, возвращает job_id.
 
@@ -281,16 +372,13 @@ async def generate_track(draft_id: str, body: GenerateIn,
         {"job_id": str}.
 
     Raises:
-        HTTPException: 404 — черновик не найден; 401 — не вошёл;
-            429 — квота песен исчерпана.
+        HTTPException: 404 — черновик не найден или чужой; 401 — не
+            вошёл; 403 — пакет истёк; 429 — квота песен исчерпана.
     """
-    try:
-        did = uuid.UUID(draft_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Черновик не найден")
-    draft = db.get(SongDraft, did)
-    if draft is None:
-        raise HTTPException(status_code=404, detail="Черновик не найден")
+    # Чужой черновик — 404: иначе трек списывался бы с ЧУЖОЙ квоты
+    # (songs_used считает по владельцу черновика), а текст перезаписывался.
+    draft = свой_черновик(db, draft_id, sub)
+    did = draft.id
     if body.lyrics is not None:
         draft.lyrics = body.lyrics
         if not draft.title:
@@ -304,8 +392,11 @@ async def generate_track(draft_id: str, body: GenerateIn,
     if existing is not None:
         return {"job_id": str(existing.id)}
 
-    # Квота проверяется ПОСЛЕ идемпотентности: повторное нажатие кнопки
-    # отдаёт прежний job и не должно съедать оплаченную песню.
+    # Срок и квота — ПОСЛЕ идемпотентности: повторное нажатие кнопки
+    # отдаёт прежний job и не должно съедать оплаченную песню, а ссылка
+    # /app/song/<id> на готовую песню тоже идёт через эту ручку — истёкший
+    # пакет не должен закрывать уже сделанное.
+    _проверить_срок(sub)
     _проверить_квоту_песен(db, sub)
     # Песня записывается на подписчика — иначе расход не с кого считать:
     # quotas.songs_used ищет черновики именно по subscriber_id.
@@ -320,7 +411,7 @@ async def generate_track(draft_id: str, body: GenerateIn,
 
 @router.get("/song/{draft_id}")
 async def get_draft(draft_id: str,
-                    sub: Subscriber | None = Depends(требуется_доступ),
+                    sub: Subscriber | None = Depends(требуется_вход),
                     db: Session = Depends(get_db)) -> dict:
     """Возвращает черновик песни (для дашборда клипа).
 
@@ -332,15 +423,10 @@ async def get_draft(draft_id: str,
         Словарь с полями черновика.
 
     Raises:
-        HTTPException: 404, если черновик не найден или draft_id невалиден.
+        HTTPException: 404, если черновик не найден, чужой или draft_id
+            невалиден (герои и гости в нём — ПДн).
     """
-    try:
-        did = uuid.UUID(draft_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Черновик не найден")
-    d = db.get(SongDraft, did)
-    if d is None:
-        raise HTTPException(status_code=404, detail="Черновик не найден")
+    d = свой_черновик(db, draft_id, sub)
     return {"draft_id": str(d.id), "event": d.event, "genre": d.genre,
             "theme": d.theme, "theme_audio_path": d.theme_audio_path,
             "heroes": d.heroes, "guests": d.guests, "title": d.title,
@@ -361,7 +447,7 @@ class SongCard(BaseModel):
 
 @router.get("/songs", response_model=list[SongCard])
 async def list_songs(ids: str = "",
-                     sub: Subscriber | None = Depends(требуется_доступ),
+                     sub: Subscriber | None = Depends(требуется_вход),
                      db: Session = Depends(get_db)) -> list[SongCard]:
     """История песен по списку ID (whitelist полей, без ПДн гостей).
 
@@ -386,9 +472,13 @@ async def list_songs(ids: str = "",
             continue
     if not valid:
         return []
-    rows = db.execute(
-        select(SongDraft).where(SongDraft.id.in_(valid))
-        .order_by(SongDraft.created_at.desc())).scalars().all()
+    q = select(SongDraft).where(SongDraft.id.in_(valid))
+    if sub is not None:
+        # Чужие черновики молча отбрасываются, как битые ID; ничьи (после
+        # экрана текста) — видны, см. `свой_черновик`.
+        q = q.where((SongDraft.subscriber_id == sub.id)
+                    | SongDraft.subscriber_id.is_(None))
+    rows = db.execute(q.order_by(SongDraft.created_at.desc())).scalars().all()
     return [SongCard(
         draft_id=str(d.id), title=d.title, event=d.event, genre=d.genre,
         created_at=d.created_at, track_path=d.track_path,
@@ -397,7 +487,7 @@ async def list_songs(ids: str = "",
 
 @router.get("/song/{draft_id}/events")
 async def song_events(draft_id: str,
-                      sub: Subscriber | None = Depends(требуется_доступ),
+                      sub: Subscriber | None = Depends(требуется_вход),
                       db: Session = Depends(get_db)):
     """SSE-прогресс генерации песни по стадиям до терминального статуса.
 
@@ -409,12 +499,10 @@ async def song_events(draft_id: str,
         StreamingResponse (text/event-stream) с {stage, status} по job'у.
 
     Raises:
-        HTTPException: 404, если draft_id невалиден.
+        HTTPException: 404, если черновика нет, он чужой или draft_id
+            невалиден — сразу, а не потоком «queued» на 10 минут.
     """
-    try:
-        did = uuid.UUID(draft_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Не найдено")
+    did = свой_черновик(db, draft_id, sub).id
 
     async def gen():
         for _ in range(600):   # ~максимум ожидания, шаг 1с
@@ -639,16 +727,11 @@ async def make_cover(draft_id: str, body: CoverIn,
         Путь к JPG, его фактические габариты и списанную цену.
 
     Raises:
-        HTTPException: 404 — черновика нет; 409 — песня ещё не готова;
-            502 — модель не ответила.
+        HTTPException: 404 — черновика нет или он чужой; 409 — песня ещё
+            не готова; 502 — модель не ответила.
     """
-    try:
-        did = uuid.UUID(draft_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Черновик не найден")
-    draft = db.get(SongDraft, did)
-    if draft is None:
-        raise HTTPException(status_code=404, detail="Черновик не найден")
+    draft = свой_черновик(db, draft_id, sub)
+    did = draft.id
     # Обложка делается к ГОТОВОЙ песне: заказывать её к черновику без
     # трека незачем, а деньги спишутся настоящие.
     if not draft.track_path:

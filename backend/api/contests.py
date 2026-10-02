@@ -98,8 +98,8 @@ def требуется_ведущий(
 
     Вход по общему коду (`sub is None`) — свои и демо, пускается.
 
-    Пакет ведущего месячный: `требуется_доступ` проверяет только
-    `is_active`, поэтому истёкший срок сверяется здесь.
+    Истёкший пакет сюда не доходит: срок проверяет `требуется_доступ`
+    (403 «Срок пакета истёк») — одно место для всех платных ручек.
 
     Args:
         sub: подписчик из `требуется_доступ` или None (общий код).
@@ -108,15 +108,11 @@ def требуется_ведущий(
         Тот же подписчик или None.
 
     Raises:
-        HTTPException: тариф не ведущего или пакет истёк (403).
+        HTTPException: тариф не ведущего (403).
     """
     if sub is None:
         return None
-    expires = sub.expires_at
-    if expires is not None and expires.tzinfo is None:
-        expires = expires.replace(tzinfo=timezone.utc)  # SQLite отдаёт naive
-    if (sub.tariff not in CONTEST_TARIFFS
-            or (expires is not None and expires <= datetime.now(timezone.utc))):
+    if sub.tariff not in CONTEST_TARIFFS:
         raise HTTPException(status_code=403,
                             detail="Конкурсы входят в пакет для ведущих")
     return sub

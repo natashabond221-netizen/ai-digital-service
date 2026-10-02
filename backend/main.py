@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -118,8 +118,40 @@ app.include_router(auth_router)
 # /media/factory/song/*.mp3. Сужение scope (узкий mount только под песни) сломало бы
 # track_path уже сгенерированных песен в БД → вынесено в бэклог отдельной задачей
 # (миграция track_path + переключение mediaUrl). См. спеку, раздел «Вне области».
+# Закрытые папки внутри /media (02.10.2026). Готовый клип лежит в
+# factory/clip/<job_id>.mp4, а job_id ездит в ссылке на бота — mount отдавал
+# видео мимо подписанной ссылки, без входа и бессрочно. Фото людей и голос
+# гостей — ПДн; Studio их по /media не берёт (превью — из браузера, клип и
+# портрет читают файл с диска). Клип выдаётся только `/clip/{id}/file`.
+MEDIA_CLOSED = ("factory/clip/", "factory/song_photo/", "factory/song_voice/")
+
+
+class _MediaFiles(StaticFiles):
+    """StaticFiles, отвечающий 404 на закрытые папки `MEDIA_CLOSED`."""
+
+    async def get_response(self, path: str, scope):  # type: ignore[override]
+        """Отказывает закрытым папкам, остальное — как StaticFiles.
+
+        Args:
+            path: путь внутри mount'а.
+            scope: ASGI scope запроса.
+
+        Returns:
+            Ответ StaticFiles.
+
+        Raises:
+            HTTPException: путь в закрытой папке (404).
+        """
+        # Регистр — против регистронезависимых ФС (macOS); путь Starlette
+        # уже нормализует (os.path.normpath), «./» и «//» не обходят.
+        norm = path.replace("\\", "/").lstrip("/").lower()
+        if any(norm.startswith(p) for p in MEDIA_CLOSED):
+            raise HTTPException(status_code=404)
+        return await super().get_response(path, scope)
+
+
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-app.mount("/media", StaticFiles(directory=str(MEDIA_DIR.parent)), name="media")
+app.mount("/media", _MediaFiles(directory=str(MEDIA_DIR.parent)), name="media")
 
 
 @app.get("/")

@@ -26,7 +26,7 @@ from backend.core.image_validation import (EXT_BY_FORMAT, PhotoRejected,
 from backend.db import session as _session_module
 from backend.db.models import ClipJob, ClipPhoto, SongDraft, Subscriber
 
-from backend.api.studio import требуется_доступ
+from backend.api.studio import требуется_вход, требуется_доступ
 
 router = APIRouter(prefix="/clip", tags=["clip"])
 
@@ -497,8 +497,41 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
     return {"job_id": job_id, "tg_deeplink": _tg_deeplink(job_id)}
 
 
+def _свой_клип(db: Session, job_id: str, sub: Subscriber | None) -> ClipJob:
+    """Отдаёт задачу клипа, если она видна этому входу; иначе 404.
+
+    Вход по общему коду (`sub is None`) видит всё. Подписчик — только
+    задачи, запущенные им (`subscriber_id` пишет `start_clip`). Чужая —
+    тот же 404, что и несуществующая: существование не подтверждаем.
+
+    Args:
+        db: сессия БД.
+        job_id: UUID задачи строкой.
+        sub: подписчик или None.
+
+    Returns:
+        Задача клипа.
+
+    Raises:
+        HTTPException: задачи нет, id битый или она чужая (404).
+    """
+    jid = _uuid_or_404(job_id, "Задача не найдена")
+    job = db.get(ClipJob, jid)
+    if job is None or (sub is not None and job.subscriber_id != sub.id):
+        raise HTTPException(status_code=404, detail="Задача не найдена")
+    return job
+
+
+# Что видит человек при сбое сборки. Сырой `error_msg` — текст исключения
+# провайдера: адреса API, коды, иногда куски запроса. Он остаётся в БД и
+# логе, наружу не уходит.
+CLIP_FAILED_TEXT = ("Не получилось собрать клип. Попробуйте ещё раз — "
+                    "если повторится, напишите нам")
+
+
 @router.get("/by-drafts")
 async def list_clips_by_drafts(ids: str = "",
+                               sub: Subscriber | None = Depends(требуется_вход),
                                db: Session = Depends(get_db)) -> list[dict]:
     """Готовые клипы по списку черновиков песен — для экрана «Мои клипы».
 
@@ -506,15 +539,17 @@ async def list_clips_by_drafts(ids: str = "",
     негде — история была только у песен. Ссылка на файл живёт 72 часа
     (`sign_clip_url`), после чего клип терялся навсегда.
 
-    Приватность как у `/studio/songs`: сервер НЕ отдаёт чужие клипы —
-    только те, чьи черновики пользователь принёс сам (ID хранятся у него в
-    браузере). Перебор чужих ID бесполезен: они UUID.
+    Приватность: только вошедшему и только его клипы (`subscriber_id`);
+    вход по общему коду видит все. До 02.10.2026 ручка отвечала без входа
+    любому, кто принёс id черновика, — а он ездит в ссылках /app/song/<id>.
+    Срок пакета не проверяется: купленное раньше остаётся видно.
 
     Маршрут объявлен ДО `/{job_id}`, иначе FastAPI примет «by-drafts» за
     идентификатор задачи и вернёт 404.
 
     Args:
         ids: CSV из UUID черновиков песен (максимум 50).
+        sub: подписчик из `требуется_вход` или None (общий код).
         db: сессия БД.
 
     Returns:
@@ -522,7 +557,7 @@ async def list_clips_by_drafts(ids: str = "",
         подписанная ссылка.
 
     Raises:
-        HTTPException: 400, если ID больше 50.
+        HTTPException: 401 — не вошли; 400, если ID больше 50.
     """
     raw = [x for x in ids.split(",") if x.strip()]
     if len(raw) > 50:
@@ -535,56 +570,71 @@ async def list_clips_by_drafts(ids: str = "",
             continue          # битый ID молча отбрасываем, как в /studio/songs
     if not valid:
         return []
-    rows = db.execute(
-        select(ClipJob)
-        .where(ClipJob.draft_id.in_(valid), ClipJob.status == "done")
-        .order_by(ClipJob.started_at.desc())).scalars().all()
+    q = select(ClipJob).where(ClipJob.draft_id.in_(valid),
+                              ClipJob.status == "done")
+    if sub is not None:
+        q = q.where(ClipJob.subscriber_id == sub.id)
+    rows = db.execute(q.order_by(ClipJob.started_at.desc())).scalars().all()
     return [{"job_id": str(j.id), "draft_id": str(j.draft_id),
              "finished_at": j.finished_at.isoformat() if j.finished_at else None,
              "url": clip_signing.sign_clip_url(str(j.id))} for j in rows]
 
 
 @router.get("/{job_id}")
-async def get_clip_status(job_id: str, db: Session = Depends(get_db)) -> dict:
+async def get_clip_status(job_id: str,
+                          sub: Subscriber | None = Depends(требуется_вход),
+                          db: Session = Depends(get_db)) -> dict:
     """Отдаёт статус сборки и подписанную ссылку на готовый клип.
 
     Args:
         job_id: UUID задачи.
+        sub: подписчик из `требуется_вход` или None (общий код).
         db: сессия БД.
 
     Returns:
-        Статус, стадию, прогресс по сценам; при готовности — ссылку.
+        Статус, стадию, прогресс по сценам; при сбое — человеческий текст
+        вместо сырой ошибки; при готовности — ссылку.
 
     Raises:
-        HTTPException: 404, если задача не найдена.
+        HTTPException: 401 — не вошли; 404 — задачи нет или она чужая.
     """
-    jid = _uuid_or_404(job_id, "Задача не найдена")
-    job = db.get(ClipJob, jid)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Задача не найдена")
+    job = _свой_клип(db, job_id, sub)
+    error = None
+    if job.status == "failed":
+        logger.info("клип {}: отдан статус сбоя, причина — {}",
+                    job.id, job.error_msg)
+        error = CLIP_FAILED_TEXT
     out = {"status": job.status, "stage": job.stage,
            "scenes_done": job.scenes_done, "scenes_total": job.scenes_total,
-           "error": job.error_msg}
+           "error": error}
     if job.status == "done":
         out["url"] = clip_signing.sign_clip_url(str(job.id))
     return out
 
 
 @router.get("/{job_id}/events")
-async def clip_events(job_id: str, db: Session = Depends(get_db)):
+async def clip_events(job_id: str,
+                      sub: Subscriber | None = Depends(требуется_вход),
+                      db: Session = Depends(get_db)):
     """SSE-прогресс сборки клипа до терминального статуса.
+
+    Задача проверяется ДО открытия потока: несуществующий или чужой id
+    получает 404 сразу, а не час кадров «queued» (держал соединение и
+    подтверждал, что ручка живая). Задачу `start_clip` создаёт до ответа,
+    поэтому у законного клиента она к этому моменту уже есть.
 
     Args:
         job_id: UUID задачи.
+        sub: подписчик из `требуется_вход` или None (общий код).
         db: сессия БД.
 
     Returns:
         StreamingResponse (text/event-stream).
 
     Raises:
-        HTTPException: 404, если job_id невалиден.
+        HTTPException: 401 — не вошли; 404 — задачи нет или она чужая.
     """
-    jid = _uuid_or_404(job_id, "Задача не найдена")
+    jid = _свой_клип(db, job_id, sub).id
 
     async def gen():
         for _ in range(3600):   # клип дольше песни: потолок ожидания выше
