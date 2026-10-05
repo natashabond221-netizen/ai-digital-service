@@ -138,3 +138,24 @@ def test_доступ_владельца_не_истекает_и_с_больш�
     assert sub.expires_at is None, "подписка владельца не истекает"
     assert sub.songs_limit >= 999 and sub.clips_limit >= 999
     assert sub.is_active
+
+
+def test_ссылка_гасится_атомарно_при_гонке(db):
+    """Два параллельных перехода: второй не получает сессию.
+
+    Гонка воспроизводится устаревшим чтением: сессия A уже держит строку
+    токена «не использован», а параллельный переход B успел её погасить.
+    Проверка «used_at пуст» в памяти A этого не видит — видит только
+    условный UPDATE … WHERE used_at IS NULL.
+    """
+    from sqlalchemy.orm import sessionmaker
+    _, token = access.grant_access(db, email="a@b.ru", name="А",
+                                   tariff="song", consents=CONSENTS)
+    other = sessionmaker(bind=db.get_bind(), expire_on_commit=False)()
+    # A прочитал строку до гонки (ссылка держит объект в карте сессии).
+    прочитано = other.query(LoginToken).one()
+    assert access.redeem_login_token(db, token) is not None  # B успел
+    assert access.redeem_login_token(other, token) is None, \
+        "по одной ссылке выданы две сессии"
+    assert db.query(UserSession).count() == 1
+    del прочитано

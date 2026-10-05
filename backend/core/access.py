@@ -20,7 +20,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from loguru import logger
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from backend.core import quotas
@@ -310,7 +310,19 @@ def redeem_login_token(db: DbSession, token: str) -> str | None:
         return None
 
     now = datetime.now(timezone.utc)
-    row.used_at = now
+    # Гасим условным UPDATE, а не присвоением: проверка `used_at` выше
+    # читала строку ДО параллельного перехода, и два одновременных клика
+    # по пересланной ссылке получали две сессии. Победитель — тот, чей
+    # UPDATE нашёл строку ещё непогашенной.
+    hit = db.execute(
+        update(LoginToken)
+        .where(LoginToken.id == row.id, LoginToken.used_at.is_(None))
+        .values(used_at=now)).rowcount
+    if hit != 1:
+        db.rollback()
+        logger.warning("вход: ссылку погасил параллельный переход, user={}",
+                       row.user_id)
+        return None
     raw = secrets.token_urlsafe(32)
     db.add(Session(token_hash=_hash(raw), user_id=row.user_id,
                    expires_at=now + SESSION_TTL))
