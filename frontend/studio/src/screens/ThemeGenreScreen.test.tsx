@@ -31,10 +31,12 @@ test("новый жанр «Душевная баллада» пишет id ball
   expect(screen.getByText(/Маме, бабушке, на годовщину/)).toBeTruthy();
 });
 
-test("Техно и Хаус убраны с экрана, Транс и Клубная остались", () => {
+test("клубные жанры для молодёжи на месте: Техно, Хаус, Транс, Клубная", () => {
   render(<SongWizardProvider><ThemeGenreScreen /><Probe /></SongWizardProvider>);
-  expect(screen.queryByText(/Техно/)).toBeNull();
-  expect(screen.queryByText(/Хаус/)).toBeNull();
+  fireEvent.click(screen.getByText(/Техно/));
+  expect(screen.getByTestId("g").textContent).toBe("techno");
+  fireEvent.click(screen.getByText(/Хаус/));
+  expect(screen.getByTestId("g").textContent).toBe("house");
   expect(screen.getByText(/Транс/)).toBeTruthy();
   expect(screen.getByText(/Клубная/)).toBeTruthy();
   for (const g of ["Тёплые", "Весёлые", "Молодёжные"]) expect(screen.getByText(g)).toBeTruthy();

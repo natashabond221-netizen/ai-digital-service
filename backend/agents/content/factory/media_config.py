@@ -299,8 +299,8 @@ GENRE_STYLES.update({
 })
 
 # Жанры по решению Михаила 02.10.2026: перекос в клубную электронику
-# уравновешен тёплыми и семейными. techno/house с экрана убраны, ключи
-# выше остаются — по ним звучат старые черновики.
+# уравновешен тёплыми и семейными. Клубные (techno, house, trance, club)
+# остаются на экране для молодёжи.
 GENRE_STYLES.update({
     "ballad":    "emotional pop ballad, piano, strings, slow, heartfelt, russian vocals",
     "estrada80": "80s soviet estrada, synth pop, retro, nostalgic, russian vocals",
