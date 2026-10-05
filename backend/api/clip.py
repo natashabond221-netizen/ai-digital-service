@@ -64,6 +64,9 @@ def _check_quota(db: Session, sub: Subscriber | None) -> None:
     """
     if sub is None:
         return
+    # Блокировка до подсчёта: держится до коммита после вставки задачи в
+    # start_clip, и второй параллельный запуск считает уже с ней.
+    sub = quotas.lock_subscriber(db, sub)
     used = quotas.clips_used(db, sub)
     if used >= sub.clips_limit:
         logger.info("квоты: {} исчерпал клипы {}/{}",
@@ -499,6 +502,10 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
                        did, existing.id)
         return {"job_id": str(existing.id), "tg_deeplink": _tg_deeplink(str(existing.id))}
 
+    # Задача вставлена — отпускаем блокировку подписчика из _check_quota.
+    # Явно, а не по закрытию сессии: зависимость может закрыться только
+    # после фоновой задачи, и подписчик стоял бы запертым весь клип.
+    db.commit()
     bg.add_task(run_clip_job, job_id, draft_id)
     return {"job_id": job_id, "tg_deeplink": _tg_deeplink(job_id)}
 

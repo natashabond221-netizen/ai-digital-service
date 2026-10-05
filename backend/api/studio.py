@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from typing import Annotated, Literal
@@ -19,7 +19,8 @@ from fastapi.responses import StreamingResponse
 from loguru import logger
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.agents.content.factory import media_config as cfg
@@ -47,6 +48,10 @@ SONG_PHOTO_DIR = cfg.MEDIA_DIR / "song_photo"
 # Обложки релизов. Рядом с треками под /media-mount: обложка не содержит ПДн
 # (лиц на ней нет по решению задания), и отдаётся она так же, как трек.
 COVER_DIR = cfg.MEDIA_DIR / "song_cover"
+# Сколько заявка на обложку считается живой. С запасом над ожиданием KIE
+# (cfg.REF_MAX_WAIT, 3 мин) и скачиванием: раньше этого срока вторая
+# обложка не покупается, позже — заявка считается брошенной (рестарт).
+COVER_CLAIM_TTL = timedelta(minutes=15)
 
 
 def get_db() -> Session:
@@ -224,6 +229,9 @@ def _проверить_квоту_песен(db: Session, sub: Subscriber | Non
     """
     if sub is None:
         return
+    # Блокировка до подсчёта: иначе два параллельных запуска при остатке 1
+    # проходят оба. Держится до коммита, записывающего расход.
+    sub = quotas.lock_subscriber(db, sub)
     used = quotas.songs_used(db, sub)
     if used >= sub.songs_limit:
         logger.info("квоты: {} исчерпал песни {}/{}",
@@ -389,10 +397,7 @@ async def generate_track(draft_id: str, body: GenerateIn,
             draft.title = fallback_title(body.lyrics) or draft.event
         db.commit()
     # Идемпотентность: живой/успешный job для draft — не платим за Suno второй раз.
-    existing = db.execute(
-        select(SongJob).where(SongJob.draft_id == did)
-        .where(SongJob.status.in_(("running", "done")))
-        .order_by(SongJob.started_at.desc())).scalars().first()
+    existing = _live_song_job(db, did)
     if existing is not None:
         return {"job_id": str(existing.id)}
 
@@ -401,16 +406,44 @@ async def generate_track(draft_id: str, body: GenerateIn,
     # /app/song/<id> на готовую песню тоже идёт через эту ручку — истёкший
     # пакет не должен закрывать уже сделанное.
     _проверить_срок(sub)
+    # Квота берёт блокировку подписчика; коммит ниже — запись расхода —
+    # её отпускает. Между ними коммитов быть не должно.
     _проверить_квоту_песен(db, sub)
     # Песня записывается на подписчика — иначе расход не с кого считать:
     # quotas.songs_used ищет черновики именно по subscriber_id.
     if sub is not None and draft.subscriber_id is None:
         draft.subscriber_id = sub.id
-        db.commit()
+    db.commit()
 
-    job_id = create_song_job(draft_id)
+    # Гонку одного черновика закрывает БД: уникальный индекс на живую
+    # задачу (`uq_song_jobs_live_draft`), как у клипа.
+    try:
+        job_id = create_song_job(draft_id)
+    except IntegrityError:
+        existing = _live_song_job(db, did)
+        if existing is None:
+            raise
+        logger.warning("песня: гонка запуска черновика {} — отдаём задачу {}",
+                       did, existing.id)
+        return {"job_id": str(existing.id)}
     bg.add_task(run_song_job, job_id, draft_id)
     return {"job_id": job_id}
+
+
+def _live_song_job(db: Session, did: uuid.UUID) -> SongJob | None:
+    """Отдаёт живую или успешную задачу песни черновика, если она есть.
+
+    Args:
+        db: сессия БД.
+        did: идентификатор черновика.
+
+    Returns:
+        Последнюю задачу в статусе running/done или None.
+    """
+    return db.execute(
+        select(SongJob).where(SongJob.draft_id == did)
+        .where(SongJob.status.in_(("running", "done")))
+        .order_by(SongJob.started_at.desc())).scalars().first()
 
 
 @router.get("/song/{draft_id}")
@@ -747,6 +780,22 @@ async def make_cover(draft_id: str, body: CoverIn,
         return CoverOut(cover_path=draft.cover_path, width=w, height=h,
                         cost_credits=0)
 
+    # Заявка вместо блокировки: генерация идёт минуты, держать транзакцию
+    # всё это время нельзя. Кто первым поставил время — тот и платит;
+    # второй параллельный заказ получает 409 и KIE не трогает.
+    now = datetime.now(timezone.utc)
+    claimed = db.execute(
+        update(SongDraft)
+        .where(SongDraft.id == did,
+               or_(SongDraft.cover_claimed_at.is_(None),
+                   SongDraft.cover_claimed_at
+                   < quotas._db_bound(db, now - COVER_CLAIM_TTL)))
+        .values(cover_claimed_at=now)).rowcount
+    db.commit()
+    if claimed != 1:
+        raise HTTPException(status_code=409,
+                            detail="Обложка уже рисуется — загляните через минуту")
+
     prompt = song_cover.build_cover_prompt(
         event=draft.event or "", mood=draft.mood or "",
         genre=draft.genre or "", theme=draft.theme or draft.about or "")
@@ -764,6 +813,11 @@ async def make_cover(draft_id: str, body: CoverIn,
             raw = resp.content
     except Exception as exc:  # noqa: BLE001 — сторонний сбой не роняет сервис
         logger.warning("обложка: генерация не удалась — {}", exc)
+        # Заявку снимаем: иначе повторить заказ можно было бы только
+        # через COVER_CLAIM_TTL.
+        db.execute(update(SongDraft).where(SongDraft.id == did)
+                   .values(cover_claimed_at=None))
+        db.commit()
         raise HTTPException(status_code=502,
                             detail="Обложка не нарисовалась — попробуйте ещё раз")
 

@@ -183,6 +183,34 @@ def _days_in_month(year: int, month: int) -> int:
     return calendar.monthrange(year, month)[1]
 
 
+def lock_subscriber(db: Session, sub: Subscriber) -> Subscriber:
+    """Блокирует строку подписчика до конца текущей транзакции.
+
+    Сериализует траты одного подписчика: без блокировки два параллельных
+    запуска при остатке 1 оба видели «потрачено 0» и оба проходили (аудит
+    02.10.2026). Блокировку держит транзакция сессии `db`, поэтому
+    вызывающий обязан НЕ коммитить её между подсчётом и записью расхода.
+
+    `FOR NO KEY UPDATE`, а не `FOR UPDATE`: задача клипа вставляется
+    другой сессией и ссылается на подписчика внешним ключом, а проверка
+    ключа берёт `KEY SHARE`, который с `FOR UPDATE` конфликтует, — запрос
+    ждал бы сам себя. Друг с другом `NO KEY UPDATE` конфликтуют, этого
+    достаточно. SQLite (тесты) блокировку молча опускает.
+
+    Args:
+        db: сессия БД запроса.
+        sub: подписчик.
+
+    Returns:
+        Тот же подписчик с перечитанными из БД полями (лимиты могли
+        измениться параллельной оплатой).
+    """
+    return db.execute(
+        select(Subscriber).where(Subscriber.id == sub.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)).scalar_one()
+
+
 def clips_used(db: Session, sub: Subscriber, *,
                now: datetime | None = None) -> int:
     """Считает клипы подписчика за текущий период.

@@ -939,6 +939,12 @@ class SongDraft(Base):
     # Обложка релиза для дистрибуции. В БД, а не только на диске: она стоит
     # кредитов, и человек, закрывший вкладку, иначе заказал бы вторую.
     cover_path: Mapped[str | None] = mapped_column(Text)
+    # Заявка на обложку: кто первым поставил время, тот и платит KIE. Два
+    # параллельных заказа без неё покупали обе (аудит 02.10.2026).
+    # Снимается при сбое модели; зависшая старше `COVER_CLAIM_TTL` в
+    # backend/api/studio.py считается брошенной.
+    cover_claimed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
     vocal_gender: Mapped[str | None] = mapped_column(String(8)) # m/f/mixed
     vocal_timbre: Mapped[str | None] = mapped_column(String(16))# normal/deep/raspy/smooth
     mood: Mapped[str | None] = mapped_column(Text)              # ветка «души»: настроение
@@ -977,6 +983,19 @@ class SongJob(Base):
         DateTime(timezone=True), nullable=True)
     error_msg: Mapped[str | None] = mapped_column(String(512))
     track_path: Mapped[str | None] = mapped_column(String(512))
+
+    __table_args__ = (
+        # Одна ЖИВАЯ задача на черновик — как `uq_clip_jobs_live_draft`:
+        # проверка «нет ли уже задачи» в generate_track гонку не держит,
+        # и два параллельных нажатия оплачивали Suno дважды.
+        Index(
+            "uq_song_jobs_live_draft",
+            "draft_id",
+            unique=True,
+            postgresql_where=text("status in ('running', 'done')"),
+            sqlite_where=text("status in ('running', 'done')"),
+        ),
+    )
 
 
 class ClipJob(Base):
