@@ -177,3 +177,19 @@ def test_cover_text_is_optional_and_verbatim(client, tmp_path, monkeypatch):
     from pathlib import Path
     assert (Path(plain.json()["cover_path"]).read_bytes()
             != Path(titled.json()["cover_path"]).read_bytes())
+
+
+def test_cover_без_ключа_kie_503_а_не_500(client, tmp_path, monkeypatch):
+    """Аудит 02.10.2026: os.environ["KIE_API_KEY"] без ключа давал 500."""
+    c, Session_ = client
+    did = _draft(Session_)
+    from backend.api import studio as st
+    monkeypatch.setattr(st, "COVER_DIR", tmp_path)
+    monkeypatch.delenv("KIE_API_KEY", raising=False)
+    r = c.post(f"/studio/song/{did}/cover", json={})
+    assert r.status_code == 503
+    s = Session_()
+    from backend.db.models import SongDraft
+    import uuid as _u
+    assert s.get(SongDraft, _u.UUID(did)).cover_claimed_at is None, \
+        "отказ без ключа не должен держать заявку"

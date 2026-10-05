@@ -172,9 +172,13 @@ async def history(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
     Returns:
         Список {"role": ..., "content": ...} в хронологическом порядке.
     """
+    try:
+        sid = uuid.UUID(session_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Сессия не найдена")
     rows = db.execute(
         select(ChatMessage)
-        .where(ChatMessage.session_id == uuid.UUID(session_id))
+        .where(ChatMessage.session_id == sid)
         .order_by(ChatMessage.created_at)
     ).scalars().all()
     return [{"role": r.role, "content": r.content} for r in rows]

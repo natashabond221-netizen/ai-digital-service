@@ -181,3 +181,9 @@ def test_history_returns_messages(client, monkeypatch):
     assert len(msgs) == 2  # user + assistant
     assert msgs[0]["role"] == "user"
     assert msgs[1]["role"] == "assistant"
+
+
+def test_history_битый_id_404_а_не_500(client):
+    """Аудит 02.10.2026: мусор вместо UUID ронял ручку в 500."""
+    resp = client.get("/chat/history/notauuid")
+    assert resp.status_code == 404

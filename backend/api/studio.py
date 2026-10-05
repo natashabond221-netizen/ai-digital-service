@@ -823,6 +823,12 @@ async def make_cover(draft_id: str, body: CoverIn,
         return CoverOut(cover_path=draft.cover_path, width=w, height=h,
                         cost_credits=0)
 
+    api_key = os.environ.get("KIE_API_KEY", "")
+    if not api_key:
+        logger.error("обложка: KIE_API_KEY не задан")
+        raise HTTPException(status_code=503,
+                            detail="Обложки временно недоступны — попробуйте позже")
+
     # Заявка вместо блокировки: генерация идёт минуты, держать транзакцию
     # всё это время нельзя. Кто первым поставил время — тот и платит;
     # второй параллельный заказ получает 409 и KIE не трогает.
@@ -843,7 +849,7 @@ async def make_cover(draft_id: str, body: CoverIn,
         event=draft.event or "", mood=draft.mood or "",
         genre=draft.genre or "", theme=draft.theme or draft.about or "")
     client = KieClient(base_url=cfg.KIE_BASE_URL,
-                       api_key=os.environ["KIE_API_KEY"])
+                       api_key=api_key)
     try:
         url, _ = await client.create_and_wait(
             model=song_cover.COVER_MODEL,
