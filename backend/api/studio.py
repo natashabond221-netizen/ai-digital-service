@@ -15,6 +15,7 @@ import httpx
 
 from fastapi import (APIRouter, BackgroundTasks, Cookie, Depends, File,
                      HTTPException, UploadFile)
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from loguru import logger
 from PIL import Image
@@ -30,7 +31,7 @@ from backend.agents.content.factory.photo_portrait import describe_person
 from backend.agents.content.factory.song_job import create_song_job, run_song_job
 from backend.agents.content.factory import song_cover
 from backend.agents.content.factory.stt_client import transcribe
-from backend.core import access, clip_signing, quotas
+from backend.core import access, clip_signing, quotas, usage
 from backend.core.image_validation import (EXT_BY_FORMAT, PhotoRejected,
                                            validate_photo)
 from backend.core.llm_router import LLMChainExhaustedError, router as default_router
@@ -246,6 +247,33 @@ def _проверить_квоту_песен(db: Session, sub: Subscriber | Non
         raise HTTPException(status_code=429, detail=detail)
 
 
+def потолок_llm(db: Session, kind: str, sub: Subscriber | None) -> None:
+    """Не пускает за суточный потолок вызовов LLM-ручки.
+
+    Подписчик считается сам по себе (`usage.DAILY_LIMITS[kind]`), вход по
+    общему коду — одним счётом на все ручки (`usage.SHARED_DAILY_LIMIT`):
+    код мог утечь, и личного счёта у него нет.
+
+    Args:
+        db: сессия БД.
+        kind: ключ ручки из `usage.DAILY_LIMITS`.
+        sub: подписчик или None (общий код).
+
+    Raises:
+        HTTPException: потолок на сегодня исчерпан (429).
+    """
+    if sub is None:
+        ok = usage.try_spend(db, kind, limit=usage.SHARED_DAILY_LIMIT,
+                             any_kind=True)
+    else:
+        ok = usage.try_spend(db, kind, limit=usage.DAILY_LIMITS[kind],
+                             subscriber=sub)
+    if not ok:
+        raise HTTPException(
+            status_code=429,
+            detail="На сегодня запросов достаточно — продолжим завтра")
+
+
 class PhotoCard(BaseModel):
     """Общее у карточек героя и гостя: фото и его судьба в клипе.
 
@@ -339,6 +367,7 @@ async def create_lyrics(body: LyricsIn,
         lyrics = body.lyrics
         title = fallback_title(lyrics) or None
     else:
+        потолок_llm(db, "lyrics", sub)
         payload = body.model_dump()
         try:
             out = await song_lyrics_node(payload, router=default_router)
@@ -559,6 +588,11 @@ async def song_events(draft_id: str,
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
+# Потолок размера голосовой записи. Пожелание гостя — минута-две; webm
+# Opus это ~1 МБ в минуту, 10 МБ — с большим запасом.
+STT_MAX_BYTES = int(os.environ.get("STUDIO_STT_MAX_BYTES", str(10 * 1024 * 1024)))
+
+
 class SttOut(BaseModel):
     audio_path: str
     transcript: str | None
@@ -602,17 +636,25 @@ async def stt(file: UploadFile = File(...),
     Returns:
         Путь к mp3 и распознанный текст (либо None).
     """
+    data = await file.read(STT_MAX_BYTES + 1)
+    if len(data) > STT_MAX_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Запись слишком длинная — уложитесь в пару минут")
+    потолок_llm(db, "stt", sub)
     media_dir = cfg.MEDIA_DIR / "song_voice"
     media_dir.mkdir(parents=True, exist_ok=True)
     suffix = Path(file.filename or "voice.webm").suffix or ".webm"
     src = media_dir / f"{uuid.uuid4()}{suffix}"
-    src.write_bytes(await file.read())
+    src.write_bytes(data)
+    # ffmpeg и whisper синхронные и долгие: в async-ручке они держали event
+    # loop воркера, и все его запросы стояли, пока идёт распознавание.
     try:
-        mp3 = _to_mp3(src)
+        mp3 = await run_in_threadpool(lambda: _to_mp3(src))
     except RuntimeError as e:
         logger.warning("stt конвертация упала: {}", e)
         return SttOut(audio_path="", transcript=None)
-    text = transcribe(str(mp3))
+    text = await run_in_threadpool(lambda: transcribe(str(mp3)))
     return SttOut(audio_path=str(mp3), transcript=text)
 
 
@@ -711,6 +753,7 @@ async def photo_portrait(body: PortraitIn,
         raise HTTPException(
             status_code=400,
             detail="Это фото сюда не подходит — загрузите его заново")
+    потолок_llm(db, "portrait", sub)
     return PortraitOut(bio=await describe_person(str(resolved),
                                                  router=default_router,
                                                  mood=body.mood))

@@ -19,7 +19,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Cookie, Depends, HTTPException
 from fastapi.responses import Response
 from loguru import logger
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -33,7 +33,7 @@ from backend.core.llm_router import (LLMChainExhaustedError,
 from backend.db import session as _session_module
 from backend.db.models import ContestProgramRow, Subscriber
 
-from backend.api.studio import требуется_доступ
+from backend.api.studio import потолок_llm, требуется_доступ
 
 router = APIRouter(prefix="/studio/contests", tags=["contests"])
 
@@ -223,6 +223,10 @@ async def create_program(body: BriefIn,
                       warnings=list(row.errors or []))
 
 
+# Суммарный потолок переписки с помощником (знаков).
+ASK_MAX_CHARS = 20000
+
+
 class Message(BaseModel):
     """Одна реплика переписки."""
 
@@ -243,6 +247,17 @@ class AskIn(BaseModel):
     # Программа, если она уже собрана: помощник увидит конкурсы и бриф и
     # сможет править конкретный номер. Пусто — общие вопросы ремесла.
     program_id: str = Field(default="", max_length=64)
+
+    @model_validator(mode="after")
+    def _total_size(self) -> "AskIn":
+        # 40 реплик по 4000 знаков — 160 тысяч знаков в один вызов LLM.
+        # Переписка у одного вечера короткая; потолок суммы — против
+        # раздутого запроса, который сжигает токены за раз.
+        total = sum(len(m.content) for m in self.messages)
+        if total > ASK_MAX_CHARS:
+            raise ValueError(f"переписка длиннее {ASK_MAX_CHARS} знаков — "
+                             f"начните новый разговор")
+        return self
 
 
 class AskOut(BaseModel):
@@ -278,6 +293,7 @@ async def ask_advisor(body: AskIn,
     if body.program_id:
         row = _свой_блок(db, body.program_id, sub)
         program, brief = row.program, row.brief
+    потолок_llm(db, "contest_ask", sub)
 
     try:
         reply = await ask_node([m.model_dump() for m in body.messages],

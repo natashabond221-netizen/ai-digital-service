@@ -911,6 +911,33 @@ class Subscriber(Base):
     note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
 
 
+class UsageEvent(Base):
+    """Один вызов LLM-ручки (или внешнего API) — для суточных потолков.
+
+    Счёт в БД, а не в памяти: воркеров uvicorn четыре, и словарь у каждого
+    свой, а после рестарта он пуст (аудит 02.10.2026). Строка крошечная;
+    потолки смотрят только последние сутки.
+    """
+
+    __tablename__ = "usage_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # Что вызвано: lyrics / portrait / stt / contest_ask / webhook_*.
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    # Кто. NULL — вход по общему коду или анонимный вебхук.
+    subscriber_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subscribers.id", ondelete="CASCADE"),
+        nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("ix_usage_events_kind_created", "kind", "created_at"),
+        Index("ix_usage_events_sub_created", "subscriber_id", "created_at"),
+    )
+
+
 class SongDraft(Base):
     """Черновик песни Studio — источник истины для дашборда клипа."""
 
