@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import time as _time
 from datetime import datetime, timezone
 from typing import Any
@@ -39,6 +40,7 @@ from sqlalchemy.orm import Session
 from backend.agents.briefer.runner import VALID_NICHE_TYPES, process_audit_async
 from backend.agents.pain_mapper.runner import map_pain
 from backend.api.leads import get_db
+from backend.core import usage
 from backend.core.settings import settings
 from backend.db.models import EmailEvent, InboundLead, InboundStatus, Lead, LeadStage
 from backend.services.cold_roi import compute_cold_roi
@@ -783,6 +785,31 @@ class ColdLeadOut(BaseModel):
     lead_inn: str | None = None
 
 
+# Общий суточный потолок ПЛАТНЫХ вызовов (DaData + LLM) из старых форм
+# витрины: ветка с ИНН в cold-lead и audit-site. Лимит по IP ниже — в
+# памяти каждого из 4 воркеров и до 02.10.2026 видел вместо клиента адрес
+# nginx, то есть не держал ничего. Счёт в БД (`usage_events`). За потолком
+# заявка не теряется — уходит в inbound, как без ИНН.
+WEBHOOK_PAID_DAILY_LIMIT = int(os.environ.get("WEBHOOK_PAID_DAILY_LIMIT", "50"))
+
+
+def _paid_ok(db: Session, where: str) -> bool:
+    """Записывает платный вызов вебхука, если суточный потолок не исчерпан.
+
+    Args:
+        db: сессия БД.
+        where: имя ручки для журнала.
+
+    Returns:
+        True — можно звать DaData/LLM; False — потолок, идём без них.
+    """
+    if usage.try_spend(db, "webhook_paid", limit=WEBHOOK_PAID_DAILY_LIMIT):
+        return True
+    logger.warning("{}: суточный потолок DaData/LLM ({}) — заявка в inbound",
+                   where, WEBHOOK_PAID_DAILY_LIMIT)
+    return False
+
+
 # In-memory rate-limiter по IP. Перезапуск процесса сбрасывает — приемлемо
 # для старта (защита от бот-флуда, не аудит). Состояние per-worker.
 _RATE_BUCKET: dict[str, list[float]] = {}
@@ -851,6 +878,8 @@ async def cold_lead_webhook(
 
     inn_raw = (data.get("inn") or "").strip()
     inn_valid = inn_raw.isdigit() and len(inn_raw) in (10, 12)
+    if inn_valid and not _paid_ok(db, "cold-lead"):
+        inn_valid = False
 
     logger.info(
         "cold-lead приём: email_domain={} has_inn={}",
@@ -1010,6 +1039,8 @@ async def audit_site_webhook(
     raw_answers = {k: v for k, v in data.items()
                    if k not in SERVICE and not k.startswith("utm_")}
     inn_valid = inn_raw.isdigit() and len(inn_raw) in (10, 12)
+    if inn_valid and not _paid_ok(db, "audit-site"):
+        inn_valid = False
 
     utm = {k: v for k, v in data.items() if k.startswith("utm_")}
     fallback = {"utm_source": data.get("utm_orig")} if data.get("utm_orig") else None

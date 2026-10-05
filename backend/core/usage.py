@@ -56,7 +56,8 @@ def try_spend(db: Session, kind: str, *, limit: int,
         kind: что вызывается.
         limit: потолок за сутки.
         subscriber: чей счёт; None — общий счёт строк без подписчика.
-        any_kind: считать все виды вместе (общий код), а не только `kind`.
+        any_kind: считать вместе все ручки Studio (`DAILY_LIMITS`, общий
+            код), а не только `kind`.
 
     Returns:
         True — вызов записан, можно звать; False — потолок исчерпан.
@@ -69,7 +70,11 @@ def try_spend(db: Session, kind: str, *, limit: int,
         q = q.where(UsageEvent.subscriber_id == subscriber.id)
     else:
         q = q.where(UsageEvent.subscriber_id.is_(None))
-    if not any_kind:
+    if any_kind:
+        # Только ручки Studio: строки вебхуков тоже без подписчика, но
+        # к общему коду отношения не имеют.
+        q = q.where(UsageEvent.kind.in_(tuple(DAILY_LIMITS)))
+    else:
         q = q.where(UsageEvent.kind == kind)
     used = db.execute(q).scalar_one()
     if used >= limit:

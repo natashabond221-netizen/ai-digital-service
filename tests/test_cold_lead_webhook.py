@@ -140,3 +140,49 @@ def test_dedup_same_email_updates_not_creates(client, db_factory):
     assert r2.json()["status"] == "duplicate"
     with db_factory() as s:
         assert len(s.scalars(select(InboundLead)).all()) == 1
+
+
+# ─── аудит 02.10.2026: общий суточный потолок DaData/LLM ───
+
+def test_за_суточным_потолком_инн_не_уходит_в_dadata_и_llm(client, db_factory, monkeypatch):
+    """Лимит по IP бесполезен (адрес nginx, счётчик в памяти воркера) —
+    платные вызовы ветки A держит общий потолок в БД. Заявка не теряется:
+    уходит в inbound, как без ИНН."""
+    import backend.api.webhooks as wh
+    monkeypatch.setattr(wh, "WEBHOOK_PAID_DAILY_LIMIT", 1)
+    async def _resolve(*a, **k): return ("assistant", "62.01")
+    async def _audit(*a, **k): return {"status": "accepted", "new_stage": "briefed"}
+    async def _none(*a, **k): return None
+    form = {"email": "ceo@firma.ru", "inn": "7700000000", "type": "assistant"}
+    with patch("backend.api.webhooks.resolve_niche_by_inn", side_effect=_resolve) as res, \
+         patch("backend.api.webhooks.process_audit_async", side_effect=_audit), \
+         patch("backend.api.webhooks.map_pain", side_effect=_none) as pain, \
+         patch("backend.api.webhooks._notify_branch_a", side_effect=_none):
+        first = client.post("/webhooks/cold-lead", data=form).json()
+        second = client.post("/webhooks/cold-lead",
+                             data={**form, "email": "b@firma.ru"}).json()
+    assert first["status"] == "accepted_branch_a"
+    assert second["status"] == "accepted_branch_b"
+    assert res.call_count == 1 and pain.call_count == 1
+    with db_factory() as s:
+        assert len(s.scalars(select(InboundLead)).all()) == 1
+
+
+def test_uvicorn_за_nginx_видит_настоящий_адрес_клиента():
+    """Dockerfile: proxy-headers с доверием к адресу nginx в докер-сети.
+
+    nginx дописывает адрес клиента в КОНЕЦ X-Forwarded-For
+    ($proxy_add_x_forwarded_for), начало строки подделывается клиентом —
+    поэтому '*' нельзя (uvicorn тогда берёт самый левый адрес)."""
+    import re
+    from pathlib import Path
+    from uvicorn.middleware.proxy_headers import _TrustedHosts
+    cmd = (Path(__file__).parents[1] / "Dockerfile").read_text()
+    m = re.search(r'"--forwarded-allow-ips=([^"]+)"', cmd)
+    assert m and "--proxy-headers" in cmd
+    assert m.group(1) != "*"
+    trusted = _TrustedHosts(m.group(1))
+    # Соединение приходит от шлюза докер-сети (docker-proxy).
+    assert "172.18.0.1" in trusted
+    assert trusted.get_trusted_client_address("6.6.6.6, 5.5.5.5")[0] \
+        == "5.5.5.5"

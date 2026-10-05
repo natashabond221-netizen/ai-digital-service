@@ -84,4 +84,11 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # а nginx уже делает то же самое с маскировкой для /webhooks/audit-tilda
 # (формат api_secret_safe). Поэтому дубль не нужен — отключаем, чтобы токен
 # не утекал в `docker logs ai-sdr-backend`. См. project_etap_f_findings.md.
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log", "--workers", "4"]
+# --proxy-headers --forwarded-allow-ips: адрес клиента из X-Forwarded-For.
+# Соединение от nginx приходит в контейнер через docker-proxy с адреса
+# шлюза докер-сети (172.16.0.0/12), а не с 127.0.0.1 — без доверия к нему
+# request.client.host у ВСЕХ запросов был адресом шлюза, и лимиты по IP
+# не держали ничего (аудит 02.10.2026). '*' ставить нельзя: тогда uvicorn
+# берёт самый левый адрес цепочки, а его подделывает клиент (nginx
+# дописывает настоящий адрес в конец, $proxy_add_x_forwarded_for).
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log", "--workers", "4", "--proxy-headers", "--forwarded-allow-ips=127.0.0.1,172.16.0.0/12"]
