@@ -21,7 +21,7 @@
     - JS на загрузке: парсит все 4 параметра, кладёт в hidden-поля,
       переключает видимый блок по type.
     - Submit: fetch POST на /webhooks/audit-tilda со всеми hidden-полями
-      + ответами анкеты. CORS уже настроен (regex *.tilda.ws/cc).
+      + ответами анкеты. CORS — по allowlist (CORS_ALLOWED_ORIGINS), regex *.tilda.* убран 02.10.2026.
 
   Backend-контракт:
     POST /webhooks/audit-tilda ожидает поля:

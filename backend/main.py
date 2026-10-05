@@ -78,14 +78,17 @@ async def _stop_telegram_polling() -> None:
     if task:
         task.cancel()
 
-# CORS: allowlist из Settings + regex для всех *.tilda.ws / *.tilda.cc
-# (Tilda публикует страницы на поддоменах вида project-xxx.tilda.ws).
+# CORS: только allowlist из Settings (CORS_ALLOWED_ORIGINS).
+# Regex *.tilda.(ws|cc) убран 02.10.2026: вместе с allow_credentials он
+# пускал ЛЮБУЮ страницу на tilda.ws (опубликовать её может кто угодно)
+# читать ответы API с cookie вошедшего в Studio. Наши Tilda-формы шлют
+# fetch без cookie, а их домены перечислены в allowlist явно; новую
+# страницу Tilda — дописать в CORS_ALLOWED_ORIGINS.
 # Никогда не выставлять "*" вместе с allow_credentials=True — браузер
 # молча проигнорирует и запросы будут падать без понятной причины.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allowed_origins,
-    allow_origin_regex=r"https://.*\.tilda\.(ws|cc)",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     # X-Tilda-Signature — header из ROI-калькулятора (MVP HMAC-метка).
