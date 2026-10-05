@@ -220,7 +220,7 @@ class Settings(BaseSettings):
     # только одному).
     telegram_polling_enabled: bool = False
     # Имя бота без @ — из него собирается deep link
-    # `t.me/<бот>?start=<job_id>`. Пусто — кнопка «Получить в Telegram» на
+    # `t.me/<бот>?start=<токен>`. Пусто — кнопка «Получить в Telegram» на
     # форме не показывается (доставка остаётся почтой и «Мои клипы»).
     telegram_bot_username: str | None = None
     # Канал для кнопки подписки под готовым клипом. Пусто — кнопки нет.

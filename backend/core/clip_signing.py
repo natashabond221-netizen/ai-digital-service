@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import secrets
 import time
 
 from backend.core.settings import settings
@@ -134,3 +135,30 @@ def verify_song_photo_sig(path: str, sig: str) -> bool:
         RuntimeError: секрет не задан (ошибка конфигурации, не доступа).
     """
     return hmac.compare_digest(_song_photo_mac(path), sig or "")
+
+
+def new_tg_token() -> tuple[str, str]:
+    """Выпускает токен deep link Telegram для доставки клипа.
+
+    До 02.10.2026 в deep link лежал сам job_id: кто его узнал, тот слал
+    боту `/start <job_id>`, перезаписывал чат доставки и получал ссылку
+    на чужой клип. Токен — отдельный и случайный, в БД лежит только хеш.
+
+    Returns:
+        Пара (сырой токен для ссылки, хеш для БД). Сырой — только из
+        символов, которые Telegram пускает в параметр start.
+    """
+    raw = secrets.token_urlsafe(24)
+    return raw, tg_token_hash(raw)
+
+
+def tg_token_hash(raw: str) -> str:
+    """Хеш токена deep link для хранения и поиска.
+
+    Args:
+        raw: сырой токен из `/start`.
+
+    Returns:
+        Шестнадцатеричный SHA-256.
+    """
+    return hashlib.sha256(raw.encode()).hexdigest()

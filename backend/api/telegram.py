@@ -1,10 +1,10 @@
-"""Приём входящих от Telegram: deep link `/start <job_id>` → доставка клипа.
+"""Приём входящих от Telegram: deep link `/start <токен>` → доставка клипа.
 
 Зачем. Прод 03.09.2026: клип собрался, 791 кр. списан, а ссылка ушла в
 служебный чат админа — заказчик не получил ничего. Адресовать сообщение по
 @username Telegram НЕ позволяет: нужен `chat_id`, и отдать его может только
-сам человек, написав боту первым. Deep link `t.me/<бот>?start=<job_id>`
-ровно это и делает — нажатие открывает бота и шлёт нам `/start <job_id>`,
+сам человек, написав боту первым. Deep link `t.me/<бот>?start=<токен>`
+ровно это и делает — нажатие открывает бота и шлёт нам `/start <токен>`,
 откуда мы и берём `chat_id`.
 
 Без aiogram намеренно: нужен один вебхук с одной командой, а фреймворк
@@ -58,32 +58,39 @@ def _check_secret(token: str | None) -> None:
         raise HTTPException(status_code=403, detail="чужой запрос")
 
 
-async def _deliver_by_deeplink(job_id: str, chat_id: int) -> str:
+async def _deliver_by_deeplink(token: str, chat_id: int) -> str:
     """Запоминает чат и отдаёт ссылку на клип, если он готов.
 
+    Задача ищется по хешу токена из deep link, а не по job_id (аудит
+    02.10.2026): id задачи светится в адресах Studio, и кто его знал —
+    перезаписывал чат доставки и получал ссылку на чужой клип. Уже
+    привязанный чат НЕ перезаписывается: другой чат с тем же токеном
+    (переслали ссылку) ни ссылки, ни доставки не получает.
+
     Args:
-        job_id: идентификатор задачи из deep link.
+        token: токен из deep link.
         chat_id: чат, из которого пришла команда.
 
     Returns:
         Текст ответа пользователю.
     """
-    import uuid
-    try:
-        jid = uuid.UUID(job_id)
-    except ValueError:
-        return "Не узнаю эту ссылку. Клип всегда лежит в разделе «Мои клипы»."
-
     with SessionLocal() as db:
-        job = db.execute(
-            select(ClipJob).where(ClipJob.id == jid)).scalars().first()
+        job = db.execute(select(ClipJob).where(
+            ClipJob.tg_token_hash == clip_signing.tg_token_hash(token))
+        ).scalars().first()
         if job is None:
-            return "Клип не найден. Загляните в «Мои клипы» в Студии."
-        # Чат запоминаем ВСЕГДА, даже если клип ещё в работе: досборка
+            return "Не узнаю эту ссылку. Клип всегда лежит в разделе «Мои клипы»."
+        if job.tg_chat_id and job.tg_chat_id != str(chat_id):
+            logger.warning("telegram: клип {} уже привязан к другому чату",
+                           job.id)
+            return ("Этот клип уже привязан к другому чату. Он всегда "
+                    "лежит в разделе «Мои клипы» в Студии.")
+        # Чат запоминаем, даже если клип ещё в работе: досборка
         # закончится позже, и доставка должна знать, куда писать.
         job.tg_chat_id = str(chat_id)
         db.commit()
         ready = job.status == "done"
+        job_id = str(job.id)
 
     if not ready:
         return ("Принято! Клип ещё собирается — пришлю ссылку сюда, "

@@ -1052,10 +1052,14 @@ class ClipJob(Base):
     contact: Mapped[str | None] = mapped_column(String(255))
     contact_kind: Mapped[str | None] = mapped_column(String(16))
     # Чат заказчика в Telegram. Заполняется, когда человек нажал deep link
-    # `t.me/<бот>?start=<job_id>` и бот получил его chat_id: адресовать
+    # `t.me/<бот>?start=<токен>` и бот получил его chat_id: адресовать
     # сообщение по @username Telegram не даёт, нужен именно chat_id, а
     # отдать его может только сам человек, написав боту первым.
     tg_chat_id: Mapped[str | None] = mapped_column(String(32))
+    # Хеш токена deep link (`clip_signing.new_tg_token`). С 02.10.2026 в
+    # ссылке лежит этот токен, а не job_id: id задачи виден в адресах
+    # Studio, и по нему чужой перехватывал доставку.
+    tg_token_hash: Mapped[str | None] = mapped_column(String(64), index=True)
     consent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True)
     # legacy: одно фото героя. Оставлено ради существующих записей прода;

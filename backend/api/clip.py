@@ -12,7 +12,7 @@ from fastapi import (APIRouter, BackgroundTasks, Depends, File, Form,
                      HTTPException, UploadFile)
 from fastapi.responses import FileResponse, StreamingResponse
 from loguru import logger
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -314,21 +314,32 @@ def _parse_photo_paths(raw: str) -> list[tuple[str, str, int, str | None]]:
     return out
 
 
-def _tg_deeplink(job_id: str) -> str | None:
+def _tg_deeplink(db: Session, job_id: str) -> str | None:
     """Ссылка «Получить клип в Telegram» или None, если бот не настроен.
 
-    Нажатие открывает бота и шлёт ему `/start <job_id>` — только так мы
+    Нажатие открывает бота и шлёт ему `/start <токен>` — только так мы
     узнаём chat_id заказчика: адресовать сообщение по @username Telegram
     не позволяет, а chat_id человек отдаёт, лишь написав боту первым.
 
+    В ссылке случайный токен, а не job_id (аудит 02.10.2026): id задачи
+    светится в адресах Studio. Каждый вызов выпускает новый токен и
+    затирает хеш прежнего — сырой токен нигде не хранится. Коммит —
+    за вызывающим.
+
     Args:
+        db: сессия БД.
         job_id: идентификатор задачи сборки.
 
     Returns:
-        URL вида `https://t.me/<бот>?start=<job_id>` либо None.
+        URL вида `https://t.me/<бот>?start=<токен>` либо None.
     """
     bot = settings.telegram_bot_username
-    return f"https://t.me/{bot.lstrip('@')}?start={job_id}" if bot else None
+    if not bot:
+        return None
+    raw, digest = clip_signing.new_tg_token()
+    db.execute(update(ClipJob).where(ClipJob.id == uuid.UUID(job_id))
+               .values(tg_token_hash=digest))
+    return f"https://t.me/{bot.lstrip('@')}?start={raw}"
 
 
 def _live_job(db: Session, did: uuid.UUID) -> ClipJob | None:
@@ -500,14 +511,17 @@ async def start_clip(draft_id: str, bg: BackgroundTasks,
             raise
         logger.warning("клип: гонка запуска черновика {} — отдаём задачу {}",
                        did, existing.id)
-        return {"job_id": str(existing.id), "tg_deeplink": _tg_deeplink(str(existing.id))}
+        link = _tg_deeplink(db, str(existing.id))
+        db.commit()
+        return {"job_id": str(existing.id), "tg_deeplink": link}
 
     # Задача вставлена — отпускаем блокировку подписчика из _check_quota.
     # Явно, а не по закрытию сессии: зависимость может закрыться только
     # после фоновой задачи, и подписчик стоял бы запертым весь клип.
+    link = _tg_deeplink(db, job_id)
     db.commit()
     bg.add_task(run_clip_job, job_id, draft_id)
-    return {"job_id": job_id, "tg_deeplink": _tg_deeplink(job_id)}
+    return {"job_id": job_id, "tg_deeplink": link}
 
 
 def _свой_клип(db: Session, job_id: str, sub: Subscriber | None) -> ClipJob:
