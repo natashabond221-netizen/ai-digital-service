@@ -536,6 +536,9 @@ SONG_PHOTO_DIR = MEDIA_DIR / "song_photo"
 # Фото, загруженные прямо в мастере клипа: тот же путь, что у
 # `backend.api.clip` (UPLOAD_DIR), по той же причине продублирован здесь.
 CLIP_UPLOAD_DIR = MEDIA_DIR / "clip" / "upload"
+# Голоса гостей с этапа песни: тот же путь, что у `backend.api.studio`
+# (ручка /studio/stt).
+SONG_VOICE_DIR = MEDIA_DIR / "song_voice"
 
 # 🔴 ОБЕЩАНИЕ ПОЛИТИКИ, а не настройка. Политика на проде
 # (frontend/landing/politika.html, раздел «Сколько мы храним данные»)
@@ -636,3 +639,70 @@ def sanate_song_photos(older_than_days: int = PHOTO_RETENTION_DAYS, *,
     """
     root = Path(photo_dir) if photo_dir is not None else SONG_PHOTO_DIR
     return _стереть_старые(root, older_than_days, "фото песни")
+
+
+def sanate_song_voices(older_than_days: int = PHOTO_RETENTION_DAYS, *,
+                       voice_dir: Path | None = None) -> int:
+    """Стирает голосовые записи гостей (пожелания из /studio/stt).
+
+    Голос — те же персональные данные, что фото, и тот же срок из
+    политики. До 02.10.2026 эту папку не убирал никто.
+
+    Args:
+        older_than_days: возраст в сутках; по умолчанию срок из политики.
+        voice_dir: папка с записями; None — общая SONG_VOICE_DIR.
+
+    Returns:
+        Число удалённых файлов.
+    """
+    root = Path(voice_dir) if voice_dir is not None else SONG_VOICE_DIR
+    return _стереть_старые(root, older_than_days, "голоса гостей")
+
+
+def sanate_clip_run_dirs(older_than_days: int = PHOTO_RETENTION_DAYS, *,
+                         clip_dir: Path | None = None) -> int:
+    """Стирает папки прогонов клипа старше срока — с копиями фото внутри.
+
+    Конвейер стирает копии фото сам (`_drop_photos`), но задача, не
+    пережившая рестарт, закрывается `sanate_stale_clip_jobs` без уборки —
+    и копии лиц с кэшем сцен оставались на диске навсегда.
+
+    Папкой прогона считается только подпапка с именем-UUID: `upload` и
+    всё прочее — чужое. Готовый клип `<job_id>.mp4` лежит рядом файлом и
+    не трогается. Возраст — по САМОМУ СТАРОМУ файлу внутри: прогон
+    длится минуты, и раз в папке есть файл старше срока, значит фото
+    оттуда тоже старше срока.
+
+    Args:
+        older_than_days: возраст в сутках; по умолчанию срок из политики.
+        clip_dir: папка клипов; None — общая CLIP_DIR.
+
+    Returns:
+        Число удалённых папок.
+    """
+    root = Path(clip_dir) if clip_dir is not None else CLIP_DIR
+    if not root.is_dir():
+        return 0
+    threshold = time.time() - older_than_days * 86400
+    removed = 0
+    for run in root.iterdir():
+        if not run.is_dir() or run.is_symlink():
+            continue
+        try:
+            _uuid.UUID(run.name)
+        except ValueError:
+            continue
+        try:
+            oldest = min([run.stat().st_mtime]
+                         + [f.stat().st_mtime for f in run.rglob("*")
+                            if f.is_file()])
+            if oldest >= threshold:
+                continue
+            shutil.rmtree(run)
+            removed += 1
+        except OSError as exc:
+            logger.warning("уборка прогонов клипа: {} не стёрта — {}", run, exc)
+    if removed:
+        logger.info("уборка прогонов клипа: стёрто {} папок старше {} сут.",
+                    removed, older_than_days)
+    return removed

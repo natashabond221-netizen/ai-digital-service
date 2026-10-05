@@ -1,4 +1,8 @@
-"""Ежедневная уборка фотографий: исполнение обещания политики.
+"""Ежедневная уборка фотографий и голосов: исполнение обещания политики.
+
+С 02.10.2026 заодно убираются голосовые записи гостей и папки прогонов
+клипа (копии фото, кэш сцен) — тот же срок 14 дней. Готовые клипы .mp4
+не трогаются.
 
 Политика на проде обещает удалить фотографии через 14 дней. Уборка на
 старте FastAPI этого не гарантирует: контейнер работает месяцами, и
@@ -21,8 +25,9 @@ import time
 from pathlib import Path
 
 from backend.agents.content.factory.clip_job import (
-    CLIP_UPLOAD_DIR, PHOTO_RETENTION_DAYS, SONG_PHOTO_DIR,
-    sanate_song_photos, sanate_uploaded_photos)
+    CLIP_UPLOAD_DIR, PHOTO_RETENTION_DAYS, SONG_PHOTO_DIR, SONG_VOICE_DIR,
+    sanate_clip_run_dirs, sanate_song_photos, sanate_song_voices,
+    sanate_uploaded_photos)
 
 
 def _сосчитать(root: Path, дней: int) -> int:
@@ -59,12 +64,17 @@ def main() -> int:
     if args.dry_run:
         песни = _сосчитать(SONG_PHOTO_DIR, PHOTO_RETENTION_DAYS)
         клипы = _сосчитать(CLIP_UPLOAD_DIR, PHOTO_RETENTION_DAYS)
-        print(f"[проба] к удалению: фото песни {песни}, фото клипа {клипы}")
+        голоса = _сосчитать(SONG_VOICE_DIR, PHOTO_RETENTION_DAYS)
+        print(f"[проба] к удалению: фото песни {песни}, фото клипа {клипы}, "
+              f"голоса гостей {голоса}")
         return 0
 
     песни = sanate_song_photos()
     клипы = sanate_uploaded_photos()
-    print(f"Удалено: фото песни {песни}, фото клипа {клипы}")
+    голоса = sanate_song_voices()
+    прогоны = sanate_clip_run_dirs()
+    print(f"Удалено: фото песни {песни}, фото клипа {клипы}, "
+          f"голоса гостей {голоса}, папки прогонов клипа {прогоны}")
     return 0
 
 
