@@ -45,6 +45,11 @@ TARIFFS: dict[str, dict[str, int]] = {
     "clip": {"songs": 0, "clips": 1},
     # 7 900 ₽/мес — пакет ведущего: восемь праздников в месяц.
     "host": {"songs": 8, "clips": 8},
+    # Бесплатная песня с лендинга (решение Михаила 06.10.2026): одна
+    # песня с голосовой меткой, клипа нет — клип стоит нам ~306 ₽, его
+    # бесплатно не раздаём. Оплата той же почтой переводит в song
+    # (правило «разовая поверх разовой» ниже): чистая версия + ещё одна.
+    "free": {"songs": 1, "clips": 0},
     # Доступ владельца: не продаётся, выдаётся руками через
     # scripts/grant_access. Нужен, чтобы Михаил мог пользоваться
     # студией и показывать её — общий код (CLIP_INVITE_CODE) фронт
@@ -55,6 +60,18 @@ TARIFFS: dict[str, dict[str, int]] = {
     # Настоящий безлимит скрыл бы это от нас самих.
     "owner": {"songs": 9999, "clips": 9999},
 }
+
+
+def is_free(sub: Subscriber | None) -> bool:
+    """Бесплатный ли доступ: песня такому слышна только с голосовой меткой.
+
+    Args:
+        sub: подписчик; None — вход по общему коду (свои и демо).
+
+    Returns:
+        True только для тарифа free.
+    """
+    return sub is not None and sub.tariff == "free"
 
 
 def _hash(token: str) -> str:
@@ -164,11 +181,28 @@ def grant_access(
 
     _apply_tariff(db, user, tariff=tariff, limits=limits, now=now)
 
-    raw = secrets.token_urlsafe(32)
-    db.add(LoginToken(token_hash=_hash(raw), user_id=user.id,
-                      expires_at=now + LOGIN_TOKEN_TTL))
+    raw = issue_login_token(db, user)
     db.commit()
     return user, raw
+
+
+def issue_login_token(db: DbSession, user: User) -> str:
+    """Заводит новую одноразовую ссылку входа; коммит — за вызывающим.
+
+    Нужна и без оплаты: человек с бесплатной песней, потерявший письмо,
+    просит ссылку заново той же формой лендинга.
+
+    Args:
+        db: сессия БД.
+        user: кому ссылка.
+
+    Returns:
+        Сырой токен — в базе лежит только его хеш.
+    """
+    raw = secrets.token_urlsafe(32)
+    db.add(LoginToken(token_hash=_hash(raw), user_id=user.id,
+                      expires_at=datetime.now(timezone.utc) + LOGIN_TOKEN_TTL))
+    return raw
 
 
 def _apply_tariff(db: DbSession, user: User, *, tariff: str,

@@ -16,7 +16,7 @@ import httpx
 from fastapi import (APIRouter, BackgroundTasks, Cookie, Depends, File,
                      HTTPException, UploadFile)
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from loguru import logger
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
@@ -29,6 +29,7 @@ from backend.agents.content.factory.song_agent import (
     fallback_title, song_lyrics_node)
 from backend.agents.content.factory.photo_portrait import describe_person
 from backend.agents.content.factory.song_job import create_song_job, run_song_job
+from backend.agents.content.factory.song_watermark import ensure_watermarked
 from backend.agents.content.factory import song_cover
 from backend.agents.content.factory.stt_client import transcribe
 from backend.core import access, clip_signing, quotas, usage
@@ -487,6 +488,49 @@ def _live_song_job(db: Session, did: uuid.UUID) -> SongJob | None:
         select(SongJob).where(SongJob.draft_id == did)
         .where(SongJob.status.in_(("running", "done")))
         .order_by(SongJob.started_at.desc())).scalars().first()
+
+
+@router.get("/song/{draft_id}/audio")
+async def get_audio(draft_id: str, variant: int = 1, download: int = 0,
+                    sub: Subscriber | None = Depends(требуется_вход),
+                    db: Session = Depends(get_db)) -> FileResponse:
+    """Отдаёт песню: бесплатному — копию с меткой, оплатившему — чистую.
+
+    Единственная дверь к звуку песни (06.10.2026): папка с чистыми
+    файлами закрыта в /media, иначе бесплатную песню забирали бы без
+    метки по прямой ссылке. Права проверяются на КАЖДОМ запросе, поэтому
+    после оплаты та же ссылка сама начинает отдавать чистую версию.
+
+    Args:
+        draft_id: UUID черновика песни.
+        variant: 1 или 2 — у Suno два варианта трека.
+        download: 1 — отдать файлом на скачивание.
+        sub: подписчик или None (общий код).
+        db: сессия БД.
+
+    Returns:
+        mp3.
+
+    Raises:
+        HTTPException: 404 — трека нет; 402 — скачивание без оплаты;
+            503 — метку наложить не удалось (чистый файл не отдаём).
+    """
+    d = свой_черновик(db, draft_id, sub)
+    path = d.track_path_2 if variant == 2 else d.track_path
+    if not path or not Path(path).exists():
+        raise HTTPException(status_code=404, detail="Трека нет")
+    if access.is_free(sub):
+        if download:
+            raise HTTPException(status_code=402, detail=(
+                "Скачать песню без голосовой метки можно после оплаты"))
+        try:
+            path = await run_in_threadpool(ensure_watermarked, path)
+        except RuntimeError:
+            raise HTTPException(status_code=503, detail=(
+                "Песня готовится к прослушиванию — обновите страницу "
+                "через минуту"))
+    name = f"{(d.title or 'Песня').strip()}.mp3" if download else None
+    return FileResponse(path, media_type="audio/mpeg", filename=name)
 
 
 @router.get("/song/{draft_id}")

@@ -27,6 +27,12 @@ TARIFF_WORDS: dict[str, str] = {
 }
 
 SUBJECT = "Ваша студия открыта — можно делать песню"
+# Бесплатная песня с лендинга и повторная ссылка — без слов об оплате:
+# человек ничего не платил, и «оплата прошла» его бы только напугала.
+SUBJECTS: dict[str, str] = {
+    "free": "Ваша бесплатная песня — вход в студию",
+    "login": "Вход в студию Studio Digital",
+}
 
 
 def build_body(*, name: str, link: str, tariff: str) -> str:
@@ -46,9 +52,18 @@ def build_body(*, name: str, link: str, tariff: str) -> str:
     """
     greeting = f"{name}, здравствуйте." if name.strip() else "Здравствуйте."
     what = TARIFF_WORDS.get(tariff, "доступ в студию")
+    if tariff == "free":
+        lead = ("Одна песня — бесплатно. Расскажите о человеке, и студия "
+                "напишет и споёт песню про него. Слушать её можно целиком "
+                "сразу, а скачать без голосовой метки — после оплаты. "
+                "Вот вход:")
+    elif tariff == "login":
+        lead = "Вы просили ссылку для входа в студию. Вот она:"
+    else:
+        lead = f"Оплата прошла, вы купили {what}. Студия открыта — вот вход:"
     return (
         f"{greeting}\n\n"
-        f"Оплата прошла, вы купили {what}. Студия открыта — вот вход:\n\n"
+        f"{lead}\n\n"
         f"{link}\n\n"
         "Ссылка одноразовая и работает семь дней. После перехода студия "
         "останется открытой в этом браузере, повторно входить не нужно.\n\n"
@@ -98,7 +113,8 @@ async def send_access_email(*, email: str, name: str, link: str,
     body = build_body(name=name, link=link, tariff=tariff)
     try:
         result = await channel.send(
-            ChannelRecipient(email=email, name=name), SUBJECT, body)
+            ChannelRecipient(email=email, name=name),
+            SUBJECTS.get(tariff, SUBJECT), body)
     except Exception as e:  # noqa: BLE001 — сбой почты не должен ронять оплату
         logger.error("доступ: письмо на {} не ушло: {}: {}",
                      email, type(e).__name__, e)

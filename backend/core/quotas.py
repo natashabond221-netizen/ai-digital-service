@@ -26,7 +26,9 @@ from backend.db.models import ClipJob, SongDraft, Subscriber
 # прибавляет каждую покупку), расход считается с первой активации. Всё
 # остальное — пакет ведущего, доступ владельца и старые коды из
 # scripts/subscribers.py — помесячное, как было.
-ONE_OFF_TARIFFS = frozenset({"song", "bundle", "clip"})
+# free — бесплатная песня с лендинга: тоже разовая, иначе оплата поверх
+# неё пошла бы по ветке «новый цикл» и съела бы бесплатную песню.
+ONE_OFF_TARIFFS = frozenset({"song", "bundle", "clip", "free"})
 
 
 def is_one_off(sub: Subscriber) -> bool:

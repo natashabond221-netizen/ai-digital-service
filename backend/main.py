@@ -126,7 +126,10 @@ app.include_router(auth_router)
 # видео мимо подписанной ссылки, без входа и бессрочно. Фото людей и голос
 # гостей — ПДн; Studio их по /media не берёт (превью — из браузера, клип и
 # портрет читают файл с диска). Клип выдаётся только `/clip/{id}/file`.
-MEDIA_CLOSED = ("factory/clip/", "factory/song_photo/", "factory/song_voice/")
+# Песни закрыты 06.10.2026 вместе с бесплатной песней: чистый файл —
+# товар, отдаётся только `/studio/song/{id}/audio` с проверкой оплаты.
+MEDIA_CLOSED = ("factory/clip/", "factory/song_photo/", "factory/song_voice/",
+                "factory/song/", "factory/song_wm/")
 
 
 class _MediaFiles(StaticFiles):

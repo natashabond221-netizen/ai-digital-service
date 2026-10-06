@@ -345,14 +345,21 @@ def test_media_не_отдаёт_клипы_фото_и_голос(sub):
         f.unlink()
 
 
-def test_media_отдаёт_трек_песни():
-    """Трек и обложка играют в Studio через /media — их не трогаем."""
+def test_media_не_отдаёт_трек_но_отдаёт_обложку():
+    """Трек закрыт с 06.10.2026 — чистый файл товар бесплатной песни,
+    играет через `/studio/song/{id}/audio`. Обложка по-прежнему открыта."""
     from backend.agents.content.factory import media_config as cfg
-    d = cfg.MEDIA_DIR / "song"
-    d.mkdir(parents=True, exist_ok=True)
-    f = d / f"probe-{uuid.uuid4().hex}.mp3"
-    f.write_bytes(b"x")
+    files = []
+    for sub, code in (("song", 404), ("song_cover", 200)):
+        d = cfg.MEDIA_DIR / sub
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"probe-{uuid.uuid4().hex}.mp3"
+        f.write_bytes(b"x")
+        files.append((f, sub, code))
     try:
-        assert TestClient(app).get(f"/media/factory/song/{f.name}").status_code == 200
+        for f, sub, code in files:
+            r = TestClient(app).get(f"/media/factory/{sub}/{f.name}")
+            assert r.status_code == code, sub
     finally:
-        f.unlink()
+        for f, _, _ in files:
+            f.unlink()
