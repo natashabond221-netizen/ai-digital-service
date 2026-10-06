@@ -27,9 +27,31 @@ export default function GenerateScreen() {
   const [showClip, setShowClip] = useState(
     () => new URLSearchParams(window.location.search).get("clip") === "1");
   // Бесплатная песня слышна с меткой; скачать без неё — через оплату.
+  // Почта у бесплатного появляется позже — перед оплатой (решение 06.10).
   const [tariff, setTariff] = useState("");
-  useEffect(() => { void studioApi.getTariff().then(setTariff); }, []);
+  const [email, setEmail] = useState("");
+  const [typed, setTyped] = useState("");
+  const [mailNote, setMailNote] = useState<string | null>(null);
+  useEffect(() => {
+    void studioApi.getMe().then((me) => { setTariff(me.tariff); setEmail(me.email); });
+  }, []);
   const free = tariff === "free";
+
+  async function saveEmail() {
+    setMailNote(null);
+    try {
+      const status = await studioApi.attachEmail(typed.trim());
+      if (status === "sent_link") {
+        // Почта уже чья-то: вход только по письму, песня переехала туда.
+        setMailNote("Эта почта уже у нас. Мы отправили на неё ссылку — "
+          + "откройте её, песня будет в том кабинете.");
+        return;
+      }
+      setEmail(typed.trim().toLowerCase());
+    } catch (e) {
+      setMailNote(e instanceof studioApi.ApiError ? e.message : "Не удалось сохранить почту");
+    }
+  }
   const started = useRef(false);
   const closeRef = useRef<null | (() => void)>(null);
 
@@ -119,16 +141,23 @@ export default function GenerateScreen() {
           {!free && <a href={studioApi.audioUrl(id, 2, true)} download><Button variant="ghost" className="w-full">⬇ Скачать вариант 2</Button></a>}
         </div>
       )}
-      {free ? (
+      {free && !email ? (
+        <div className="space-y-2">
+          <input type="email" value={typed} onChange={(e) => setTyped(e.target.value)}
+                 placeholder="Ваша почта — для оплаты и чтобы не потерять песню"
+                 className="w-full rounded-md bg-white/5 border border-white/10 px-3 py-2" />
+          <Button className="w-full" onClick={() => void saveEmail()}>⬇ Скачать без метки</Button>
+          {mailNote && <p className="text-xs text-muted text-center">{mailNote}</p>}
+        </div>
+      ) : free ? (
         <div className="space-y-2">
           <a href={studioApi.PAY_SONG_URL} target="_blank" rel="noopener"
              data-track="free_unlock">
-            <Button className="w-full">⬇ Скачать без метки</Button>
+            <Button className="w-full">Оплатить и скачать без метки</Button>
           </a>
           <p className="text-xs text-muted text-center">
-            При оплате укажите ту же почту, на которую пришла ссылка
-            в студию. После оплаты обновите эту страницу — песня станет
-            чистой, и откроется ещё одна.
+            При оплате укажите почту {email}. После оплаты обновите эту
+            страницу — песня станет чистой, и откроется ещё одна.
           </p>
         </div>
       ) : (

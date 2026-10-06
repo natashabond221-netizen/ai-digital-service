@@ -495,32 +495,21 @@
        письма тем, кто оставил почту раньше. -->
   <!-- Бесплатная песня (решение Михаила 06.10.2026): первая песня —
        бесплатно, слушать целиком, но с голосовой меткой «Studio
-       Digital»; скачать без метки — после оплаты. Форма шлёт почту и
-       три отдельных согласия на POST /auth/free, ссылка в студию
-       приходит письмом. Согласия — отдельными галочками: с 01.09.2025
-       согласие на ПД нельзя брать заодно с офертой. -->
+       Digital»; скачать без метки — после оплаты. Почту НЕ спрашиваем:
+       три согласия → POST /auth/free → сразу студия. Почту студия
+       спросит сама, когда человек захочет скачать. Согласия — отдельными
+       галочками: с 01.09.2025 согласие на ПД нельзя брать заодно с
+       офертой, и нужны они ДО того, как текст с именами уйдёт в генерацию. -->
   <section class="final" id="request" data-spark-zone>
     <div class="container final__inner" id="free">
       <h2 class="reveal">Первая песня —<br>бесплатно</h2>
       <p class="reveal">
-        Оставьте почту — пришлём ссылку в студию. Расскажете о человеке,
-        и через пару минут его песня готова. Слушайте целиком сразу,
-        а скачать без голосовой метки можно после оплаты.
+        Без регистрации и без почты. Расскажите о человеке — через пару
+        минут его песня готова. Слушайте целиком сразу, а скачать без
+        голосовой метки можно после оплаты.
       </p>
 
       <form class="request reveal" id="free-form" novalidate>
-        <div class="request__row">
-          <label class="request__field">
-            <span>Почта — на неё придёт ссылка</span>
-            <input type="email" name="email" autocomplete="email" required
-                   placeholder="you@mail.ru">
-          </label>
-          <label class="request__field">
-            <span>Как к вам обращаться</span>
-            <input type="text" name="name" autocomplete="given-name"
-                   placeholder="Необязательно">
-          </label>
-        </div>
         <label class="request__check">
           <input type="checkbox" name="consent_oferta" required>
           <span>Принимаю <a href="oferta.html" target="_blank">оферту</a></span>
@@ -535,7 +524,7 @@
           <span>Согласен на передачу текста песни сервису генерации музыки
             за пределами России (<a href="politika.html" target="_blank">подробнее</a>)</span>
         </label>
-        <button class="btn btn--primary" type="submit">Получить ссылку в студию</button>
+        <button class="btn btn--primary" type="submit">Сделать песню бесплатно</button>
         <p class="request__note" id="free-note" role="status" aria-live="polite"></p>
       </form>
 
@@ -1134,11 +1123,6 @@
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     var f = form.elements;
-    var email = f.email.value.trim();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      say('Укажите почту — на неё придёт ссылка.', 'bad');
-      return;
-    }
     if (!f.consent_oferta.checked || !f.consent_pd.checked ||
         !f.consent_cross_border.checked) {
       say('Отметьте все три согласия — без них песню не сделать.', 'bad');
@@ -1152,15 +1136,16 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        email: email, name: f.name.value.trim(),
         consent_oferta: true, consent_pd: true, consent_cross_border: true
       })
     }).then(function (r) {
       if (r.ok) {
         if (window.track) window.track('free_signup');
-        form.reset();
-        say('Письмо со ссылкой отправлено на ' + email +
-            '. Если его нет пару минут — загляните в «Спам».', 'ok');
+        say('Открываем студию…', 'ok');
+        // Сессия уже в cookie — студия откроется без входа. Метку
+        // first_login НЕ ставим: в Метрике она страхует сигнал ПОКУПКИ,
+        // бесплатный вход отмечен своим событием free_signup выше.
+        window.location.href = '/app/';
         return;
       }
       // 400 и 429 несут понятный человеку текст — показываем его.

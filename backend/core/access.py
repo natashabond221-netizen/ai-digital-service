@@ -62,6 +62,23 @@ TARIFFS: dict[str, dict[str, int]] = {
 }
 
 
+# Служебный адрес анонимного человека с лендинга: почта в `users`
+# обязательна и уникальна, а спрашиваем мы её позже — в момент, когда
+# человек захотел скачать или сохранить песню. Домен .invalid
+# зарезервирован (RFC 2606): письмо туда не уйдёт ни при какой ошибке.
+ANON_DOMAIN = "anon.invalid"
+
+
+def anonymous_email() -> str:
+    """Новый служебный адрес для человека, который почту ещё не дал."""
+    return f"anon-{uuid.uuid4().hex}@{ANON_DOMAIN}"
+
+
+def is_anonymous(user: User) -> bool:
+    """Почту человек ещё не указал — у него служебный адрес."""
+    return user.email.endswith("@" + ANON_DOMAIN)
+
+
 def is_free(sub: Subscriber | None) -> bool:
     """Бесплатный ли доступ: песня такому слышна только с голосовой меткой.
 
@@ -357,11 +374,25 @@ def redeem_login_token(db: DbSession, token: str) -> str | None:
         logger.warning("вход: ссылку погасил параллельный переход, user={}",
                        row.user_id)
         return None
-    raw = secrets.token_urlsafe(32)
-    db.add(Session(token_hash=_hash(raw), user_id=row.user_id,
-                   expires_at=now + SESSION_TTL))
+    raw = open_session(db, row.user_id)
     db.commit()
     logger.info("вход: сессия выдана, user={}", row.user_id)
+    return raw
+
+
+def open_session(db: DbSession, user_id) -> str:
+    """Заводит сессию входа; коммит — за вызывающим.
+
+    Args:
+        db: сессия БД.
+        user_id: кому.
+
+    Returns:
+        Сырой токен для cookie — в базе только хеш.
+    """
+    raw = secrets.token_urlsafe(32)
+    db.add(Session(token_hash=_hash(raw), user_id=user_id,
+                   expires_at=datetime.now(timezone.utc) + SESSION_TTL))
     return raw
 
 

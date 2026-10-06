@@ -62,13 +62,17 @@ def test_is_free_only_for_free_tariff(db):
     assert not access.is_free(None), "общий код — свои, метка не нужна"
 
 
-# --- 2. POST /auth/free -----------------------------------------------------
+# --- 2. Вход без почты: POST /auth/free, почта — позже ----------------------
+#
+# Решение Михаила 06.10 (вторая редакция): кнопка лендинга сразу открывает
+# конструктор, без письма. Почту спрашиваем в момент ценности — когда
+# человек хочет скачать без метки или сохранить песню.
 
-from unittest.mock import AsyncMock, patch  # noqa: E402
+from unittest.mock import AsyncMock  # noqa: E402
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from backend.db.models import LoginToken, User  # noqa: E402
+from backend.db.models import SongDraft, User  # noqa: E402
 
 
 @pytest.fixture()
@@ -103,94 +107,141 @@ def client(monkeypatch):
     app.dependency_overrides.clear()
 
 
-FORM = {"email": "Mama@Example.ru", "name": "Тоня", "consent_oferta": True,
-        "consent_pd": True, "consent_cross_border": True}
+CONSENT = {"consent_oferta": True, "consent_pd": True,
+           "consent_cross_border": True}
 
 
-def test_free_signup_creates_free_account_and_mails_link(client):
-    r = client.post("/auth/free", json=FORM)
-
+def _start(c):
+    """Человек с лендинга нажал «Сделать песню бесплатно»."""
+    c.cookies.clear()
+    r = c.post("/auth/free", json=CONSENT)
     assert r.status_code == 200, r.text
+    return r.cookies["studio_session"]
+
+
+def test_free_start_opens_studio_without_email(client):
+    """Сразу сессия и тариф free — без письма и без почты."""
+    cookie = _start(client)
+
     db = client.db()
     user = db.query(User).one()
-    assert user.email == "mama@example.ru"
+    assert access.is_anonymous(user)
     assert db.get(Subscriber, user.subscriber_id).tariff == "free"
     assert user.consent_pd_at is not None
-    kw = client.sent.await_args.kwargs
-    assert kw["tariff"] == "free" and "/auth/enter?token=" in kw["link"]
-
-
-def test_free_signup_needs_both_data_consents(client):
-    """Без согласий на ПД и на передачу за рубеж — ни строки в базе."""
-    r = client.post("/auth/free", json={**FORM, "consent_cross_border": False})
-
-    assert r.status_code == 400
-    assert client.db().query(User).count() == 0
     client.sent.assert_not_awaited()
+    me = client.get("/auth/me", headers={"Cookie": f"studio_session={cookie}"})
+    assert me.json()["tariff"] == "free" and me.json()["email"] == ""
 
 
-def test_dead_mail_domain_is_refused(client, monkeypatch):
-    from backend.api import auth as auth_api
-    monkeypatch.setattr(auth_api, "has_mx_record", lambda e: False)
-
-    r = client.post("/auth/free", json=FORM)
+def test_free_start_needs_both_data_consents(client):
+    """152-ФЗ: без согласий на ПД и передачу за рубеж — ни строки в базе."""
+    r = client.post("/auth/free", json={**CONSENT,
+                                        "consent_cross_border": False})
 
     assert r.status_code == 400
     assert client.db().query(User).count() == 0
 
 
-def test_second_free_signup_only_resends_link(client):
-    """Та же почта второй раз — новая ссылка, но не вторая бесплатная песня."""
-    client.post("/auth/free", json=FORM)
-    r = client.post("/auth/free", json=FORM)
+def test_already_inside_does_not_get_second_free_song(client):
+    """Повторное нажатие с той же сессией — не новый аккаунт."""
+    cookie = _start(client)
+
+    r = client.post("/auth/free", json=CONSENT,
+                    headers={"Cookie": f"studio_session={cookie}"})
 
     assert r.status_code == 200
-    db = client.db()
-    sub = db.query(Subscriber).one()
-    assert sub.songs_limit == 1
-    assert db.query(LoginToken).count() == 2
-    assert client.sent.await_args.kwargs["tariff"] == "login"
-
-
-def test_paid_customer_is_not_downgraded_to_free(client):
-    db = client.db()
-    access.grant_access(db, email="mama@example.ru", name="", tariff="bundle",
-                        consents=CONSENTS)
-    db.close()
-
-    client.post("/auth/free", json=FORM)
-
-    assert client.db().query(Subscriber).one().tariff == "bundle"
+    assert client.db().query(User).count() == 1
 
 
 def test_daily_cap_of_free_songs(client, monkeypatch):
     """Потолок бесплатных песен в сутки на весь сервис — 50 (решение 06.10)."""
     from backend.api import auth as auth_api
     monkeypatch.setattr(auth_api, "FREE_SONGS_DAILY", 2)
-    monkeypatch.setattr(auth_api, "FREE_PER_IP_DAILY", 100)
-    for i in range(2):
-        assert client.post("/auth/free", json={
-            **FORM, "email": f"u{i}@ex.ru"}).status_code == 200
+    _start(client)
+    _start(client)
+    client.cookies.clear()
 
-    r = client.post("/auth/free", json={**FORM, "email": "late@ex.ru"})
+    r = client.post("/auth/free", json=CONSENT)
 
     assert r.status_code == 429
     assert "завтра" in r.json()["detail"]
 
 
-def test_one_ip_cannot_flood(client):
-    """С одного адреса — не больше трёх заявок в сутки."""
-    codes = [client.post("/auth/free", json={**FORM, "email": f"x{i}@ex.ru"}
-                         ).status_code for i in range(4)]
+def test_one_ip_is_limited_but_softly(client):
+    """С одного адреса — 10 в сутки: за мобильным NAT сидят сотни людей."""
+    codes = []
+    for _ in range(11):
+        client.cookies.clear()
+        codes.append(client.post("/auth/free", json=CONSENT).status_code)
 
-    assert codes == [200, 200, 200, 429]
+    assert codes == [200] * 10 + [429]
 
 
-def test_one_mailbox_is_not_bombed(client, monkeypatch):
-    """Чужую почту не завалить ссылками: на один адрес — три письма в сутки."""
+def _email(c, cookie, email):
+    return c.post("/auth/email", json={"email": email},
+                  headers={"Cookie": f"studio_session={cookie}"})
+
+
+def test_email_is_attached_to_anonymous_account(client):
+    """Почта встаёт на место служебной — на неё же потом придёт оплата."""
+    cookie = _start(client)
+
+    r = _email(client, cookie, "Mama@Example.ru")
+
+    assert r.status_code == 200 and r.json()["status"] == "attached"
+    user = client.db().query(User).one()
+    assert user.email == "mama@example.ru"
+    kw = client.sent.await_args.kwargs
+    assert kw["tariff"] == "saved" and "/auth/enter?token=" in kw["link"]
+
+
+def test_paying_with_attached_email_unlocks_this_song(client):
+    """Оплата той же почтой — тот же аккаунт: free → song, 2 песни."""
+    cookie = _start(client)
+    _email(client, cookie, "mama@example.ru")
+    db = client.db()
+
+    access.grant_access(db, email="mama@example.ru", name="", tariff="song",
+                        consents=CONSENTS)
+
+    assert db.query(User).count() == 1
+    assert db.query(Subscriber).one().tariff == "song"
+
+
+def test_foreign_email_never_logs_into_that_account(client):
+    """Чужая почта не даёт входа: песня уходит владельцу, вход — по письму."""
+    db = client.db()
+    owner, _ = access.grant_access(db, email="buyer@example.ru", name="",
+                                   tariff="bundle", consents=CONSENTS)
+    db.close()
+    cookie = _start(client)
+    db = client.db()
+    anon_sub = db.query(User).filter(User.id != owner.id).one().subscriber_id
+    db.add(SongDraft(event="юбилей", genre="поп", subscriber_id=anon_sub))
+    db.commit()
+    db.close()
+
+    r = _email(client, cookie, "buyer@example.ru")
+
+    assert r.status_code == 200 and r.json()["status"] == "sent_link"
+    me = client.get("/auth/me", headers={"Cookie": f"studio_session={cookie}"})
+    assert me.json()["tariff"] == "free", "сессия осталась анонимной"
+    db = client.db()
+    assert db.query(SongDraft).one().subscriber_id == owner.subscriber_id
+    assert client.sent.await_args.kwargs["tariff"] == "login"
+
+
+def test_email_only_for_anonymous_and_dead_domains_refused(client, monkeypatch):
     from backend.api import auth as auth_api
-    monkeypatch.setattr(auth_api, "FREE_PER_IP_DAILY", 100)
-    codes = [client.post("/auth/free", json=FORM).status_code
+    cookie = _start(client)
+    monkeypatch.setattr(auth_api, "has_mx_record", lambda e: False)
+
+    assert _email(client, cookie, "x@dead.zz").status_code == 400
+
+
+def test_one_mailbox_is_not_bombed(client):
+    """Чужую почту не завалить письмами: три на ящик в сутки."""
+    codes = [_email(client, _start(client), "victim@ex.ru").status_code
              for _ in range(4)]
 
     assert codes == [200, 200, 200, 429]
@@ -233,9 +284,6 @@ def test_watermarked_copy_is_made_once_and_keeps_length(tmp_path, monkeypatch):
 
 
 # --- 4. Отдача звука: free — с меткой, оплатившим — чистый ------------------
-
-from backend.db.models import SongDraft  # noqa: E402
-
 
 @pytest.fixture()
 def studio(monkeypatch, tmp_path):

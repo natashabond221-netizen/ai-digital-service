@@ -261,6 +261,34 @@ export function audioUrl(draftId: string, variant = 1, download = false): string
   return `/studio/song/${draftId}/audio?variant=${variant}` + (download ? "&download=1" : "");
 }
 
+/** Кто вошёл: тариф и почта. Пустая почта у бесплатного — её спросим
+ *  перед оплатой: вебхук оплаты узнаёт человека только по почте. */
+export async function getMe(): Promise<{ tariff: string; email: string }> {
+  try {
+    const r = await fetch("/auth/me");
+    if (!r.ok) return { tariff: "", email: "" };
+    const me = (await r.json()) as { tariff?: string; email?: string };
+    return { tariff: me.tariff ?? "", email: me.email ?? "" };
+  } catch {
+    return { tariff: "", email: "" };
+  }
+}
+
+/** Записывает почту бесплатному — перед оплатой и чтобы не потерять песню.
+ *  attached — записана; sent_link — почта чужая, на неё ушла ссылка входа. */
+export async function attachEmail(email: string): Promise<string> {
+  const r = await fetch("/auth/email", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw new ApiError(r.status, typeof j.detail === "string" ? j.detail
+      : "Проверьте адрес почты");
+  }
+  return (j as { status: string }).status;
+}
+
 /** Оплата песни 490 ₽ — та же ссылка, что на лендинге. Тариф вебхук
  *  узнаёт по сумме, человека — по почте, поэтому почта должна совпасть. */
 export const PAY_SONG_URL =

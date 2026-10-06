@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { render, screen, waitFor, act } from "@testing-library/react";
+import { render, screen, waitFor, act, fireEvent } from "@testing-library/react";
 import { SongWizardProvider, useSongWizard } from "@/state/SongWizardContext";
 import GenerateScreen from "./GenerateScreen";
 import * as api from "@/api/studio";
@@ -112,8 +112,8 @@ test("отказ запуска (403 — пакет истёк) показан, 
 
 // --- Бесплатная песня (06.10.2026) ---------------------------------------
 
-async function doneWith(tariff: string) {
-  vi.spyOn(api, "getTariff").mockResolvedValue(tariff);
+async function doneWith(tariff: string, email = "") {
+  vi.spyOn(api, "getMe").mockResolvedValue({ tariff, email });
   vi.spyOn(api, "generateTrack").mockResolvedValue({ job_id: "j1" });
   vi.spyOn(api, "getDraft").mockResolvedValue(draftFixture());
   let cb: ((e: api.SseEvent) => void) | null = null;
@@ -126,18 +126,34 @@ async function doneWith(tariff: string) {
 }
 
 test("плеер берёт звук через ручку с проверкой оплаты, а не из /media", async () => {
-  const { container } = await doneWith("song");
+  const { container } = await doneWith("song", "a@b.ru");
   expect(container.querySelector("audio")!.getAttribute("src"))
     .toBe("/studio/song/d1/audio?variant=1");
   expect(screen.getByText(/Скачать вариант 1/).closest("a")!.getAttribute("href"))
     .toBe("/studio/song/d1/audio?variant=1&download=1");
 });
 
-test("бесплатная песня: скачать без метки — через оплату, клипа нет", async () => {
+test("бесплатная без почты: сначала почта, потом ссылка на оплату", async () => {
+  const attach = vi.spyOn(api, "attachEmail").mockResolvedValue("attached");
   await doneWith("free");
-  const pay = screen.getByText(/Скачать без метки/).closest("a")!;
-  expect(pay.getAttribute("href")).toBe(api.PAY_SONG_URL);
-  expect(screen.getByText(/ту же почту/)).toBeInTheDocument();
   expect(screen.queryByText(/Скачать вариант/)).toBeNull();
   expect(screen.queryByText(/Сделать клип/)).toBeNull();
+  expect(screen.queryByText(/Оплатить/)).toBeNull();
+
+  const input = screen.getByPlaceholderText(/почта/i) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "mama@ex.ru" } });
+  await act(async () => { screen.getByText(/Скачать без метки/).click(); });
+
+  expect(attach).toHaveBeenCalledWith("mama@ex.ru");
+  await waitFor(() => expect(screen.getByText(/Оплатить/)).toBeInTheDocument());
+  expect(screen.getByText(/Оплатить/).closest("a")!.getAttribute("href"))
+    .toBe(api.PAY_SONG_URL);
+  expect(screen.getByText(/mama@ex\.ru/)).toBeInTheDocument();
+});
+
+test("бесплатная с почтой: сразу оплата с подсказкой той же почты", async () => {
+  await doneWith("free", "mama@ex.ru");
+  expect(screen.getByText(/Оплатить/).closest("a")!.getAttribute("href"))
+    .toBe(api.PAY_SONG_URL);
+  expect(screen.getByText(/mama@ex\.ru/)).toBeInTheDocument();
 });
