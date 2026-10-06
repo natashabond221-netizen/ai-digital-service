@@ -90,7 +90,7 @@ export default function HistoryScreen() {
             </div>
           </a>
           {c.track_path && (
-            <audio controls src={studioApi.mediaUrl(c.track_path)} className="w-full mt-2" />
+            <audio controls src={studioApi.audioUrl(c.draft_id)} className="w-full mt-2" />
           )}
           {/* Клип прямо из карточки: иначе к готовой песне надо идти через
               экран генерации, а при тестах клип гоняется по многу раз на

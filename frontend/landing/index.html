@@ -134,9 +134,8 @@
         </p>
 
         <div class="hero__actions rise rise--2">
-          <a class="btn btn--primary" data-track="signup_hero" data-plan="song_clip"
-             href="https://link.payform.ru/?paymentLinkId=24354896-87f5-44c1-8762-9b9b5a05273e">
-            Заказать песню и клип
+          <a class="btn btn--primary" data-track="free_hero" href="#free">
+            Сделать песню бесплатно
           </a>
           <button class="btn btn--ghost" type="button" data-play-hero>Послушать песню</button>
         </div>
@@ -494,14 +493,53 @@
        человеку подождать очереди — обманывать его. Приём заявок
        (POST /auth/request) в бэкенде остался: по нему ещё приходят
        письма тем, кто оставил почту раньше. -->
+  <!-- Бесплатная песня (решение Михаила 06.10.2026): первая песня —
+       бесплатно, слушать целиком, но с голосовой меткой «Studio
+       Digital»; скачать без метки — после оплаты. Форма шлёт почту и
+       три отдельных согласия на POST /auth/free, ссылка в студию
+       приходит письмом. Согласия — отдельными галочками: с 01.09.2025
+       согласие на ПД нельзя брать заодно с офертой. -->
   <section class="final" id="request" data-spark-zone>
-    <div class="container final__inner">
-      <h2 class="reveal">Подарок, который<br>нельзя купить дважды</h2>
+    <div class="container final__inner" id="free">
+      <h2 class="reveal">Первая песня —<br>бесплатно</h2>
       <p class="reveal">
-        Песню напишем по вашему рассказу, клип соберём из ваших
-        фотографий. Готово в тот же день.
+        Оставьте почту — пришлём ссылку в студию. Расскажете о человеке,
+        и через пару минут его песня готова. Слушайте целиком сразу,
+        а скачать без голосовой метки можно после оплаты.
       </p>
 
+      <form class="request reveal" id="free-form" novalidate>
+        <div class="request__row">
+          <label class="request__field">
+            <span>Почта — на неё придёт ссылка</span>
+            <input type="email" name="email" autocomplete="email" required
+                   placeholder="you@mail.ru">
+          </label>
+          <label class="request__field">
+            <span>Как к вам обращаться</span>
+            <input type="text" name="name" autocomplete="given-name"
+                   placeholder="Необязательно">
+          </label>
+        </div>
+        <label class="request__check">
+          <input type="checkbox" name="consent_oferta" required>
+          <span>Принимаю <a href="oferta.html" target="_blank">оферту</a></span>
+        </label>
+        <label class="request__check">
+          <input type="checkbox" name="consent_pd" required>
+          <span>Согласен на <a href="politika.html" target="_blank">обработку
+            персональных данных</a></span>
+        </label>
+        <label class="request__check">
+          <input type="checkbox" name="consent_cross_border" required>
+          <span>Согласен на передачу текста песни сервису генерации музыки
+            за пределами России (<a href="politika.html" target="_blank">подробнее</a>)</span>
+        </label>
+        <button class="btn btn--primary" type="submit">Получить ссылку в студию</button>
+        <p class="request__note" id="free-note" role="status" aria-live="polite"></p>
+      </form>
+
+      <p class="reveal final__or">Или сразу заказать:</p>
       <div class="final__actions reveal">
         <a class="btn btn--primary" data-track="signup_final" data-plan="song_clip"
            href="https://link.payform.ru/?paymentLinkId=24354896-87f5-44c1-8762-9b9b5a05273e">
@@ -1083,34 +1121,53 @@
  * вообще: пустой переход на главную выглядел бы как «всё пропало».
  */
 (function () {
-  var form = document.getElementById('request-form');
+  var form = document.getElementById('free-form');
   if (!form) return;
-  var note = document.getElementById('request-note');
+  var note = document.getElementById('free-note');
   var btn = form.querySelector('button[type=submit]');
+
+  function say(text, kind) {
+    note.textContent = text;
+    note.className = 'request__note' + (kind ? ' request__note--' + kind : '');
+  }
 
   form.addEventListener('submit', function (e) {
     e.preventDefault();
-    var name = form.elements.name.value.trim();
-    var email = form.elements.email.value.trim();
-    if (!name || !email) {
-      note.textContent = 'Заполните имя и почту.';
-      note.className = 'request__note request__note--bad';
+    var f = form.elements;
+    var email = f.email.value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      say('Укажите почту — на неё придёт ссылка.', 'bad');
+      return;
+    }
+    if (!f.consent_oferta.checked || !f.consent_pd.checked ||
+        !f.consent_cross_border.checked) {
+      say('Отметьте все три согласия — без них песню не сделать.', 'bad');
       return;
     }
 
     btn.disabled = true;
-    note.textContent = 'Отправляем…';
-    note.className = 'request__note';
+    say('Отправляем…');
 
-    fetch('/auth/request', {
+    fetch('/auth/free', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name, email: email })
+      body: JSON.stringify({
+        email: email, name: f.name.value.trim(),
+        consent_oferta: true, consent_pd: true, consent_cross_border: true
+      })
     }).then(function (r) {
-      if (!r.ok) throw new Error(r.status);
-      form.reset();
-      note.textContent = 'Спасибо! Напишем на почту, когда подойдёт ваша очередь.';
-      note.className = 'request__note request__note--ok';
+      if (r.ok) {
+        if (window.track) window.track('free_signup');
+        form.reset();
+        say('Письмо со ссылкой отправлено на ' + email +
+            '. Если его нет пару минут — загляните в «Спам».', 'ok');
+        return;
+      }
+      // 400 и 429 несут понятный человеку текст — показываем его.
+      return r.json().then(function (j) {
+        say(typeof j.detail === 'string' ? j.detail
+            : 'Проверьте почту и попробуйте ещё раз.', 'bad');
+      });
     }).catch(function () {
       // Адрес почты в запасном пути — чтобы человек не остался ни с чем,
       // если сервер недоступен.

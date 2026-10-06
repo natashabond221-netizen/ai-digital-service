@@ -631,12 +631,39 @@ a { color: inherit; }
 }
 .request__field input:focus-visible { outline: 2px solid transparent; }
 
+/* Согласия — три отдельные галочки (152-ФЗ): каждая своей строкой,
+   чтобы ни одна не читалась как часть соседней. */
+.request__check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+  font-size: 0.875rem;
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+.request__check input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--violet);
+}
+.request__check a { color: inherit; }
+.request .btn[type=submit] { margin-top: 8px; }
+
+.final .final__or {
+  margin-top: 40px;
+  font-size: 0.9375rem;
+  color: var(--ink-3);
+}
+
 .request .btn { width: 100%; }
 .request .btn[disabled] { opacity: 0.6; cursor: default; }
 
 /* Строка ответа. Место под неё держится всегда (min-height), иначе
    кнопка подпрыгивала бы в момент отправки. */
-.request__note {
+.final .request__note, .request__note {
   min-height: 1.5em;
   margin: 14px 0 0;
   font-size: 0.9375rem;

@@ -253,6 +253,19 @@ export function streamClipEvents(jobId: string,
   return () => es.close();
 }
 
+/** Звук песни — только через ручку с проверкой оплаты (06.10.2026).
+ *
+ * Чистые файлы в /media закрыты: бесплатная песня слышна с голосовой
+ * меткой, оплатившему та же ссылка отдаёт чистую версию. */
+export function audioUrl(draftId: string, variant = 1, download = false): string {
+  return `/studio/song/${draftId}/audio?variant=${variant}` + (download ? "&download=1" : "");
+}
+
+/** Оплата песни 490 ₽ — та же ссылка, что на лендинге. Тариф вебхук
+ *  узнаёт по сумме, человека — по почте, поэтому почта должна совпасть. */
+export const PAY_SONG_URL =
+  "https://link.payform.ru/?paymentLinkId=140b6ff8-f92f-4e32-b592-eef08f9d7d6c";
+
 // track_path из БД — абсолютный путь на диске; в URL берём суффикс от /media/.
 // SEC-M1: если /media/ в пути нет — пустая строка (не раскрываем абсолютный путь ФС).
 export function mediaUrl(trackPath: string | null): string {

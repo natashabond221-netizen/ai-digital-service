@@ -109,3 +109,35 @@ test("отказ запуска (403 — пакет истёк) показан, 
   await waitFor(() => expect(screen.getByText(/Срок пакета истёк/)).toBeInTheDocument());
   expect(streamSpy).not.toHaveBeenCalled();
 });
+
+// --- Бесплатная песня (06.10.2026) ---------------------------------------
+
+async function doneWith(tariff: string) {
+  vi.spyOn(api, "getTariff").mockResolvedValue(tariff);
+  vi.spyOn(api, "generateTrack").mockResolvedValue({ job_id: "j1" });
+  vi.spyOn(api, "getDraft").mockResolvedValue(draftFixture());
+  let cb: ((e: api.SseEvent) => void) | null = null;
+  vi.spyOn(api, "streamEvents").mockImplementation((_id, on) => { cb = on; return () => {}; });
+  const r = render(<SongWizardProvider><Seed><GenerateScreen /></Seed></SongWizardProvider>);
+  await waitFor(() => expect(api.streamEvents).toHaveBeenCalled());
+  await act(async () => { cb!({ stage: "done", status: "done" }); });
+  await waitFor(() => expect(screen.getByText(/Вариант 1/)).toBeInTheDocument());
+  return r;
+}
+
+test("плеер берёт звук через ручку с проверкой оплаты, а не из /media", async () => {
+  const { container } = await doneWith("song");
+  expect(container.querySelector("audio")!.getAttribute("src"))
+    .toBe("/studio/song/d1/audio?variant=1");
+  expect(screen.getByText(/Скачать вариант 1/).closest("a")!.getAttribute("href"))
+    .toBe("/studio/song/d1/audio?variant=1&download=1");
+});
+
+test("бесплатная песня: скачать без метки — через оплату, клипа нет", async () => {
+  await doneWith("free");
+  const pay = screen.getByText(/Скачать без метки/).closest("a")!;
+  expect(pay.getAttribute("href")).toBe(api.PAY_SONG_URL);
+  expect(screen.getByText(/ту же почту/)).toBeInTheDocument();
+  expect(screen.queryByText(/Скачать вариант/)).toBeNull();
+  expect(screen.queryByText(/Сделать клип/)).toBeNull();
+});

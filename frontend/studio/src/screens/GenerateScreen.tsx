@@ -26,6 +26,10 @@ export default function GenerateScreen() {
   // экран с плеером. Иначе к готовой песне приходится кликать дважды.
   const [showClip, setShowClip] = useState(
     () => new URLSearchParams(window.location.search).get("clip") === "1");
+  // Бесплатная песня слышна с меткой; скачать без неё — через оплату.
+  const [tariff, setTariff] = useState("");
+  useEffect(() => { void studioApi.getTariff().then(setTariff); }, []);
+  const free = tariff === "free";
   const started = useRef(false);
   const closeRef = useRef<null | (() => void)>(null);
 
@@ -92,23 +96,44 @@ export default function GenerateScreen() {
     </div>
   );
 
-  if (trackPath) return (
+  const id = data.draftId;
+  if (trackPath && id) return (
     <div className="space-y-4">
       <h2 className="font-display text-xl">{data.title || "Ваша песня готова"} 🎉</h2>
       {trackPath2 && <p className="text-sm text-muted">Мы сделали два варианта — выберите любимый</p>}
+      {free && (
+        <p className="text-sm text-muted">
+          Это бесплатная версия: поверх песни звучит голосовая метка
+          «Studio Digital». Без метки — после оплаты.
+        </p>
+      )}
       <div className="space-y-2">
         <p className="text-sm text-muted">Вариант 1</p>
-        <audio controls src={studioApi.mediaUrl(trackPath)} className="w-full" />
-        <a href={studioApi.mediaUrl(trackPath)} download><Button variant="ghost" className="w-full">⬇ Скачать вариант 1</Button></a>
+        <audio controls src={studioApi.audioUrl(id, 1)} className="w-full" />
+        {!free && <a href={studioApi.audioUrl(id, 1, true)} download><Button variant="ghost" className="w-full">⬇ Скачать вариант 1</Button></a>}
       </div>
       {trackPath2 && (
         <div className="space-y-2">
           <p className="text-sm text-muted">Вариант 2</p>
-          <audio controls src={studioApi.mediaUrl(trackPath2)} className="w-full" />
-          <a href={studioApi.mediaUrl(trackPath2)} download><Button variant="ghost" className="w-full">⬇ Скачать вариант 2</Button></a>
+          <audio controls src={studioApi.audioUrl(id, 2)} className="w-full" />
+          {!free && <a href={studioApi.audioUrl(id, 2, true)} download><Button variant="ghost" className="w-full">⬇ Скачать вариант 2</Button></a>}
         </div>
       )}
-      <Button onClick={() => setShowClip(true)} className="w-full">🎬 Сделать клип</Button>
+      {free ? (
+        <div className="space-y-2">
+          <a href={studioApi.PAY_SONG_URL} target="_blank" rel="noopener"
+             data-track="free_unlock">
+            <Button className="w-full">⬇ Скачать без метки</Button>
+          </a>
+          <p className="text-xs text-muted text-center">
+            При оплате укажите ту же почту, на которую пришла ссылка
+            в студию. После оплаты обновите эту страницу — песня станет
+            чистой, и откроется ещё одна.
+          </p>
+        </div>
+      ) : (
+        <Button onClick={() => setShowClip(true)} className="w-full">🎬 Сделать клип</Button>
+      )}
       <Button variant="ghost" onClick={() => { reset(); history.replaceState(null, "", appPath("/")); }} className="w-full">➕ Новая песня</Button>
     </div>
   );
