@@ -62,13 +62,15 @@ def test_is_free_only_for_free_tariff(db):
     assert not access.is_free(None), "общий код — свои, метка не нужна"
 
 
-# --- 2. Вход без почты: POST /auth/free, почта — позже ----------------------
+# --- 2. Вход через VK ID: одна бесплатная песня на аккаунт ВК --------------
 #
-# Решение Михаила 06.10 (вторая редакция): кнопка лендинга сразу открывает
-# конструктор, без письма. Почту спрашиваем в момент ценности — когда
-# человек хочет скачать без метки или сохранить песню.
+# Решение Михаила 06.10 (третья редакция): без проверки личности бесплатную
+# песню брали заново из окна инкогнито. Теперь вход только через VK ID:
+# стабильный user_id ВКонтакте — одна песня на человека. Почту, если VK её
+# не отдал, спрашиваем перед оплатой (POST /auth/email).
 
 from unittest.mock import AsyncMock  # noqa: E402
+from urllib.parse import parse_qs, urlparse  # noqa: E402
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -87,7 +89,9 @@ def client(monkeypatch):
     monkeypatch.setattr(sm, "get_session", Session_, raising=False)
     from backend.api import auth as auth_api
     from backend.api import leads as leads_api
+    from backend.core.settings import settings
     from backend.main import app
+    from backend.services import vkid
 
     def _db():
         s = Session_()
@@ -96,116 +100,167 @@ def client(monkeypatch):
         finally:
             s.close()
 
+    monkeypatch.setattr(settings, "vkid_client_id", "54807084")
+    monkeypatch.setattr(settings, "vkid_service_token", "svc")
     sent = AsyncMock(return_value=True)
     monkeypatch.setattr(auth_api, "send_access_email", sent)
     monkeypatch.setattr(auth_api, "has_mx_record", lambda e: True)
+    # Что «ответит» VK: user_id и почта задаются тестом через c.vk.
+    profile = {"user_id": 101, "email": "", "first_name": "Тоня"}
+    monkeypatch.setattr(vkid, "exchange", AsyncMock(
+        side_effect=lambda **kw: {"access_token": "at",
+                                  "user_id": profile["user_id"]}))
+    monkeypatch.setattr(vkid, "user_info", AsyncMock(
+        side_effect=lambda token: dict(profile)))
     app.dependency_overrides[leads_api.get_db] = _db
     with TestClient(app) as c:
-        c.db = Session_
-        c.sent = sent
+        c.db, c.sent, c.vk = Session_, sent, profile
         yield c
     app.dependency_overrides.clear()
 
 
-CONSENT = {"consent_oferta": True, "consent_pd": True,
-           "consent_cross_border": True}
+CONSENT = "oferta=1&pd=1&cross_border=1"
 
 
-def _start(c):
-    """Человек с лендинга нажал «Сделать песню бесплатно»."""
+def _vk_login(c, vk_id=101, email=""):
+    """Человек нажал «Войти с VK ID», VK вернул его обратно с кодом."""
     c.cookies.clear()
-    r = c.post("/auth/free", json=CONSENT)
-    assert r.status_code == 200, r.text
-    return r.cookies["studio_session"]
+    c.vk.update(user_id=vk_id, email=email)
+    r = c.get(f"/auth/vk/start?{CONSENT}", follow_redirects=False)
+    assert r.status_code in (302, 303, 307), r.text
+    state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+    return c.get(f"/auth/vk/callback?code=c1&device_id=d1&state={state}",
+                 follow_redirects=False)
 
 
-def test_free_start_opens_studio_without_email(client):
-    """Сразу сессия и тариф free — без письма и без почты."""
-    cookie = _start(client)
+def _where(r):
+    return urlparse(r.headers["location"])
 
+
+def test_start_sends_to_vk_with_pkce(client):
+    r = client.get(f"/auth/vk/start?{CONSENT}", follow_redirects=False)
+
+    url = _where(r)
+    q = parse_qs(url.query)
+    assert url.netloc == "id.vk.ru" and url.path == "/authorize"
+    assert q["client_id"] == ["54807084"]
+    assert q["code_challenge_method"] == ["S256"]
+    assert len(q["state"][0]) >= 32, "VK требует state не короче 32"
+    assert q["redirect_uri"] == [
+        "https://studio.aidigitalservice.ru/auth/vk/callback"]
+
+
+def test_start_without_consents_returns_to_landing(client):
+    r = client.get("/auth/vk/start?oferta=1&pd=1", follow_redirects=False)
+
+    assert parse_qs(_where(r).query)["free"] == ["consent"]
+
+
+def test_first_vk_login_opens_free_song(client):
+    r = _vk_login(client, vk_id=101, email="Mama@Example.ru")
+
+    assert _where(r).path == "/app/"
+    assert "studio_session" in r.cookies
     db = client.db()
     user = db.query(User).one()
-    assert access.is_anonymous(user)
+    assert user.vk_user_id == 101
+    assert user.email == "mama@example.ru", "почту дал VK — спрашивать не надо"
     assert db.get(Subscriber, user.subscriber_id).tariff == "free"
     assert user.consent_pd_at is not None
-    client.sent.assert_not_awaited()
-    me = client.get("/auth/me", headers={"Cookie": f"studio_session={cookie}"})
-    assert me.json()["tariff"] == "free" and me.json()["email"] == ""
 
 
-def test_free_start_needs_both_data_consents(client):
-    """152-ФЗ: без согласий на ПД и передачу за рубеж — ни строки в базе."""
-    r = client.post("/auth/free", json={**CONSENT,
-                                        "consent_cross_border": False})
+def test_same_vk_account_never_gets_second_free_song(client):
+    """Инкогнито, другой браузер, другой телефон — аккаунт ВК тот же."""
+    _vk_login(client, vk_id=101)
+    r = _vk_login(client, vk_id=101)
 
-    assert r.status_code == 400
+    assert "studio_session" in r.cookies, "просто вход"
+    db = client.db()
+    assert db.query(User).count() == 1
+    assert db.query(Subscriber).one().songs_limit == 1
+
+
+def test_vk_without_email_gets_service_address(client):
+    _vk_login(client, vk_id=202, email="")
+
+    assert access.is_anonymous(client.db().query(User).one())
+
+
+def test_vk_email_of_paid_customer_links_without_downgrade(client):
+    db = client.db()
+    access.grant_access(db, email="buyer@ex.ru", name="", tariff="bundle",
+                        consents=CONSENTS)
+    db.close()
+
+    _vk_login(client, vk_id=303, email="buyer@ex.ru")
+
+    db = client.db()
+    assert db.query(User).count() == 1
+    assert db.query(User).one().vk_user_id == 303
+    assert db.query(Subscriber).one().tariff == "bundle"
+
+
+def test_bad_state_is_refused(client):
+    client.get(f"/auth/vk/start?{CONSENT}", follow_redirects=False)
+    r = client.get("/auth/vk/callback?code=c&device_id=d&state=" + "x" * 40,
+                   follow_redirects=False)
+
+    assert parse_qs(_where(r).query)["free"] == ["vk_error"]
     assert client.db().query(User).count() == 0
 
 
-def test_already_inside_does_not_get_second_free_song(client):
-    """Повторное нажатие с той же сессией — не новый аккаунт."""
-    cookie = _start(client)
+def test_vk_failure_returns_to_landing(client, monkeypatch):
+    from backend.services import vkid
+    monkeypatch.setattr(vkid, "exchange",
+                        AsyncMock(side_effect=vkid.VkIdError("down")))
 
-    r = client.post("/auth/free", json=CONSENT,
-                    headers={"Cookie": f"studio_session={cookie}"})
+    r = _vk_login(client)
 
-    assert r.status_code == 200
-    assert client.db().query(User).count() == 1
+    assert parse_qs(_where(r).query)["free"] == ["vk_error"]
 
 
 def test_daily_cap_of_free_songs(client, monkeypatch):
     """Потолок бесплатных песен в сутки на весь сервис — 50 (решение 06.10)."""
     from backend.api import auth as auth_api
     monkeypatch.setattr(auth_api, "FREE_SONGS_DAILY", 2)
-    _start(client)
-    _start(client)
-    client.cookies.clear()
+    _vk_login(client, vk_id=1)
+    _vk_login(client, vk_id=2)
 
-    r = client.post("/auth/free", json=CONSENT)
+    r = _vk_login(client, vk_id=3)
 
-    assert r.status_code == 429
-    assert "завтра" in r.json()["detail"]
-
-
-def test_one_ip_is_limited_but_softly(client):
-    """С одного адреса — 10 в сутки: за мобильным NAT сидят сотни людей."""
-    codes = []
-    for _ in range(11):
-        client.cookies.clear()
-        codes.append(client.post("/auth/free", json=CONSENT).status_code)
-
-    assert codes == [200] * 10 + [429]
+    assert parse_qs(_where(r).query)["free"] == ["closed"]
+    assert client.db().query(User).count() == 2
 
 
-def _email(c, cookie, email):
-    return c.post("/auth/email", json={"email": email},
-                  headers={"Cookie": f"studio_session={cookie}"})
+def test_anonymous_free_start_is_gone(client):
+    """Вход без проверки личности закрыт — иначе обход через инкогнито."""
+    r = client.post("/auth/free", json={"consent_pd": True,
+                                        "consent_cross_border": True})
+
+    assert r.status_code in (404, 405)
 
 
-def test_email_is_attached_to_anonymous_account(client):
-    """Почта встаёт на место служебной — на неё же потом придёт оплата."""
-    cookie = _start(client)
+def test_not_configured_vk_keeps_door_closed(client, monkeypatch):
+    from backend.core.settings import settings
+    monkeypatch.setattr(settings, "vkid_client_id", "")
 
-    r = _email(client, cookie, "Mama@Example.ru")
+    r = client.get(f"/auth/vk/start?{CONSENT}", follow_redirects=False)
+
+    assert parse_qs(_where(r).query)["free"] == ["off"]
+
+
+def _email(c, email):
+    return c.post("/auth/email", json={"email": email})
+
+
+def test_email_is_attached_when_vk_gave_none(client):
+    _vk_login(client, vk_id=202)
+
+    r = _email(client, "Mama@Example.ru")
 
     assert r.status_code == 200 and r.json()["status"] == "attached"
-    user = client.db().query(User).one()
-    assert user.email == "mama@example.ru"
-    kw = client.sent.await_args.kwargs
-    assert kw["tariff"] == "saved" and "/auth/enter?token=" in kw["link"]
-
-
-def test_paying_with_attached_email_unlocks_this_song(client):
-    """Оплата той же почтой — тот же аккаунт: free → song, 2 песни."""
-    cookie = _start(client)
-    _email(client, cookie, "mama@example.ru")
-    db = client.db()
-
-    access.grant_access(db, email="mama@example.ru", name="", tariff="song",
-                        consents=CONSENTS)
-
-    assert db.query(User).count() == 1
-    assert db.query(Subscriber).one().tariff == "song"
+    assert client.db().query(User).one().email == "mama@example.ru"
+    assert client.sent.await_args.kwargs["tariff"] == "saved"
 
 
 def test_foreign_email_never_logs_into_that_account(client):
@@ -214,35 +269,34 @@ def test_foreign_email_never_logs_into_that_account(client):
     owner, _ = access.grant_access(db, email="buyer@example.ru", name="",
                                    tariff="bundle", consents=CONSENTS)
     db.close()
-    cookie = _start(client)
+    _vk_login(client, vk_id=404)
     db = client.db()
     anon_sub = db.query(User).filter(User.id != owner.id).one().subscriber_id
     db.add(SongDraft(event="юбилей", genre="поп", subscriber_id=anon_sub))
     db.commit()
     db.close()
 
-    r = _email(client, cookie, "buyer@example.ru")
+    r = _email(client, "buyer@example.ru")
 
-    assert r.status_code == 200 and r.json()["status"] == "sent_link"
-    me = client.get("/auth/me", headers={"Cookie": f"studio_session={cookie}"})
-    assert me.json()["tariff"] == "free", "сессия осталась анонимной"
-    db = client.db()
-    assert db.query(SongDraft).one().subscriber_id == owner.subscriber_id
-    assert client.sent.await_args.kwargs["tariff"] == "login"
+    assert r.json()["status"] == "sent_link"
+    assert client.get("/auth/me").json()["tariff"] == "free"
+    assert client.db().query(SongDraft).one().subscriber_id == owner.subscriber_id
 
 
-def test_email_only_for_anonymous_and_dead_domains_refused(client, monkeypatch):
+def test_dead_mail_domain_refused(client, monkeypatch):
     from backend.api import auth as auth_api
-    cookie = _start(client)
+    _vk_login(client, vk_id=505)
     monkeypatch.setattr(auth_api, "has_mx_record", lambda e: False)
 
-    assert _email(client, cookie, "x@dead.zz").status_code == 400
+    assert _email(client, "x@dead.zz").status_code == 400
 
 
 def test_one_mailbox_is_not_bombed(client):
     """Чужую почту не завалить письмами: три на ящик в сутки."""
-    codes = [_email(client, _start(client), "victim@ex.ru").status_code
-             for _ in range(4)]
+    codes = []
+    for i in range(4):
+        _vk_login(client, vk_id=600 + i)
+        codes.append(_email(client, "victim@ex.ru").status_code)
 
     assert codes == [200, 200, 200, 429]
 

@@ -8,8 +8,8 @@ docs/superpowers/specs/2026-09-18-access-after-payment-design.md
 
 - `GET /auth/enter` — гасит ссылку из письма, ставит cookie сессии
 - `GET /auth/me` — кто вошёл и сколько осталось по квоте
-- `POST /auth/free` — бесплатная песня с лендинга (06.10.2026): согласия
-  → тариф free и сессия СРАЗУ, без письма
+- `GET /auth/vk/start`, `/auth/vk/callback` — бесплатная песня с лендинга
+  (06.10.2026): вход через VK ID, одна песня на аккаунт ВКонтакте
 - `POST /auth/email` — почта анонима, когда он хочет скачать или сохранить
 - `POST /auth/request` — заявка «узнать о запуске», осталась с поры,
   когда оплаты ещё не было: человек оставляет почту, доступ Михаил
@@ -18,11 +18,13 @@ docs/superpowers/specs/2026-09-18-access-after-payment-design.md
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
+import secrets
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from loguru import logger
 from pydantic import BaseModel, field_validator
@@ -35,6 +37,7 @@ from backend.core import access, quotas, usage
 from backend.core.access_email import send_access_email
 from backend.core.settings import settings
 from backend.db.models import InboundLead, SongDraft, Subscriber, User
+from backend.services import vkid
 from backend.services.email_mx import has_mx_record
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -130,14 +133,6 @@ FREE_PER_IP_DAILY = int(os.environ.get("FREE_PER_IP_DAILY", "10"))
 FREE_PER_MAIL_DAILY = 3
 
 
-class FreeIn(BaseModel):
-    """Кнопка «Сделать песню бесплатно»: три отдельных согласия, без почты."""
-
-    consent_oferta: bool = False
-    consent_pd: bool = False
-    consent_cross_border: bool = False
-
-
 class EmailIn(BaseModel):
     """Почта, которую человек даёт, чтобы скачать или сохранить песню."""
 
@@ -186,60 +181,132 @@ def _set_session_cookie(response, token: str) -> None:
         path="/")
 
 
-@router.post("/free", response_model=RequestOut)
-def free_song(body: FreeIn, request: Request, response: Response,
-              studio_session: str = Cookie(default=""),
-              db: Session = Depends(get_db)) -> RequestOut:
-    """Открывает студию с одной бесплатной песней — сразу, без письма.
+# Короткоживущая cookie потока VK ID: state и PKCE verifier между уходом
+# на id.vk.ru и возвращением. Подпись не нужна: поставить cookie на наш
+# домен посторонний не может, а сверка state с ней и есть защита от
+# подменённого ответа.
+VK_FLOW_COOKIE = "vkid_flow"
+VK_FLOW_TTL = 600  # код VK живёт 10 минут
 
-    Решение Михаила 06.10.2026: шаг «оставьте почту и идите в ящик» на
-    входе отсекает людей; почту спрашиваем позже (`POST /auth/email`),
-    когда человек уже услышал свою песню и хочет её скачать.
 
-    Аккаунт без оплаты — осознанный отход от правила 18.09 «аккаунт
-    рождается из оплаты». Кредиты держат: одна песня на сессию (тариф
-    free), общий суточный потолок и мягкий счётчик на адрес.
+def _landing(code: str) -> RedirectResponse:
+    """Назад на лендинг к форме бесплатной песни — с кодом, что не так."""
+    base = settings.studio_base_url.rsplit("app/", 1)[0]
+    return RedirectResponse(f"{base}?{urlencode({'free': code})}#free",
+                            status_code=303)
+
+
+def _vk_redirect_uri() -> str:
+    """Доверенный адрес возврата — ровно как в кабинете приложения VK ID."""
+    return settings.studio_base_url.rsplit("app/", 1)[0] + "auth/vk/callback"
+
+
+@router.get("/vk/start")
+def vk_start(oferta: int = 0, pd: int = 0, cross_border: int = 0
+             ) -> RedirectResponse:
+    """Кнопка «Войти с VK ID» на лендинге: согласия → на страницу VK.
+
+    Согласия берутся ДО ухода в VK: аккаунт и песня появятся сразу по
+    возвращении, а текст с именами уйдёт в генерацию за рубеж (152-ФЗ).
 
     Args:
-        body: согласия с лендинга.
+        oferta: принял оферту.
+        pd: согласие на обработку ПД.
+        cross_border: согласие на трансграничную передачу.
+
+    Returns:
+        Перенаправление на id.vk.ru или назад на лендинг с кодом ошибки.
+    """
+    if not settings.vkid_client_id:
+        return _landing("off")
+    if not (oferta and pd and cross_border):
+        return _landing("consent")
+    verifier, challenge = vkid.pkce_pair()
+    state = secrets.token_urlsafe(32)
+    response = RedirectResponse(vkid.authorize_url(
+        redirect_uri=_vk_redirect_uri(), state=state, challenge=challenge),
+        status_code=303)
+    response.set_cookie(
+        VK_FLOW_COOKIE, json.dumps({"state": state, "verifier": verifier}),
+        max_age=VK_FLOW_TTL, httponly=True, samesite="lax",
+        secure=settings.environment != "dev", path="/auth/vk/")
+    return response
+
+
+@router.get("/vk/callback")
+async def vk_callback(request: Request, code: str = "", device_id: str = "",
+                      state: str = "", vkid_flow: str = Cookie(default=""),
+                      db: Session = Depends(get_db)) -> RedirectResponse:
+    """Возврат из VK ID: одна бесплатная песня на аккаунт ВКонтакте.
+
+    Аккаунт ВК уже у нас — просто вход (инкогнито, другой браузер, другой
+    телефон не дают второй песни). Почта от VK принадлежит покупателю —
+    аккаунт ВК привязывается к нему, тариф не понижается. Иначе — новый
+    человек с тарифом free, если не исчерпан суточный потолок.
+
+    Страница возврата обязана быть без скриптов и счётчиков (требование
+    VK ID), поэтому это голый редирект.
+
+    Args:
         request: запрос — адрес клиента для счётчика и согласий.
-        response: ответ — на него ставится cookie сессии.
-        studio_session: cookie, если человек уже внутри.
+        code: код авторизации от VK.
+        device_id: идентификатор устройства от VK — нужен для обмена.
+        state: должен совпасть с cookie потока.
+        vkid_flow: cookie потока.
         db: сессия БД.
 
     Returns:
-        RequestOut со статусом ok и cookie сессии.
-
-    Raises:
-        HTTPException: 400 — нет согласий; 429 — исчерпан потолок.
+        В студию с cookie сессии или на лендинг с кодом ошибки.
     """
-    # 152-ФЗ: текст с именами уходит в генерацию за рубеж — без согласий
-    # не пишем в базу ни строки.
-    if not (body.consent_pd and body.consent_cross_border):
-        raise HTTPException(400, "Нужны согласия на обработку данных и на "
-                                 "их передачу сервису генерации музыки")
-    if access.user_by_session(db, studio_session) is not None:
-        # Уже внутри (вернулся на лендинг и нажал снова): второй бесплатной
-        # песни не положено, просто пускаем в студию.
-        return RequestOut(status="ok")
-    ip = request.client.host if request.client else ""
-    if not usage.try_spend(db, _счётчик("free_ip", ip),
-                           limit=FREE_PER_IP_DAILY):
-        raise HTTPException(429, "Слишком много бесплатных песен с этого "
-                                 "адреса — попробуйте завтра")
-    if not usage.try_spend(db, "free_song", limit=FREE_SONGS_DAILY):
-        raise HTTPException(429, "На сегодня бесплатные песни закончились — "
-                                 "приходите завтра")
-    user, _ = access.grant_access(
-        db, email=access.anonymous_email(), name="", tariff="free",
-        consents={"oferta": body.consent_oferta, "pd": True,
-                  "cross_border": True},
-        ip=ip, docs_version=DOCS_VERSION)
+    try:
+        flow = json.loads(vkid_flow) if vkid_flow else {}
+    except ValueError:
+        flow = {}
+    if not (code and state and flow.get("state")
+            and secrets.compare_digest(state, flow["state"])):
+        logger.warning("vkid: state не совпал — вход отклонён")
+        return _landing("vk_error")
+    try:
+        tokens = await vkid.exchange(
+            code=code, verifier=flow.get("verifier", ""), device_id=device_id,
+            state=state, redirect_uri=_vk_redirect_uri())
+        vk_id = int(tokens["user_id"])
+    except (vkid.VkIdError, KeyError, TypeError, ValueError):
+        return _landing("vk_error")
+    try:
+        info = await vkid.user_info(tokens.get("access_token", ""))
+    except vkid.VkIdError:
+        info = {}  # почту спросим перед оплатой — вход важнее
+    email = str(info.get("email") or "").strip().lower()
+
+    user = db.execute(select(User).where(
+        User.vk_user_id == vk_id)).scalars().first()
+    if user is None and email:
+        user = db.execute(select(User).where(
+            func.lower(User.email) == email)).scalars().first()
+        if user is not None:
+            user.vk_user_id = vk_id
+            logger.info("vkid: аккаунт ВК привязан к {}", email)
+    if user is None:
+        ip = request.client.host if request.client else ""
+        if not usage.try_spend(db, _счётчик("free_ip", ip),
+                               limit=FREE_PER_IP_DAILY):
+            return _landing("limit")
+        if not usage.try_spend(db, "free_song", limit=FREE_SONGS_DAILY):
+            return _landing("closed")
+        user, _ = access.grant_access(
+            db, email=email or access.anonymous_email(),
+            name=str(info.get("first_name") or ""), tariff="free",
+            consents={"oferta": True, "pd": True, "cross_border": True},
+            ip=ip, docs_version=DOCS_VERSION)
+        user.vk_user_id = vk_id
+        logger.info("vkid: бесплатная песня открыта, vk={}", vk_id)
     token = access.open_session(db, user.id)
     db.commit()
+    response = RedirectResponse(settings.studio_base_url, status_code=303)
     _set_session_cookie(response, token)
-    logger.info("бесплатная песня: открыта без почты, user={}", user.id)
-    return RequestOut(status="ok")
+    response.delete_cookie(VK_FLOW_COOKIE, path="/auth/vk/")
+    return response
 
 
 @router.post("/email", response_model=EmailOut)

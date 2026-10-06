@@ -658,6 +658,18 @@ a { color: inherit; }
   color: var(--ink-3);
 }
 
+/* Кнопка VK ID — фирменный цвет VK по гайдлайнам VK ID. */
+.btn--vk {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #0077ff;
+  color: #fff;
+  border: 0;
+}
+.btn--vk:hover { background: #0071f2; }
+
 .request .btn { width: 100%; }
 .request .btn[disabled] { opacity: 0.6; cursor: default; }
 
@@ -671,8 +683,8 @@ a { color: inherit; }
 }
 /* Цвета проверены на фоне финала: оба дают AA. Ответ не только цветом —
    текст говорит сам за себя, поэтому дальтонику ничего не теряется. */
-.request__note--ok { color: #7fd4a8; }
-.request__note--bad { color: #f0a58c; }
+.final .request__note--ok, .request__note--ok { color: #7fd4a8; }
+.final .request__note--bad, .request__note--bad { color: #f0a58c; }
 .request__note a { color: inherit; }
 
 /* ─── Подвал ─────────────────────────────────────────────────────── */

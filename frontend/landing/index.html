@@ -495,17 +495,18 @@
        письма тем, кто оставил почту раньше. -->
   <!-- Бесплатная песня (решение Михаила 06.10.2026): первая песня —
        бесплатно, слушать целиком, но с голосовой меткой «Studio
-       Digital»; скачать без метки — после оплаты. Почту НЕ спрашиваем:
-       три согласия → POST /auth/free → сразу студия. Почту студия
-       спросит сама, когда человек захочет скачать. Согласия — отдельными
+       Digital»; скачать без метки — после оплаты. Вход через VK ID —
+       одна песня на аккаунт ВКонтакте: три согласия → /auth/vk/start →
+       VK → сразу студия. Почту студия спросит сама, если VK её не отдал.
+       Согласия — отдельными
        галочками: с 01.09.2025 согласие на ПД нельзя брать заодно с
        офертой, и нужны они ДО того, как текст с именами уйдёт в генерацию. -->
   <section class="final" id="request" data-spark-zone>
     <div class="container final__inner" id="free">
       <h2 class="reveal">Первая песня —<br>бесплатно</h2>
       <p class="reveal">
-        Без регистрации и без почты. Расскажите о человеке — через пару
-        минут его песня готова. Слушайте целиком сразу, а скачать без
+        Без регистрации — вход через ВКонтакте в одно касание. Расскажите
+        о человеке — через пару минут его песня готова. Слушайте целиком сразу, а скачать без
         голосовой метки можно после оплаты.
       </p>
 
@@ -524,7 +525,12 @@
           <span>Согласен на передачу текста песни сервису генерации музыки
             за пределами России (<a href="politika.html" target="_blank">подробнее</a>)</span>
         </label>
-        <button class="btn btn--primary" type="submit">Сделать песню бесплатно</button>
+        <!-- Кнопка по гайдлайнам VK ID: фирменный синий и знак VK —
+             за самодельную кнопку VK может заблокировать приложение. -->
+        <button class="btn btn--vk" type="submit">
+          <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M12.8 17.3c-5.5 0-8.6-3.8-8.8-10h2.8c.1 4.6 2.1 6.5 3.7 6.9V7.3h2.6v3.9c1.6-.2 3.3-2 3.8-3.9h2.6a7.7 7.7 0 0 1-3.5 5.1 7.9 7.9 0 0 1 4.1 4.9h-2.9a5 5 0 0 0-4.1-3.6v3.6h-.3Z"/></svg>
+          Войти с VK ID и сделать песню
+        </button>
         <p class="request__note" id="free-note" role="status" aria-live="polite"></p>
       </form>
 
@@ -1120,6 +1126,17 @@
     note.className = 'request__note' + (kind ? ' request__note--' + kind : '');
   }
 
+  // Возврат с ошибкой: /auth/vk/* кладёт код в ?free= — объясняем словами.
+  var codes = {
+    consent: 'Отметьте все три согласия — без них песню не сделать.',
+    vk_error: 'Не получилось войти через ВКонтакте — попробуйте ещё раз.',
+    closed: 'На сегодня бесплатные песни закончились — приходите завтра.',
+    limit: 'Слишком много бесплатных песен из этой сети — попробуйте завтра.',
+    off: 'Бесплатная песня сейчас недоступна — можно заказать сразу ниже.'
+  };
+  var back = new URLSearchParams(window.location.search).get('free');
+  if (back && codes[back]) say(codes[back], 'bad');
+
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     var f = form.elements;
@@ -1128,40 +1145,11 @@
       say('Отметьте все три согласия — без них песню не сделать.', 'bad');
       return;
     }
-
+    if (window.track) window.track('free_signup');
     btn.disabled = true;
-    say('Отправляем…');
-
-    fetch('/auth/free', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        consent_oferta: true, consent_pd: true, consent_cross_border: true
-      })
-    }).then(function (r) {
-      if (r.ok) {
-        if (window.track) window.track('free_signup');
-        say('Открываем студию…', 'ok');
-        // Сессия уже в cookie — студия откроется без входа. Метку
-        // first_login НЕ ставим: в Метрике она страхует сигнал ПОКУПКИ,
-        // бесплатный вход отмечен своим событием free_signup выше.
-        window.location.href = '/app/';
-        return;
-      }
-      // 400 и 429 несут понятный человеку текст — показываем его.
-      return r.json().then(function (j) {
-        say(typeof j.detail === 'string' ? j.detail
-            : 'Проверьте почту и попробуйте ещё раз.', 'bad');
-      });
-    }).catch(function () {
-      // Адрес почты в запасном пути — чтобы человек не остался ни с чем,
-      // если сервер недоступен.
-      note.innerHTML = 'Не получилось отправить. Напишите нам: ' +
-        '<a href="mailto:m.gorbunov@aidigitalservice.ru">m.gorbunov@aidigitalservice.ru</a>';
-      note.className = 'request__note request__note--bad';
-    }).then(function () {
-      btn.disabled = false;
-    });
+    say('Переходим во ВКонтакте…');
+    // Метку first_login НЕ ставим: в Метрике она страхует сигнал ПОКУПКИ.
+    window.location.href = '/auth/vk/start?oferta=1&pd=1&cross_border=1';
   });
 })();
 </script>

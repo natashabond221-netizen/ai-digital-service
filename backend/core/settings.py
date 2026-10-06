@@ -275,6 +275,11 @@ class Settings(BaseSettings):
     # На dev пусто: localhost поддоменов не имеет и такую cookie
     # браузер отбросит.
     session_cookie_domain: str = ".aidigitalservice.ru"
+    # Вход через VK ID — одна бесплатная песня на аккаунт ВК (06.10.2026).
+    # Приложение 54807084, конфиденциальное: код обменивается на нашем
+    # сервере сервисным ключом. Пусто — бесплатный вход закрыт.
+    vkid_client_id: str = ""
+    vkid_service_token: str = ""
 
 
     @property

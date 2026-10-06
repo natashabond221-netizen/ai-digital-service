@@ -1179,6 +1179,11 @@ class User(Base):
     subscriber_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("subscribers.id", ondelete="SET NULL"),
         nullable=True, index=True)
+    # Аккаунт ВКонтакте из VK ID — ключ «одна бесплатная песня на
+    # человека» (06.10.2026). Отдельной колонкой, а не в почте: почту
+    # человек потом меняет на свою, а аккаунт ВК остаётся тем же.
+    vk_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False)
 
