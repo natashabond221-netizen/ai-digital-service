@@ -20,7 +20,7 @@ from backend.db.session import get_session
 
 from .clip_pipeline import (assemble_clip, deliver_clip,
                             ensure_budget, render_scenes)
-from .clip_pipeline import timings_to_lines
+from .clip_pipeline import scenes_seconds, timings_to_lines
 from .assembler import _probe_duration
 from .clip_storyboard import build_clip_storyboard, scenes_for_song
 from .name_gender import gender_of
@@ -339,10 +339,10 @@ async def _lyric_timings(task_id: str | None,
                          audio_id: str | None) -> list[dict] | None:
     """Читает таймкоды пения, если у песни есть идентификаторы Suno.
 
-    Ни один сбой здесь не имеет права уронить задачу: к этому шагу за
-    сцены уже заплачено ~310-410 кредитов, а субтитры — последнее, что
-    остаётся сделать. Нет идентификаторов (песня старше правки) или чтение
-    не удалось — субтитры лягут равномерным фолбэком, как раньше.
+    Ни один сбой здесь не имеет права уронить задачу: таймкоды нужны для
+    нарезки сцен по пению и для субтитров, но клип собирается и без них.
+    Нет идентификаторов (песня старше правки) или чтение не удалось —
+    сцены идут прежней равной длины, субтитры — равномерным фолбэком.
 
     Args:
         task_id: `song_drafts.suno_task_id` или None.
@@ -439,6 +439,12 @@ async def run_clip_job(job_id: str, draft_id: str, *,
         song_s = _probe_duration(track) if track else 0.0
         want_scenes = scenes_for_song(song_s)
         logger.info("clip: песня {:.1f} с → {} сцен", song_s, want_scenes)
+        # Таймкоды пения — ДО раскадровки: из них сцены режутся по смыслу и
+        # длятся столько, сколько поётся их кусок. Прод-ревью 06.10 (клип
+        # родителям): при равных сценах «мама Тоня несёт пирог» шла, пока
+        # пели уже про папу Вову. Чтение бесплатное, и те же строки дальше
+        # идут в субтитры. Нет таймкодов — прежние равные сцены.
+        timings = await _lyric_timings(suno_task_id, suno_audio_id)
         # `cast` несёт имена, пол и привычки — без них раскадровщик
         # раздаёт действия наугад: прод-ревью 2026-09-14, кофе Максима
         # достался Ане. Имена доезжали только до промпта СЦЕНЫ, а действия
@@ -447,7 +453,7 @@ async def run_clip_job(job_id: str, draft_id: str, *,
             lyrics, event=event, title=title, guests=guests,
             has_together="together" in photos, router=default_router,
             scenes=want_scenes, has_hero=has_hero, places=places, mood=mood,
-            cast=cast)
+            cast=cast, lines=timings)
         if debug_scenes:
             # Режем ПОСЛЕ раскадровки, а не просьбой к LLM: и модель, и
             # фолбэк всё равно выдают 6-8 сцен, а отладочный прогон обязан
@@ -460,7 +466,9 @@ async def run_clip_job(job_id: str, draft_id: str, *,
         # Баланс проверяется здесь: число сцен уже известно, а платить ещё
         # не начали. Прод 13.08.2026 — денег хватило на 5 сцен из 7, ~370
         # кредитов ушло впустую (недособранный клип бесполезен целиком).
-        await ensure_budget(scenes=len(storyboard))
+        # Секундами, а не числом сцен: сцены по пению разной длины.
+        await ensure_budget(scenes=len(storyboard),
+                            seconds=scenes_seconds(storyboard))
 
         _set_stage(session_factory, jid, "video")
 
@@ -475,7 +483,6 @@ async def run_clip_job(job_id: str, draft_id: str, *,
                                      cache_dir=str(CLIP_DIR / job_id / "cache"))
 
         _set_stage(session_factory, jid, "assembly")
-        timings = await _lyric_timings(suno_task_id, suno_audio_id)
         path = await assemble_clip(videos, music_path=track, lyrics=lyrics,
                                    job_id=job_id, timings=timings,
                                    song_sec=song_s,

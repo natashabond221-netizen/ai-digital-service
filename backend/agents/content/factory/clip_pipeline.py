@@ -317,7 +317,28 @@ CREDITS_PER_TEXT_SCENE = math.ceil(CREDITS_PER_TEXT_SEC * cfg.CLIP_SCENE_SEC)
 COST_SAFETY_MARGIN = 1.15
 
 
-def scene_cost(scenes: int) -> int:
+def requested_sec(duration: float | None) -> int:
+    """Сколько целых секунд заказать у модели под сцену длины `duration`.
+
+    Модель снимает целые секунды в пределах 4-15; заказываем с запасом
+    вверх, лишнее обрезает сборка. None — прежняя CLIP_SCENE_SEC.
+    """
+    if duration is None:
+        return cfg.CLIP_SCENE_SEC
+    return max(math.ceil(cfg.CLIP_SCENE_MIN_SEC),
+               min(math.ceil(duration), cfg.CLIP_SCENE_MAX_SEC))
+
+
+def scenes_seconds(scenes: list) -> int:
+    """Сколько секунд видео закажет прогон — по ней считается смета.
+
+    Сцены по смыслу песни разной длины (прод-ревью 06.10), и «сцены ×
+    цена сцены» больше не отражает расход: тариф посекундный.
+    """
+    return sum(requested_sec(s.duration) for s in scenes)
+
+
+def scene_cost(scenes: int, *, seconds: int | None = None) -> int:
     """Считает стоимость прогона в кредитах, с запасом на сбои.
 
     Считается по САМОЙ дорогой ветке — сцене с фото (57 кр.): сцен без
@@ -327,14 +348,18 @@ def scene_cost(scenes: int) -> int:
 
     Args:
         scenes: число сцен раскадровки.
+        seconds: заказанные секунды видео (`scenes_seconds`); None —
+            прежний расчёт «сцены × CLIP_SCENE_SEC».
 
     Returns:
         Ожидаемый расход в кредитах, округлённый вверх.
     """
+    if seconds is not None:
+        return math.ceil(seconds * CREDITS_PER_SEC * COST_SAFETY_MARGIN)
     return math.ceil(scenes * CREDITS_PER_SCENE * COST_SAFETY_MARGIN)
 
 
-async def ensure_budget(*, scenes: int) -> None:
+async def ensure_budget(*, scenes: int, seconds: int | None = None) -> None:
     """Отказывает ДО первой платной сцены, если денег заведомо не хватит.
 
     Прод 13.08.2026: баланса хватило на 5 сцен из 7 — заплатили ~370
@@ -347,11 +372,12 @@ async def ensure_budget(*, scenes: int) -> None:
 
     Args:
         scenes: число сцен предстоящего прогона.
+        seconds: заказанные секунды видео; None — по числу сцен.
 
     Raises:
         OutOfCreditsError: остаток заведомо меньше стоимости прогона.
     """
-    need = scene_cost(scenes)
+    need = scene_cost(scenes, seconds=seconds)
     try:
         have = await fetch_credits()
     except Exception as exc:  # noqa: BLE001 — справка не вправе ронять прогон
@@ -650,7 +676,7 @@ async def render_scenes(
             raise OutOfCreditsError("прогон остановлен: кончились кредиты")
         cached = _cache_get(cache_dir, scene.index)
         if cached is not None:
-            out = {"index": scene.index, **cached}
+            out = {"index": scene.index, **cached, "sec": scene.duration}
         else:
             # Роли без фото молча пропускаем: раскадровка могла сослаться на
             # участника, чьё фото не дошло, — не повод ронять клип.
@@ -661,16 +687,22 @@ async def render_scenes(
             refs = [await _url_for(photos[r]) for r in cast]
             prompt = (build_scene_prompt(scene.prompt_ru, cast, names=names)
                       if cast else scene.prompt_ru)
-            out = {"index": scene.index, "path": None, "status": "failed"}
+            out = {"index": scene.index, "path": None, "status": "failed",
+                   "sec": scene.duration}
+            # Длина сцены по пению уходит в модель только для сцен с фото:
+            # у Grok text-to-video контракт длительностей не выверен, там
+            # остаётся прежняя CLIP_SCENE_SEC, а лишнее режет сборка.
+            extra = ({"duration": requested_sec(scene.duration)}
+                     if scene.duration is not None else {})
             for attempt in range(1, retries + 1):
                 # Слот берётся на КАЖДУЮ попытку: иначе сцена, висящая в
                 # таймауте, держит его и на повторе.
                 async with sem:
                     try:
-                        url = (await video_fn(prompt, image_urls=refs) if refs
-                               else await text_video_fn(prompt))
+                        url = (await video_fn(prompt, image_urls=refs, **extra)
+                               if refs else await text_video_fn(prompt))
                         out = {"index": scene.index, "path": url,
-                               "status": "done"}
+                               "status": "done", "sec": scene.duration}
                         _cache_put(cache_dir, scene.index, out)
                         break
                     except OutOfCreditsError:
@@ -1266,14 +1298,21 @@ async def assemble_clip(videos: list[dict], *, music_path: str | None,
         # одинаковые имена вроде 0.mp4, и без префикса они затрут друг друга.
         name = Path(v["path"]).name or "scene.mp4"
         src = await _download(v["path"], str(workdir / f"{idx}_{name}"))
+        # Сцена по смыслу песни несёт свою длину (прод-ревью 06.10): модель
+        # сняла целые секунды с запасом, а встать сцена обязана ровно до
+        # начала следующего куска пения.
+        sec = v.get("sec") or scene_sec
         if v.get("status") == "still":
             still = str(workdir / f"still_{idx}.mp4")
-            _run_ffmpeg(build_still_scene_cmd(src, scene_sec, still))
+            _run_ffmpeg(build_still_scene_cmd(src, sec, still))
             src = still
         dest = str(workdir / f"norm_{idx}.mp4")
-        _run_ffmpeg(asm.build_norm_cmd(src, dest, muted=True))
+        cmd = asm.build_norm_cmd(src, dest, muted=True)
+        if v.get("sec"):
+            cmd = cmd[:-1] + ["-t", str(sec), dest]
+        _run_ffmpeg(cmd)
         norm_paths.append(dest)
-        durations.append(scene_sec)
+        durations.append(sec)
 
     # Хвост: песня длиннее, чем покрывают сцены (их число ограничено
     # потолком). Достраиваем наездом по последнему кадру уже оплаченной

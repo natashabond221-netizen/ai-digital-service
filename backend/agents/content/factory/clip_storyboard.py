@@ -44,12 +44,15 @@ class ClipScene:
         beat: драматургия сцены («гости собираются», «тост»).
         prompt_ru: описание кадра для seedream.
         cast: роли участников — "hero", "guest:0", "together".
+        duration: длина сцены в склейке, секунды, ВМЕСТЕ с переходом XF
+            к следующей; None — прежняя фиксированная CLIP_SCENE_SEC.
     """
 
     index: int
     beat: str
     prompt_ru: str
     cast: list[str] = field(default_factory=list)
+    duration: float | None = None
 
 
 # Фиксированная раскадровка на случай отказа LLM. Повод НЕ зашивается:
@@ -217,6 +220,66 @@ def fallback_storyboard(*, guests: int, has_together: bool,
     return _renumber(built)
 
 
+def time_scenes(scenes: list[ClipScene], starts: list[int],
+                lines: list[dict]) -> list[ClipScene]:
+    """Даёт каждой сцене длину её смыслового куска по таймкодам пения.
+
+    Прод-ревью 06.10 (клип родителям): сцены шли по 10 с, а пение — нет;
+    «мама Тоня несёт пирог» стояла на экране, пока пели уже про папу Вову.
+    Здесь сцена k начинается ровно с первого слова своей первой строки.
+
+    Каждый стык съедает XF секунд перекрытием, поэтому длина сцены — кусок
+    плюс XF; у последней перекрытия нет. Первая сцена забирает вступление
+    с нуля, последняя держится CLIP_SCENE_END_PAD_SEC после последнего
+    слова — остаток трека закрывает сборка, как и раньше.
+
+    Модель видео снимает 4-15 с: кусок короче CLIP_SCENE_MIN_SEC отдаётся
+    предыдущей сцене, длиннее — снимается несколькими кадрами с разных
+    ракурсов. Сцена без фото идёт в text-to-video, там потолок —
+    CLIP_SCENE_SEC.
+
+    Args:
+        scenes: смысловые сцены по порядку.
+        starts: индекс первой строки каждой сцены в `lines`, по возрастанию.
+        lines: строки `{"start", "end", "text"}` из `timings_to_lines`.
+
+    Returns:
+        Сцены с заполненным `duration`, пронумерованные заново.
+    """
+    end = lines[-1]["end"] + cfg.CLIP_SCENE_END_PAD_SEC
+    bounds = [0.0] + [lines[i]["start"] for i in starts[1:]]
+
+    # Короткий кусок не снимается отдельно: модель меньше 4 с не делает, а
+    # кадр на две секунды зритель читает как мелькание.
+    kept: list[tuple[ClipScene, float]] = []
+    for k, (scene, t) in enumerate(zip(scenes, bounds)):
+        nxt = bounds[k + 1] if k + 1 < len(bounds) else end
+        if kept and nxt - t < cfg.CLIP_SCENE_MIN_SEC:
+            continue
+        kept.append((scene, t))
+
+    out: list[ClipScene] = []
+    for k, (scene, t) in enumerate(kept):
+        nxt = kept[k + 1][1] if k + 1 < len(kept) else end
+        cap = cfg.CLIP_SCENE_MAX_SEC if scene.cast else cfg.CLIP_SCENE_SEC
+        parts = math.ceil((nxt - t) / (cap - XF))
+        # Границы кадров округляются, а длина берётся их разностью: так
+        # ошибка округления не копится от кадра к кадру и сцена следующего
+        # куска встаёт ровно на своё слово.
+        cuts = [round(t + (nxt - t) * p / parts, 3) for p in range(parts + 1)]
+        for p in range(parts):
+            last = k == len(kept) - 1 and p == parts - 1
+            prompt = (scene.prompt_ru if p == 0 else
+                      f"{scene.prompt_ru}. Продолжение того же действия, "
+                      f"другой ракурс и крупность плана")
+            out.append(ClipScene(
+                index=0, beat=scene.beat, prompt_ru=prompt,
+                cast=list(scene.cast),
+                duration=round(cuts[p + 1] - cuts[p] + (0 if last else XF),
+                               3)))
+    return _renumber(out)
+
+
 def _renumber(scenes: list[ClipScene]) -> list[ClipScene]:
     """Проставляет index подряд с нуля — по нему считается хронометраж."""
     for i, s in enumerate(scenes):
@@ -356,13 +419,17 @@ def _spread_places(scenes: list[ClipScene], *, places: int) -> None:
 
 def _parse(raw: str, *, guests: int, has_together: bool,
            want: int | None = None, has_hero: bool = True,
-           places: int = 0) -> list[ClipScene]:
+           places: int = 0,
+           first_lines: list | None = None) -> list[ClipScene]:
     """Разбирает ответ LLM в сцены, отбраковывая всё сомнительное.
 
     Args:
         raw: сырой ответ LLM.
         guests: фактическое число гостей.
         has_together: есть ли совместное фото.
+        first_lines: если передан — сюда по порядку принятых сцен
+            складывается их `first_line` как есть (проверяет
+            `_line_starts`).
 
     Returns:
         Список сцен; пустой, если ответ не годен — вызывающий берёт фолбэк.
@@ -398,6 +465,8 @@ def _parse(raw: str, *, guests: int, has_together: bool,
         scenes.append(ClipScene(index=len(scenes),
                                 beat=str(item.get("beat") or "сцена").strip(),
                                 prompt_ru=prompt, cast=cast))
+        if first_lines is not None:
+            first_lines.append(item.get("first_line"))
 
     # Верхняя граница — сколько сцен ЗАПРОСИЛИ: под длинную песню их может
     # быть больше прежнего потолка в 8, и такая раскадровка не брак.
@@ -472,6 +541,43 @@ def _parse(raw: str, *, guests: int, has_together: bool,
     return _renumber(scenes)
 
 
+def _line_starts(first_lines: list, *, scenes: int,
+                 lines: int) -> list[int]:
+    """Переводит номера первых строк от сценариста в индексы `lines`.
+
+    Номера с единицы, по возрастанию. Брак (не число, вне песни, порядок
+    нарушен) — режем поровну по СТРОКАМ: граница сцены и тогда встаёт на
+    начало спетой строки, просто без смысловой разметки. Первая сцена
+    всегда с первой строки — она забирает и вступление.
+
+    Args:
+        first_lines: `first_line` каждой сцены из ответа LLM.
+        scenes: число сцен.
+        lines: число спетых строк.
+
+    Returns:
+        Индексы первых строк сцен с нуля, строго по возрастанию.
+    """
+    try:
+        got = [int(n) - 1 for n in first_lines]
+    except (TypeError, ValueError):
+        got = []
+    if (len(got) == scenes and all(0 <= n < lines for n in got)
+            and all(a < b for a, b in zip(got, got[1:]))):
+        return [0] + got[1:]
+    logger.warning("clip storyboard: номера строк сцен не годны ({}) — режу "
+                   "поровну по строкам", first_lines)
+    # Сцен не больше строк (вызывающий режет), поэтому границы различны.
+    return [i * lines // scenes for i in range(scenes)]
+
+
+def _numbered_lines(lines: list[dict]) -> str:
+    """Спетые строки для сценариста: «5. [0:18] Папа Вова трактор чинит»."""
+    return "\n".join(
+        f"{i + 1}. [{int(ln['start']) // 60}:{int(ln['start']) % 60:02d}] "
+        f"{ln['text']}" for i, ln in enumerate(lines))
+
+
 _GENDER_WORD = {"m": "мужчина", "f": "женщина"}
 
 
@@ -522,7 +628,7 @@ def _build_prompt(lyrics: str, *, event: str, title: str,
                   cast: list[dict] | None = None, guests: int | None = None,
                   has_together: bool = False, scenes: int = 0,
                   has_hero: bool = True, places: int = 0,
-                  mood: str = "") -> str:
+                  mood: str = "", lines: list[dict] | None = None) -> str:
     """Собирает промпт раскадровки для LLM.
 
     Состав приходит списком карточек, а не числом гостей. Прод-ревью
@@ -553,6 +659,10 @@ def _build_prompt(lyrics: str, *, event: str, title: str,
         has_hero: есть ли фото героя (False — песня без героев).
         places: число фото мест.
         mood: настроение песни; пусто — блок не добавляется.
+        lines: спетые строки с таймкодами Suno. Есть — сценарист делит
+            песню на смысловые куски по номерам строк (`first_line`), и
+            сцена длится столько, сколько поётся её кусок. None — прежние
+            равные сцены по CLIP_SCENE_SEC.
 
     Returns:
         Готовый user-промпт.
@@ -612,20 +722,55 @@ def _build_prompt(lyrics: str, *, event: str, title: str,
                  f"задаётся свет, темп действия и выражения лиц в кадре;\n"
                  if mood.strip() else "")
     cast_block = "\n".join(cast_lines)
+    if lines:
+        # Прод-ревью 06.10 (клип родителям): при равных сценах «мама Тоня
+        # несёт пирог» шла, пока пели уже про папу Вову. Сценарист делит
+        # песню по СМЫСЛУ и называет номер первой строки куска, а секунды
+        # считает код по таймкодам: арифметику модели не доверяем.
+        song = (f"Песня «{title}» — спетые строки по порядку, в скобках "
+                f"время начала строки:\n\n{_numbered_lines(lines)}\n\n")
+        split = (
+            f"Раздели песню на СМЫСЛОВЫЕ сцены — обычно около {scenes}, но "
+            f"решает смысл, от {cfg.CLIP_SCENES_MIN} до "
+            f"{cfg.CLIP_SCENES_HARD_MAX}. Одна сцена — одна законченная "
+            f"мысль песни: один человек, одно событие, один образ. Пока "
+            f"поётся про одного человека — идёт сцена про него; началась "
+            f"строка про другого — началась новая сцена. Сцена идёт ровно "
+            f"столько, сколько поются её строки, поэтому длина сцен разная. "
+            f"Сюжет складывается в связную историю{arc}.\n\n"
+            f"Сцены идут ПО ПОРЯДКУ строк и покрывают всю песню без "
+            f"пропусков. В поле first_line верни номер ПЕРВОЙ строки сцены: "
+            f"у первой сцены это 1 (она забирает и вступление), дальше "
+            f"номера строго растут. Сцена короче 4 секунд пения — не "
+            f"отдельная сцена, объедини её с соседней. В lyric_ru верни "
+            f"первую строку сцены, а в prompt_ru — то, что в её строках "
+            f"происходит. Если в строках рыбалка — в кадре рыбалка; если "
+            f"застолье — застолье. Придумывать своё вместо того, о чём "
+            f"поётся, запрещено.\n\n")
+        answer = (f'Ответь ТОЛЬКО JSON: {{"scenes": [{{"first_line": 1, '
+                  f'"beat": "...", "lyric_ru": "первая строка сцены", '
+                  f'"prompt_ru": "...", "cast": ["hero"]}}]}}')
+    else:
+        song = f"Песня «{title}»:\n\n{lyrics}\n\n"
+        split = (
+            f"Разложи песню на {scenes} СМЫСЛОВЫХ сцен по "
+            f"{cfg.CLIP_SCENE_SEC} секунд — это "
+            f"драматургия события, а не иллюстрация каждой строки. Сцены "
+            f"должны складываться в связный сюжет{arc}.\n\n"
+            f"Раздели текст песни на {scenes} последовательных кусков ПО "
+            f"ПОРЯДКУ и сними каждый кусок отдельной сценой: сцена №1 — про "
+            f"начало песни, последняя — про её конец. В поле lyric_ru верни "
+            f"ту строку песни, которую эта сцена показывает, а в prompt_ru — "
+            f"то, что в этой строке происходит. Если в строке рыбалка — в "
+            f"кадре рыбалка; если застолье — застолье. Придумывать своё "
+            f"вместо того, о чём поётся, запрещено.\n\n")
+        answer = (f'Ответь ТОЛЬКО JSON: {{"scenes": [{{"beat": "...", '
+                  f'"lyric_ru": "строка песни, которую показывает сцена", '
+                  f'"prompt_ru": "...", "cast": ["hero"]}}]}}')
     return (
         f"Ты — {role}. Повод: {event}. "
-        f"Песня «{title}»:\n\n{lyrics}\n\n"
-        f"Разложи песню на {scenes} СМЫСЛОВЫХ сцен по "
-        f"{cfg.CLIP_SCENE_SEC} секунд — это "
-        f"драматургия события, а не иллюстрация каждой строки. Сцены должны "
-        f"складываться в связный сюжет{arc}.\n\n"
-        f"Раздели текст песни на {scenes} последовательных кусков ПО ПОРЯДКУ "
-        f"и сними каждый кусок отдельной сценой: сцена №1 — про начало "
-        f"песни, последняя — про её конец. В поле lyric_ru верни ту строку "
-        f"песни, которую эта сцена показывает, а в prompt_ru — то, что в "
-        f"этой строке происходит. Если в строке рыбалка — в кадре рыбалка; "
-        f"если застолье — застолье. Придумывать своё вместо того, о чём "
-        f"поётся, запрещено.\n\n"
+        f"{song}"
+        f"{split}"
         f"Снимай кинематографично: продуманный свет, глубина кадра, "
         f"осмысленная крупность плана, живое действие в кадре.\n\n"
         f"Участники (гостей — {guests}):\n{cast_block}\n\n"
@@ -645,9 +790,7 @@ def _build_prompt(lyrics: str, *, event: str, title: str,
         f"- prompt_ru — описание того, что ВИДНО в кадре (люди, действие, "
         f"свет, обстановка), без строк песни и без текста на экране;\n"
         f"- ссылайся только на перечисленных участников.\n\n"
-        f'Ответь ТОЛЬКО JSON: {{"scenes": [{{"beat": "...", '
-        f'"lyric_ru": "строка песни, которую показывает сцена", '
-        f'"prompt_ru": "...", "cast": ["hero"]}}]}}'
+        f"{answer}"
     )
 
 
@@ -656,7 +799,8 @@ async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
                                 router, scenes: int | None = None,
                                 has_hero: bool = True, places: int = 0,
                                 mood: str = "",
-                                cast: list[dict] | None = None
+                                cast: list[dict] | None = None,
+                                lines: list[dict] | None = None
                                 ) -> list[ClipScene]:
     """Раскладывает песню на 6-8 смысловых сцен через LLM.
 
@@ -680,15 +824,19 @@ async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
             имя, пол, привычки. None — состав строится из одного числа
             `guests`, как до правки 2026-09-14: безличные слоты, действия
             раздаются наугад. Оставлено ради вызовов без черновика.
+        lines: спетые строки с таймкодами (`timings_to_lines`). Есть —
+            сцены режутся по смыслу и длятся столько, сколько поются
+            (`time_scenes`); None — прежние равные сцены.
 
     Returns:
-        6-8 сцен с проверенным составом участников.
+        Сцены с проверенным составом участников; при `lines` — с
+        заполненным `duration`.
     """
     want = scenes or (cfg.CLIP_SCENES_MIN + cfg.CLIP_SCENES_MAX) // 2
     prompt = _build_prompt(lyrics, event=event, title=title, cast=cast,
                            guests=guests, has_together=has_together,
                            scenes=want, has_hero=has_hero, places=places,
-                           mood=mood)
+                           mood=mood, lines=lines)
     try:
         raw = await router.acomplete(
             prompt=prompt,
@@ -702,10 +850,26 @@ async def build_clip_storyboard(lyrics: str, *, event: str, title: str,
         logger.warning("clip storyboard: LLM недоступен ({}), беру фолбэк", exc)
         raw = ""
 
+    first_lines: list = []
+    # По смыслу сцен может выйти больше, чем просили под равную нарезку:
+    # потолок тогда — сколько вообще допустимо, деньги считаются секундами.
     parsed = _parse(raw or "", guests=guests, has_together=has_together,
-                    want=want, has_hero=has_hero, places=places)
+                    want=cfg.CLIP_SCENES_HARD_MAX if lines else want,
+                    has_hero=has_hero, places=places, first_lines=first_lines)
     if parsed:
         logger.info("clip storyboard: {} сцен от LLM", len(parsed))
-        return parsed
-    return fallback_storyboard(guests=guests, has_together=has_together,
-                               has_hero=has_hero, places=places, scenes=want)
+        board = parsed
+    else:
+        board = fallback_storyboard(guests=guests, has_together=has_together,
+                                    has_hero=has_hero, places=places,
+                                    scenes=want)
+        first_lines = []
+    if not lines:
+        return board
+    # Строк меньше, чем сцен, — лишние сцены нечем озвучить.
+    board = board[:len(lines)]
+    starts = _line_starts(first_lines, scenes=len(board), lines=len(lines))
+    board = time_scenes(board, starts, lines)
+    logger.info("clip storyboard: по пению {} сцен, длины {}", len(board),
+                [s.duration for s in board])
+    return board
