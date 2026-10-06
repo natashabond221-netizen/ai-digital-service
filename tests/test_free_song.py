@@ -393,3 +393,28 @@ def test_song_files_are_closed_in_open_media():
 
     assert "factory/song/" in MEDIA_CLOSED
     assert "factory/song_wm/" in MEDIA_CLOSED
+
+
+# --- 5. Потолки нейросети для бесплатных -------------------------------------
+
+def test_free_account_gets_five_lyrics_a_day_paid_keeps_thirty(db):
+    """Бесплатному — 5 текстов в сутки: выбрать хватает, перебирать незачем."""
+    from fastapi import HTTPException
+
+    from backend.api.studio import потолок_llm
+
+    def spent(tariff, email):
+        user, _ = access.grant_access(db, email=email, name="", tariff=tariff,
+                                      consents=CONSENTS)
+        sub = db.get(Subscriber, user.subscriber_id)
+        n = 0
+        while n < 40:
+            try:
+                потолок_llm(db, "lyrics", sub)
+            except HTTPException:
+                break
+            n += 1
+        return n
+
+    assert spent("free", "f@b.ru") == 5
+    assert spent("song", "p@b.ru") == 30

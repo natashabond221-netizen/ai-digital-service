@@ -33,6 +33,15 @@ DAILY_LIMITS: dict[str, int] = {
     # Помощник конкурсов: живая переписка ведущего.
     "contest_ask": int(os.environ.get("STUDIO_DAILY_CONTEST_ASK", "100")),
 }
+# Бесплатная песня (06.10.2026): выбрать текст и разобрать фото хватает,
+# перебирать незачем — у бесплатного одна песня. Без этого каждый новый
+# бесплатный аккаунт приносил бы 30 вызовов LLM в сутки.
+FREE_DAILY_LIMITS: dict[str, int] = {
+    "lyrics": int(os.environ.get("FREE_DAILY_LYRICS", "5")),
+    "portrait": 5,
+    "stt": 10,
+    "contest_ask": 0,
+}
 # Вход по общему коду (свои и демо): один счёт на ВСЕ ручки — код мог утечь.
 SHARED_DAILY_LIMIT = int(os.environ.get("STUDIO_SHARED_DAILY_LLM", "200"))
 

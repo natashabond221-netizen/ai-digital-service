@@ -267,8 +267,9 @@ def потолок_llm(db: Session, kind: str, sub: Subscriber | None) -> None:
         ok = usage.try_spend(db, kind, limit=usage.SHARED_DAILY_LIMIT,
                              any_kind=True)
     else:
-        ok = usage.try_spend(db, kind, limit=usage.DAILY_LIMITS[kind],
-                             subscriber=sub)
+        limits = (usage.FREE_DAILY_LIMITS if access.is_free(sub)
+                  else usage.DAILY_LIMITS)
+        ok = usage.try_spend(db, kind, limit=limits[kind], subscriber=sub)
     if not ok:
         raise HTTPException(
             status_code=429,
