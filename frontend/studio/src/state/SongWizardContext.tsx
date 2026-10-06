@@ -139,7 +139,9 @@ export function SongWizardProvider({ children }: { children: ReactNode }) {
   const reset = () => { setData(INITIAL); setStep(1); };
 
   const canProceed = (screen: ScreenId): boolean => {
-    if (screen === "event") return !!data.eventId;
+    if (screen === "event") {
+      return data.eventId === "own" ? data.event.trim().length > 0 : !!data.eventId;
+    }
     if (screen === "heroes") return data.heroes.some((h) => h.name.trim().length > 0);
     if (screen === "feeling") return data.about.trim().length > 0 || data.mood.trim().length > 0;
     if (screen === "theme") return data.genre.trim().length > 0;
