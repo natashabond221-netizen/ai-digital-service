@@ -207,7 +207,9 @@ def test_slowdown_never_exceeds_its_own_cap(monkeypatch, tmp_path):
               for i in range(10)]
     asyncio.run(assemble_clip(videos, music_path=None, lyrics="строка",
                               job_id="jf", song_sec=200.0))
-    for cmd in calls:
+    # Только команда замедления: куски склейки тоже несут setpts (сброс
+    # времени куска), но к замедлению отношения не имеют.
+    for cmd in (c for c in calls if Path(str(c[-1])).name.startswith("slow_")):
         arg = next((a for a in cmd if "setpts" in str(a)), None)
         if arg:
             factor = float(str(arg).split("=")[1].split("*")[0])
@@ -238,7 +240,7 @@ def test_short_gap_does_not_slow_scenes(monkeypatch, tmp_path):
     asyncio.run(assemble_clip(videos, music_path=None, lyrics="строка",
                               job_id="jn",
                               song_sec=_covered(10) + cfg.CLIP_TAIL_MAX_SEC - 2.5))
-    assert not any("setpts" in " ".join(map(str, c)) for c in calls)
+    assert not any(Path(str(c[-1])).name.startswith("slow_") for c in calls)
 
 
 # ─── субтитры до конца песни ───

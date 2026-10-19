@@ -180,6 +180,78 @@ def build_concat_cmd(
     ]
 
 
+# Одинаковые параметры кодирования у всех кусков: без этого склейка
+# `-c copy` через concat-демультиплексор даёт битый поток.
+_PIECE_ENC = ["-c:v", "libx264", "-profile:v", "main", "-level", "3.1",
+              "-pix_fmt", "yuv420p", "-color_primaries", "bt709",
+              "-color_trc", "bt709", "-colorspace", "bt709", "-an"]
+
+
+def build_clip_concat_cmds(
+    norm_paths: list[str], durations: list[float], dest: str, workdir: str,
+    *, transitions: list[str] | None = None,
+) -> tuple[list[list[str]], str]:
+    """Склеивает сцены клипа кусками: та же картинка, что у build_concat_cmd.
+
+    Цепочка xfade на все сцены держит в памяти кадры каждой из них: прод
+    13.10.2026 — 16 входов, 2.1 ГБ и рост на VPS с 3.8 ГБ, клип не
+    склеился. Здесь каждый вызов ffmpeg берёт не больше двух входов: тело
+    сцены без краёв, переход из хвоста одной и начала следующей (XF
+    секунд), а в конце куски сшиваются без перекодирования. Хронометраж
+    тот же — Σ сцен − стыки × XF, — от него считаются титры.
+
+    Звук не нужен: музыка ложится поверх и заменяет дорожку целиком. Тишина
+    добавляется последним шагом, чтобы у клипа без музыки дорожка была.
+
+    Args:
+        norm_paths: нормализованные сцены по порядку.
+        durations: их длительности; файл длиннее обрезается до неё.
+        dest: путь склеенного mp4.
+        workdir: папка прогона; туда ложатся куски и `pieces.txt`.
+        transitions: имена xfade-переходов по стыкам по кругу; None или
+            пустой список — везде `fade`.
+
+    Returns:
+        Команды ffmpeg по порядку и текст `pieces.txt` — вызывающий пишет
+        его в workdir до последней команды.
+    """
+    kinds = transitions or ["fade"]
+    last = len(norm_paths) - 1
+    total = round(sum(durations) - last * XF, 3)
+    cmds: list[list[str]] = []
+    pieces: list[str] = []
+    for i, (src, d) in enumerate(zip(norm_paths, durations)):
+        start = XF if i > 0 else 0.0
+        end = round(d - XF, 3) if i < last else d
+        vf = f"trim=start={start}:end={end},setpts=PTS-STARTPTS"
+        if i == 0:
+            vf += ",fade=t=in:st=0:d=0.5"
+        if i == last:
+            vf += f",fade=t=out:st={round(end - start - 0.5, 3)}:d=0.5"
+        body = f"{workdir}/piece_b{i}.mp4"
+        cmds.append(["ffmpeg", "-y", "-i", src, "-vf", vf, *_PIECE_ENC, body])
+        pieces.append(body)
+        if i == last:
+            break
+        joint = f"{workdir}/piece_x{i}.mp4"
+        fc = (f"[0:v]trim=start={round(d - XF, 3)}:end={d},setpts=PTS-STARTPTS[a]; "
+              f"[1:v]trim=end={XF},setpts=PTS-STARTPTS[b]; "
+              f"[a][b]xfade=transition={kinds[i % len(kinds)]}:duration={XF}:offset=0")
+        cmds.append(["ffmpeg", "-y", "-i", src, "-i", norm_paths[i + 1],
+                     "-filter_complex", fc, *_PIECE_ENC, joint])
+        pieces.append(joint)
+
+    listing = "".join(f"file '{p}'\n" for p in pieces)
+    cmds.append([
+        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", f"{workdir}/pieces.txt",
+        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+        "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+        "-c:a", "aac", "-b:a", "192k", "-t", str(total),
+        "-movflags", "+faststart", dest,
+    ])
+    return cmds, listing
+
+
 def build_music_mix_cmd(
     video: str, music: str, sfx_events: list[tuple[str, float]],
     total: float, dest: str,
