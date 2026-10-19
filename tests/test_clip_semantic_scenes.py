@@ -275,13 +275,13 @@ def test_assembly_uses_each_scene_length_and_trims(monkeypatch, tmp_path):
         Path(dest).write_bytes(b"x")
         return dest
 
-    def fake_concat(paths, durations, dest, **kw):
+    def fake_concat(paths, durations, dest, workdir, **kw):
         concat["durations"] = list(durations)
-        return ["ffmpeg", "concat", dest]
+        return [["ffmpeg", "concat", dest]], ""
 
     monkeypatch.setattr(cp, "_run_ffmpeg", calls.append)
     monkeypatch.setattr(cp, "_download", fake_download)
-    monkeypatch.setattr(cp.asm, "build_concat_cmd", fake_concat)
+    monkeypatch.setattr(cp.asm, "build_clip_concat_cmds", fake_concat)
     monkeypatch.setattr(cfg, "MEDIA_DIR", tmp_path)
     monkeypatch.setattr(cfg, "CLIP_OUTRO_ENABLED", False)
     videos = [{"index": 0, "path": "http://v/0.mp4", "status": "done",
