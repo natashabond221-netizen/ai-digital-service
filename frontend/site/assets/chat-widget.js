@@ -7,7 +7,8 @@
   // API base — то же, что в form.html (action="https://api.aidigitalservice.ru/...")
   var API_BASE = 'https://api.aidigitalservice.ru';
 
-  var STORAGE_KEY = 'chat_session_id';
+  // v2 (28.10): сессии старого сайта были без согласия на ПДн — заводим заново.
+  var STORAGE_KEY = 'chat_session_id_v2';
 
   // ─── Состояние ───────────────────────────────────────────────────────────────
   var sessionId = null;
@@ -469,9 +470,10 @@
         });
       })
       .catch(function () {
-        // История недоступна (бэкенд выключен или другая ошибка) —
-        // если сессия есть, показываем экран чата без истории
-        switchToChat();
+        // История недоступна — не пускаем в чат мимо регистрации и согласия:
+        // забываем сессию, человек представится заново (бэк узнает его по почте).
+        sessionId = null;
+        try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
       });
   }
 

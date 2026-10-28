@@ -9,7 +9,7 @@ def test_prompt_includes_role_products_guardrails():
     cfg = load_tenant_config("ai_digital_service")
     p = build_system_prompt(cfg)
     assert cfg.persona.role in p
-    assert "Авто-Юрист" in p
+    assert "Сайт или лендинг с AI-ботом" in p
     assert cfg.guardrails.on_price_question in p
     assert cfg.guardrails.on_timeline_question in p
 

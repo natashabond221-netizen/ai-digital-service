@@ -14,9 +14,9 @@ def test_consultant_chain_exists_and_multi_provider():
 def test_load_tenant_config_ai_digital_service():
     cfg = load_tenant_config("ai_digital_service")
     assert cfg.tenant_id == "ai_digital_service"
-    assert len(cfg.knowledge.products) == 7
+    assert len(cfg.knowledge.products) == 6
     assert cfg.guardrails.max_messages_per_session == 30
-    assert "техническ" in cfg.guardrails.on_timeline_question.lower()
+    assert "10 рабочих дней" in cfg.guardrails.on_timeline_question
 
 
 def test_config_has_no_raw_jargon():
