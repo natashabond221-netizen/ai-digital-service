@@ -9,11 +9,8 @@
 <meta property="og:description" content="AI-бот отвечает за минуту и передаёт заявку в amoCRM и Telegram. Днём и ночью.">
 <meta name="theme-color" content="#0b0518">
 <link rel="icon" href="assets/logo-a.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=JetBrains+Mono&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/home.css?v=1">
-<link rel="stylesheet" href="assets/chat.css?v=1">
+<link rel="stylesheet" href="assets/fonts.css?v=1">
+<link rel="stylesheet" href="assets/home.css?v=2">
 </head>
 <body>
 
@@ -191,9 +188,9 @@
   <div class="wrap">
     <div><p class="mono label">Ролики</p><h2 class="h2">И ещё — ролики для Reels</h2><p class="lead">Клипы на песни и ролики с AI-аватаром для брендов и блогеров. Сценарий, монтаж, графика.</p><p class="pr">от 10 000 ₽</p><a class="btn btn-2" href="#zayavka" data-need="Ролик Reels">Обсудить ролик</a></div>
     <div class="strip">
-      <div class="glass reel"><div class="in wait">ждёт ролика:<br>клип Studio</div></div>
-      <div class="glass reel"><div class="in wait">ждёт ролика:<br>ролик с аватаром</div></div>
-      <div class="glass reel"><div class="in wait">ждёт ролика:<br>клип Studio</div></div>
+      <figure class="glass reel"><video src="assets/reels/reel-klip.mp4" poster="assets/reels/reel-klip.webp" controls playsinline preload="none"></video><figcaption class="mono">Клип на песню</figcaption></figure>
+      <figure class="glass reel"><video src="assets/reels/reel-avatar.mp4" poster="assets/reels/reel-avatar.webp" controls playsinline preload="none"></video><figcaption class="mono">Ролик с AI-аватаром</figcaption></figure>
+      <figure class="glass reel"><video src="assets/reels/reel-biznes.mp4" poster="assets/reels/reel-biznes.webp" controls playsinline preload="none"></video><figcaption class="mono">Реклама автосервиса</figcaption></figure>
     </div>
   </div>
 </section>
@@ -235,9 +232,9 @@
       <details open><summary>Бот не наговорит клиенту лишнего?</summary><p>Бот отвечает по вашим материалам: прайсу, условиям, срокам. Если ответа нет, он так и говорит: «уточню у менеджера» — и передаёт заявку человеку. Все реплики вы проверяете до запуска.</p></details>
       <details><summary>У нас нет amoCRM. Это обязательно?</summary><p>Нет. Заявки могут приходить сразу в Telegram или VK. Если захотите CRM — подключим amoCRM или Битрикс24.</p></details>
       <details><summary>Можно только бота, без нового сайта?</summary><p>Да. Бота можно поставить на ваш сайт или запустить в Telegram и VK.</p></details>
-      <details><summary>Сколько это стоит?</summary><p>Сайт с ботом — от 30 000 ₽, бот в Telegram или VK — от 10 000 ₽, ролик для Reels — от 10 000 ₽. Точную цену назовём после разговора о задаче. <span class="wait">[ждёт данных: ежемесячные расходы после запуска]</span></p></details>
+      <details><summary>Сколько это стоит?</summary><p>Сайт с ботом — от 30 000 ₽, бот в Telegram или VK — от 10 000 ₽, ролик для Reels — от 10 000 ₽. Точную цену назовём после разговора о задаче. Работа нейросети после запуска оплачивается отдельно по тарифу провайдера — расход под ваш поток заявок посчитаем до старта.</p></details>
       <details><summary>Сколько времени до запуска?</summary><p>Сайт с ботом — от 10 рабочих дней после получения материалов, больше страниц и интеграций — до 21 дня.</p></details>
-      <details><summary>Где хранятся данные клиентов?</summary><p class="wait">[ждёт данных: ответ про хранение персональных данных и 152-ФЗ]</p></details>
+      <details><summary>Где хранятся данные клиентов?</summary><p>Заявки с нашего сайта хранятся на сервере в России. Для вашего бота заранее расскажем, какие данные и куда он передаёт, и поможем оформить согласие и политику по 152-ФЗ.</p></details>
     </div>
   </div>
 </section>
@@ -260,7 +257,7 @@
           <label><input type="checkbox" name="need" value="Ролик Reels"><span>Ролик Reels</span></label>
         </div>
         <label>Пара слов о задаче<textarea name="comment" rows="3"></textarea></label>
-        <label class="agree"><input type="checkbox" name="agree" required><span>Согласен на обработку персональных данных <span class="wait">[ждёт данных: ссылка на политику]</span></span></label>
+        <label class="agree"><input type="checkbox" name="agree" required><span>Согласен на обработку персональных данных по <a href="politika.html" target="_blank">политике конфиденциальности</a></span></label>
         <button class="btn btn-1" type="submit">Обсудить проект</button>
         <p class="formmsg" id="formmsg" role="alert"></p>
         <p class="hint">Ответим в рабочее время, обычно в тот же день.</p>
@@ -282,10 +279,9 @@
 </main>
 
 <footer class="foot">
-  <div class="wrap"><span class="logo"><img src="assets/logo-a.svg" alt="">AI Digital Service</span><span>Сайты, AI-боты и amoCRM для бизнеса</span><span class="wait">[ждёт данных: реквизиты]</span><span>© 2026</span></div>
+  <div class="wrap"><span class="logo"><img src="assets/logo-a.svg" alt="">AI Digital Service</span><span>Сайты, AI-боты и amoCRM для бизнеса</span><span>Горбунов Михаил Владимирович, самозанятый, ИНН 595700976599</span><a href="politika.html">Политика конфиденциальности</a><span>© 2026</span></div>
 </footer>
 
-<script src="assets/home.js?v=1"></script>
-<script src="assets/chat-widget.js?v=2"></script>
+<script src="assets/home.js?v=2"></script>
 </body>
 </html>
