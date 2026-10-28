@@ -1,0 +1,203 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#faf9f5;color:#141413}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>План развития «Мой Риелтор»</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Prata&family=Golos+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Раскладка: одна колонка-документ, этапы — вертикальная линия времени с плашками срока и цены.
+   Один тёплый тёмный вид, как у прототипа сайта (осознанно, тема хоста не переключает). */
+:root{
+  --night:#16120e; --panel:#211b15; --panel-2:#2a221a;
+  --oak:#c89b6a; --cream:#f3eadf; --dust:#b3a593; --line:rgba(243,234,223,.14);
+  --warn:#e8b86a;
+  --f-display:"Prata","Georgia",serif;
+  --f-body:"Golos Text",-apple-system,"Segoe UI",system-ui,sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--night);color:var(--cream);font-family:var(--f-body);font-size:16.5px;line-height:1.6;-webkit-font-smoothing:antialiased}
+.wrap{max-width:820px;margin:0 auto;padding-inline:20px;padding-block:40px 80px}
+h1,h2,h3{font-family:var(--f-display);font-weight:400;letter-spacing:-.01em;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,8vw,52px);line-height:1.08;margin-bottom:16px}
+h2{font-size:clamp(25px,5.6vw,34px);line-height:1.15;margin-bottom:10px}
+h3{font-family:var(--f-body);font-weight:600;font-size:18px;margin-bottom:4px}
+p{margin:0 0 12px;color:var(--dust);max-width:64ch}
+strong{color:var(--cream);font-weight:600}
+a{color:var(--oak)}
+.eyebrow{font-size:12px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--oak);margin:0 0 12px}
+.lede{font-size:18px;color:var(--dust)}
+.proto{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:22px;padding:16px 18px;border:1px solid var(--line);border-radius:16px;background:var(--panel)}
+.proto p{margin:0;flex:1 1 240px}
+.btn{display:inline-block;font:600 15px/1 var(--f-body);color:var(--night);background:var(--oak);padding:14px 18px;border-radius:999px;text-decoration:none}
+.btn:focus-visible{outline:2px solid var(--cream);outline-offset:3px}
+section{padding-top:56px}
+.quote{font-family:var(--f-display);font-size:clamp(21px,4.6vw,27px);line-height:1.35;color:var(--cream);margin:0;padding-left:18px;border-left:2px solid var(--oak)}
+
+/* этапы */
+.stage{position:relative;padding-left:28px;margin-top:30px}
+.stage::before{content:"";position:absolute;left:5px;top:10px;bottom:-30px;width:2px;background:var(--line)}
+.stage:last-of-type::before{bottom:0}
+.stage::after{content:"";position:absolute;left:0;top:8px;width:12px;height:12px;border-radius:50%;background:var(--oak)}
+.stage .meta{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 16px}
+.chip{font-size:13px;padding:4px 11px;border-radius:999px;border:1px solid var(--line);color:var(--dust);white-space:nowrap}
+.chip.price{color:var(--night);background:var(--oak);border-color:var(--oak);font-weight:600;font-variant-numeric:tabular-nums}
+.feats{display:grid;gap:10px}
+.feat{background:var(--panel);border-radius:14px;padding:14px 16px;min-width:0}
+.feat p{margin:0;font-size:15.5px}
+.feat.new{background:var(--panel-2);box-shadow:inset 0 0 0 1px rgba(200,155,106,.35)}
+.badge{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--oak);margin-bottom:4px}
+
+ol.flow{margin:6px 0 0;padding:0;list-style:none;display:grid;gap:10px;counter-reset:f}
+ol.flow li{counter-increment:f;display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;align-items:start}
+ol.flow li::before{content:counter(f);font-family:var(--f-display);font-size:22px;color:var(--oak);line-height:1.3}
+ol.flow li span{color:var(--dust)}
+
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px;margin-top:8px}
+.metric{border-top:2px solid var(--oak);padding-top:12px}
+.metric b{display:block;font-family:var(--f-display);font-weight:400;font-size:24px;color:var(--cream);margin-bottom:4px}
+.metric span{color:var(--dust);font-size:15px}
+
+ul.rules{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+ul.rules li{padding:12px 14px;border-radius:12px;border:1px solid rgba(232,184,106,.3);background:rgba(232,184,106,.06);color:var(--dust);font-size:15.5px}
+ul.rules li strong{color:var(--warn)}
+
+.next{margin-top:56px;padding:22px;border-radius:20px;background:var(--panel)}
+.next p{margin-bottom:16px}
+footer{margin-top:48px;color:var(--dust);font-size:13.5px}
+</style>
+
+<div class="wrap">
+  <p class="eyebrow">Предложение · AI Digital Service</p>
+  <h1>План развития агентства «Мой Риелтор»</h1>
+  <p class="lede">Цель плана: агентство не теряет ни одной заявки, выделяется среди пермских агентств и зарабатывает не только на сделке, но и после неё. При этом всё работает без постоянного участия владельца.</p>
+
+  <div class="proto">
+    <p><strong>Прототип главной страницы.</strong> Прокрутка ведёт по квартире от двери до балкона. Видео в прототипе сделано нейросетью, на рабочем сайте будут ваши объекты.</p>
+    <a class="btn" href="./">Открыть прототип</a>
+  </div>
+
+  <section>
+    <p class="eyebrow">Что меняется для клиента</p>
+    <p class="quote">Клиент видит квартиру и район раньше, чем доедет. Ответ получает за минуту. Продавец каждую неделю знает, как идёт продажа. А после покупки агентство помогает с ремонтом и мебелью.</p>
+  </section>
+
+  <section>
+    <p class="eyebrow">Этапы</p>
+    <h2>Пять шагов, каждый окупает следующий</h2>
+
+    <div class="stage">
+      <h3>Этап 1. Пилот: ни одной потерянной заявки</h3>
+      <div class="meta"><span class="chip">2–4 недели</span><span class="chip price">стоимость при обсуждении</span></div>
+      <div class="feats">
+        <div class="feat"><strong>Бот-приёмщик в Telegram, MAX и на сайте</strong><p>Отвечает за минуту, в том числе ночью и в выходные. Уточняет бюджет, район и ипотеку.</p></div>
+        <div class="feat"><strong>Запись на онлайн-показ</strong><p>Клиент выбирает время в календаре, бот напоминает за час. Ездите только на те квартиры, что понравились.</p></div>
+        <div class="feat"><strong>Единая база клиентов</strong><p>Все заявки в одном месте со статусами. Система сама напоминает, кому перезвонить.</p></div>
+        <div class="feat"><strong>Объявление из фото с телефона</strong><p>Описание пишет нейросеть, объявление само выходит на Авито, Циан и Домклик через их официальные каналы загрузки.</p></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <h3>Этап 2. То, чего нет у конкурентов</h3>
+      <div class="meta"><span class="chip">1–2 месяца</span><span class="chip price">стоимость при обсуждении</span></div>
+      <div class="feats">
+        <div class="feat"><strong>Прогулка по каждой квартире</strong><p>Риелтор снимает минуту на телефон, на сайте получается прогулка при прокрутке, как в прототипе.</p></div>
+        <div class="feat"><strong>Карточка района по генплану Перми</strong><p>К каждому объекту автоматически прикладываются школы, сады, парки и будущие стройки по открытым данным города.</p></div>
+        <div class="feat"><strong>Подбор квартиры словами</strong><p>Клиент пишет «двушка рядом с хорошей школой до 7 млн», бот подбирает варианты из вашей базы.</p></div>
+        <div class="feat"><strong>Еженедельный отчёт продавцу</strong><p>Просмотры на площадках, звонки, показы. Продавцу проще доверить вам эксклюзивную продажу.</p></div>
+        <div class="feat"><strong>Ипотечный калькулятор с предпроверкой</strong><p>Примерный платёж и шансы на одобрение. Решение банка не заменяет, на сайте так и написано.</p></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <h3>Этап 3. Договоры без бумажной рутины</h3>
+      <div class="meta"><span class="chip">3–4 недели</span><span class="chip price">стоимость при обсуждении</span><span class="chip">+ проверка шаблонов юристом</span></div>
+      <p>Данные по сделке вводятся один раз, а все документы собираются из них сами. Риелтор не перепечатывает паспорта и кадастровые номера, и в договоре нет опечаток.</p>
+      <ol class="flow">
+        <li><span><strong>Карточка сделки.</strong> Стороны, паспортные данные, объект, кадастровый номер, цена, сумма задатка, сроки. Часть полей бот собирает у клиентов сам: они присылают данные в чат.</span></li>
+        <li><span><strong>Договор задатка или аванса.</strong> Готов за минуту в Word и PDF. Система подсказывает, что выбрать: задаток при срыве сделки возвращается в двойном размере, аванс — просто возвращается.</span></li>
+        <li><span><strong>Основной договор купли-продажи.</strong> Из той же карточки, с учётом ипотеки, материнского капитала, долей и несовершеннолетних собственников. Для случаев, где закон требует нотариуса, система предупреждает.</span></li>
+        <li><span><strong>Сроки под контролем.</strong> Напоминания сторонам и риелтору: когда истекает задаток, когда выход на сделку, какие справки ещё не собраны.</span></li>
+      </ol>
+      <div class="feats" style="margin-top:14px">
+        <div class="feat new"><span class="badge">Важно</span><p>Шаблоны договоров один раз проверяет юрист агентства, и только после этого система начинает по ним работать. Риелтор перед подписанием сверяет готовый договор, система ответственность не снимает.</p></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <h3>Этап 4. Пакет новосёла: доход после сделки</h3>
+      <div class="meta"><span class="chip">старт вручную — 1 месяц</span><span class="chip">без вложений в разработку на старте</span></div>
+      <p>Покупатель квартиры сразу ищет ремонт, мебель и дизайнера. Агентство узнаёт о нём первым и может закрыть эту заботу через проверенных партнёров, получая от них вознаграждение.</p>
+      <ol class="flow">
+        <li><span><strong>Ключи выданы.</strong> Бот поздравляет и предлагает пакет новосёла: дизайн-проект, ремонт, электрика и сантехника, мебель, переезд, клининг.</span></li>
+        <li><span><strong>Вау-момент.</strong> «Хотите увидеть свою квартиру с ремонтом?» По фото пустой квартиры нейросеть показывает 2–3 варианта интерьера.</span></li>
+        <li><span><strong>Клиент выбирает, что ему нужно.</strong> Контакт уходит партнёру с отдельного согласия клиента.</span></li>
+        <li><span><strong>Партнёр платит агентству</strong> процент или фиксированную сумму за клиента. Система считает, кто кого привёл, и шлёт партнёрам отчёт.</span></li>
+      </ol>
+      <div class="feats" style="margin-top:14px">
+        <div class="feat new"><span class="badge">Первые партнёры</span><p>Электрика и сантехника, один дизайнер интерьеров, одна мебельная фирма. Пять первых покупателей проводим вручную. Если ремонт закажет хотя бы каждый третий, автоматизируем и добавляем партнёров.</p></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <h3>Этап 5. Агентство работает без владельца</h3>
+      <div class="meta"><span class="chip">от 3 месяцев</span><span class="chip price">стоимость при обсуждении</span></div>
+      <div class="feats">
+        <div class="feat"><strong>Видеоаватар риелтора</strong><p>Приветствие на сайте и ответы на частые вопросы лицом и голосом риелтора. Делается по одному фото и записи голоса.</p></div>
+        <div class="feat"><strong>Ролики по каждому объекту</strong><p>Из той же съёмки получаются короткие видео для ВКонтакте и Telegram.</p></div>
+        <div class="feat"><strong>Оценка цены по похожим квартирам</strong><p>Риелтор приходит к продавцу с готовой ценой и обоснованием.</p></div>
+        <div class="feat"><strong>Проверка документов</strong><p>Заказ выписки из реестра недвижимости и список проверок по квартире прямо в карточке сделки. Выписка оплачивается отдельно.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="eyebrow">Для риелторов</p>
+    <h2>Почему риелторам выгодно работать в «Мой Риелтор»</h2>
+    <p>Автоматизация нужна не только клиентам. Она же помогает агентству привлекать и удерживать сильных риелторов: у них появляется больше сделок и меньше рутины, чем в любом другом агентстве города.</p>
+    <div class="feats">
+      <div class="feat"><strong>Клиенты приходят готовыми</strong><p>Бот уже уточнил бюджет, район и ипотеку и записал клиента на показ. Риелтор не тратит вечер на «здравствуйте, сколько стоит».</p></div>
+      <div class="feat"><strong>Объявление за пять минут</strong><p>Фото с телефона, а описание, выкладка на Авито, Циан и Домклик и прогулка для сайта делаются сами.</p></div>
+      <div class="feat"><strong>Договор за минуту</strong><p>Задаток и основной договор собираются из карточки сделки по шаблонам, которые проверил юрист.</p></div>
+      <div class="feat"><strong>Проще брать эксклюзивы</strong><p>У риелтора есть что показать продавцу: прогулка по квартире, карточка района и еженедельный отчёт. У конкурентов этого нет.</p></div>
+      <div class="feat"><strong>Доход сверх комиссии</strong><p>Риелтор получает долю от партнёрских заказов своих покупателей: ремонт, мебель, дизайн. Размер доли агентство устанавливает само.</p></div>
+      <div class="feat"><strong>Всё видно в одном месте</strong><p>Свои клиенты, показы, сделки на каждом этапе и начисления. Без таблиц и тетрадей.</p></div>
+      <div class="feat"><strong>Новичок быстрее выходит на сделки</strong><p>Скрипты, подсказки бота и готовые документы снимают самое трудное в первые месяцы.</p></div>
+    </div>
+    <p style="margin-top:18px" class="quote">«У нас риелтор занимается людьми и сделками, а всю бумажную и рекламную рутину делает система».</p>
+  </section>
+
+  <section>
+    <p class="eyebrow">Как поймём, что работает</p>
+    <h2>Считаем с первого дня пилота</h2>
+    <div class="metrics">
+      <div class="metric"><b>Время ответа</b><span>Сейчас часы, цель — минута.</span></div>
+      <div class="metric"><b>Заявки → показы → сделки</b><span>Сколько доходит на каждом шаге.</span></div>
+      <div class="metric"><b>Эксклюзивные договоры</b><span>Главный показатель второго этапа.</span></div>
+      <div class="metric"><b>Время на договор</b><span>Сейчас часы, цель — минуты.</span></div>
+      <div class="metric"><b>Заказы у партнёров</b><span>Доля покупателей, заказавших ремонт или мебель.</span></div>
+    </div>
+  </section>
+
+  <section>
+    <p class="eyebrow">Обязательные условия</p>
+    <h2>Что делаем по закону с самого начала</h2>
+    <ul class="rules">
+      <li><strong>Персональные данные.</strong> Согласие на обработку на сайте и уведомление в Роскомнадзор до запуска рекламы.</li>
+      <li><strong>Паспортные данные в договорах.</strong> Хранятся в защищённой базе, доступ только у риелтора сделки и юриста.</li>
+      <li><strong>Передача контакта партнёрам.</strong> Только с отдельной отметкой клиента «согласен на передачу данных партнёрам».</li>
+      <li><strong>Без звонков роботом.</strong> Бот отвечает на входящие и пишет только тем, кто сам оставил заявку.</li>
+      <li><strong>Нейросетевые картинки помечены.</strong> Визуализация ремонта и мебели подписывается как иллюстрация, рядом настоящие фото.</li>
+      <li><strong>Маркировка рекламы.</strong> Реклама в соцсетях маркируется, в договоре прописываем, кто за это отвечает.</li>
+    </ul>
+  </section>
+
+  <div class="next">
+    <p class="eyebrow">Следующий шаг</p>
+    <h2>Начнём с пилота</h2>
+    <p>За неделю запускаем бота и запись на онлайн-показ. Через месяц сравниваем цифры с сегодняшними и решаем, идём ли дальше. Если цифры не выросли, расходимся без обязательств.</p>
+  </div>
+
+  <footer>AI Digital Service · Стоимость каждого этапа — при обсуждении на личной встрече.</footer>
+</div>
+
+</body></html>

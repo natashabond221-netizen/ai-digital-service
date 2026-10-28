@@ -1,0 +1,309 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#faf9f5;color:#141413}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Мой Риелтор · концепт</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Prata&family=Golos+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Раскладка: прокрутка = прогулка по квартире. Липкая сцена с кадрами видео, подписи по комнатам; ниже — объекты, район, запись на показ.
+   Один тёплый вид осознанно (цвета вечерней квартиры), тема хоста не переключает. */
+:root{
+  --night:#16120e;      /* фон: тёплый почти чёрный */
+  --panel:#211b15;
+  --oak:#c89b6a;        /* акцент: дуб пола */
+  --cream:#f3eadf;      /* текст */
+  --dust:#b3a593;       /* вторичный текст */
+  --line:rgba(243,234,223,.14);
+  --f-display:"Prata","Georgia",serif;
+  --f-body:"Golos Text",-apple-system,"Segoe UI",system-ui,sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{background:var(--night)}
+body{margin:0;background:var(--night);color:var(--cream);font-family:var(--f-body);font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+h1,h2,h3{font-family:var(--f-display);font-weight:400;letter-spacing:-.01em;text-wrap:balance;margin:0}
+
+.concept{position:relative;z-index:20;padding:8px 16px;font-size:12.5px;color:var(--night);background:var(--oak);text-align:center}
+
+header.top{position:absolute;z-index:15;left:0;right:0;top:14px;display:flex;justify-content:space-between;align-items:center;padding-inline:20px;pointer-events:none}
+.logo{font-family:var(--f-display);font-size:20px;pointer-events:auto;padding:8px 14px;border-radius:14px;background:rgba(22,18,14,.72);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.logo small{display:block;font-family:var(--f-body);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--dust)}
+.top .cta-mini{pointer-events:auto;font-size:13px;font-weight:600;padding:9px 14px;border-radius:999px;border:1px solid var(--line);background:rgba(22,18,14,.55);backdrop-filter:blur(6px);text-decoration:none}
+
+/* --- прогулка --- */
+.walk{position:relative;height:620vh}
+.stage{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden;display:grid}
+.stage canvas{grid-area:1/1;width:100%;height:100%;display:block}
+.shade{grid-area:1/1;background:linear-gradient(180deg,rgba(22,18,14,.55) 0%,transparent 16%,transparent 46%,rgba(22,18,14,.65) 60%,rgba(22,18,14,.93) 74%,rgba(22,18,14,.98) 100%);pointer-events:none}
+.caps{grid-area:1/1;position:relative;pointer-events:none}
+.cap{position:absolute;left:12px;right:12px;bottom:calc(62px + env(safe-area-inset-bottom,0px));text-shadow:0 1px 3px rgba(0,0,0,.7),0 2px 18px rgba(0,0,0,.6);opacity:0;transform:translateY(14px);transition:opacity .45s ease,transform .45s ease}
+.cap.on{opacity:1;transform:none}
+.cap .room{display:block;font-weight:600;font-size:13px;letter-spacing:.16em;text-transform:uppercase;color:var(--oak);margin:0 0 10px}
+.cap h1,.cap h2{font-family:var(--f-body);font-weight:600;color:#fff;letter-spacing:-.015em;font-size:clamp(26px,7vw,52px);line-height:1.12;max-width:17ch}
+.cap p{display:none;margin:12px 0 0;color:#d9cdbd;max-width:34ch;font-size:16.5px}
+.cap .btn{margin-top:14px}
+.cap .btn{pointer-events:auto;margin-top:18px}
+.btn{display:inline-block;font:600 15px/1 var(--f-body);color:var(--night);background:var(--oak);padding:15px 20px;border-radius:999px;text-decoration:none;border:0;cursor:pointer}
+.btn:focus-visible,.cta-mini:focus-visible{outline:2px solid var(--cream);outline-offset:3px}
+
+.rooms{position:absolute;left:12px;right:12px;bottom:calc(20px + env(safe-area-inset-bottom,0px));display:flex;gap:6px;pointer-events:none;}
+.rooms span{flex:1;min-width:0;font-size:11px;letter-spacing:-.01em;font-weight:500;color:#cfc3b3;padding-top:8px;border-top:2px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .3s,border-color .3s}
+.rooms span.on{color:var(--cream);border-color:var(--oak)}
+.hint{position:absolute;left:50%;top:46%;transform:translateX(-50%);white-space:nowrap;font-size:13px;color:var(--cream);padding:8px 14px;border-radius:999px;background:rgba(22,18,14,.72);transition:opacity .4s}
+
+@media (min-width:900px){
+  .stage{grid-template-columns:minmax(0,1fr) calc(100svh * 9 / 16);}
+  .stage canvas,.shade{grid-area:1/2}
+  .caps{grid-area:1/1}
+  .cap p{display:block}
+  .cap{left:5vw;right:3vw;max-width:560px;bottom:auto;top:50%;transform:translateY(calc(-50% + 14px))}
+  .cap.on{transform:translateY(-50%)}
+  .rooms{left:7vw;right:auto;width:min(520px,40vw);bottom:48px}
+  .hint{grid-area:1/2}
+  .shade{background:linear-gradient(90deg,rgba(22,18,14,.5),transparent 30%)}
+}
+
+/* --- ниже прогулки --- */
+main{position:relative;z-index:2;background:var(--night)}
+.sec{max-width:1080px;margin:0 auto;padding-inline:20px;padding-block:72px 8px}
+.eyebrow{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--oak);margin:0 0 12px}
+.sec h2{font-size:clamp(28px,6vw,44px);line-height:1.12;margin-bottom:12px}
+.lede{color:var(--dust);max-width:58ch;margin:0 0 28px}
+.example{display:inline-block;font-size:11.5px;color:var(--dust);border:1px dashed var(--line);border-radius:999px;padding:3px 10px;margin-bottom:16px}
+
+.objects{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:16px}
+.obj{background:var(--panel);border-radius:18px;overflow:hidden;min-width:0}
+.obj .ph{aspect-ratio:4/5;background-size:cover;background-position:center;max-width:100%}
+.obj .body{padding:14px 16px 18px;display:grid;gap:4px}
+.obj .price{font-family:var(--f-display);font-size:24px;font-variant-numeric:tabular-nums}
+.obj .meta{color:var(--dust);font-size:14px}
+.obj .show{text-decoration:none;margin-top:10px;font:600 14px var(--f-body);color:var(--oak);background:none;border:1px solid var(--line);border-radius:999px;padding:10px 14px;cursor:pointer;justify-self:start}
+
+.district{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));align-items:start}
+.map{background:var(--panel);border-radius:18px;padding:12px;min-width:0}
+.map svg{width:100%;height:auto;display:block}
+.facts{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:18px;row-gap:14px;margin:0;padding:0;list-style:none}
+.facts li{grid-column:1/-1;display:grid;grid-template-columns:96px minmax(0,1fr);grid-template-columns:subgrid;align-items:baseline;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.facts b{font-family:var(--f-display);font-weight:400;font-size:26px;line-height:1;white-space:nowrap;color:var(--oak);font-variant-numeric:tabular-nums}
+.facts span{color:var(--dust);min-width:0}
+.facts strong{color:var(--cream);font-weight:500;display:block}
+
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:16px;counter-reset:s}
+.step{border-top:2px solid var(--oak);padding-top:14px}
+.step h3{font-size:21px;margin-bottom:6px}
+.step p{color:var(--dust);margin:0}
+
+form.book{background:var(--panel);border-radius:22px;padding:22px;display:grid;gap:14px;max-width:560px}
+form.book label{display:grid;gap:6px;font-size:14px;color:var(--dust)}
+form.book input,form.book select{font:16px var(--f-body);color:var(--cream);background:var(--night);border:1px solid var(--line);border-radius:12px;padding:13px 14px;width:100%}
+form.book input:focus,form.book select:focus{outline:none;border-color:var(--oak)}
+.row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:14px}
+.done{color:var(--oak);font-size:15px;margin:0}
+
+footer{max-width:1080px;margin:0 auto;padding-inline:20px;padding-block:64px 48px;color:var(--dust);font-size:13.5px;display:grid;gap:8px}
+footer .logo{color:var(--cream)}
+
+@media (prefers-reduced-motion:reduce){.cap,.rooms span{transition:none}}
+</style>
+
+<div class="concept">Концепт главной страницы для агентства «Мой Риелтор» от AI Digital Service. Видео и объекты сгенерированы нейросетью для показа идеи.</div>
+
+
+
+<section class="walk" id="walk" aria-label="Прогулка по квартире">
+  <div class="stage">
+    <header class="top">
+  <div class="logo">Мой Риелтор<small>Пермь · недвижимость</small></div>
+  <a class="cta-mini" href="#book">Онлайн-показ</a>
+</header>
+    <canvas id="cv" aria-hidden="true"></canvas>
+    <div class="shade"></div>
+    <div class="hint" id="hint">Листайте вниз — зайдём в квартиру</div>
+    <div class="caps">
+      <div class="cap on" data-from="0" data-to=".08">
+        <p class="room">Онлайн-показ</p>
+        <h1>Покажем квартиру, не выходя из дома</h1>
+        <p>Риелтор проведёт вас по квартире по видеосвязи и ответит на вопросы, пока вы на диване.</p>
+        <a class="btn" href="#book">Записаться на показ</a>
+      </div>
+      <div class="cap" data-from=".18" data-to=".31">
+        <p class="room">Прихожая</p>
+        <h2>Документы проверим заранее</h2>
+        <p>Юридическая чистота каждой сделки: собственники, обременения, история квартиры.</p>
+      </div>
+      <div class="cap" data-from=".4" data-to=".53">
+        <p class="room">Кухня</p>
+        <h2>Ипотеку одобрим, пока выбираете кухню</h2>
+        <p>Подаём заявку в несколько банков сразу и ищем лучшую ставку.</p>
+      </div>
+      <div class="cap" data-from=".62" data-to=".75">
+        <p class="room">Гостиная</p>
+        <h2>Квартиры по всей Перми</h2>
+        <p>Подберём под ваш бюджет и район, без пустых поездок по объявлениям.</p>
+      </div>
+      <div class="cap" data-from=".86" data-to="1.01">
+        <p class="room">Балкон</p>
+        <h2>Знаем, что построят рядом</h2>
+        <p>Разбираем генплан города: дороги, школы и парки вокруг будущей квартиры.</p>
+      </div>
+    </div>
+    <div class="rooms" id="rooms"><span class="on">Дверь</span><span>Прихожая</span><span>Кухня</span><span>Гостиная</span><span>Балкон</span></div>
+  </div>
+</section>
+
+<main>
+  <section class="sec" id="objects">
+    <p class="eyebrow">Объекты</p>
+    <h2>Квартиры, которые можно посмотреть сегодня</h2>
+    <p class="lede">Каждую квартиру риелтор покажет онлайн. На сайте — короткое видео, по которому понятно, стоит ли ехать.</p>
+    <span class="example">Пример карточек: цены и адреса условные</span>
+    <div class="objects" id="objs"></div>
+  </section>
+
+  <section class="sec" id="district">
+    <p class="eyebrow">Анализ района</p>
+    <h2>Квартира — это ещё и всё, что вокруг</h2>
+    <p class="lede">К каждому объекту прикладываем карточку района по генплану Перми: что уже есть рядом и что появится.</p>
+    <span class="example">Пример карточки района: данные условные</span>
+    <div class="district">
+      <div class="map">
+        <svg viewBox="0 0 400 300" role="img" aria-label="Схема района с квартирой, школой, парком и будущей дорогой">
+          <rect width="400" height="300" rx="12" fill="#1a1510"/>
+          <path d="M-10 230 C 90 200, 160 260, 260 225 S 380 190, 420 210 L 420 310 L -10 310 Z" fill="#23303a"/>
+          <text x="300" y="268" fill="#7f97a8" font-size="12" font-family="Golos Text, sans-serif">Кама</text>
+          <g stroke="#3a3027" stroke-width="10" fill="none" stroke-linecap="round">
+            <path d="M20 60 H380"/><path d="M120 20 V200"/><path d="M280 20 V190"/>
+          </g>
+          <path d="M20 140 C 120 130, 220 150, 380 120" stroke="#c89b6a" stroke-width="4" stroke-dasharray="8 8" fill="none"/>
+          <text x="236" y="112" fill="#c89b6a" font-size="11" font-family="Golos Text, sans-serif">новая дорога · 2028</text>
+          <rect x="300" y="78" width="70" height="40" rx="8" fill="#2c3a26"/>
+          <text x="314" y="103" fill="#a9c49a" font-size="11" font-family="Golos Text, sans-serif">парк</text>
+          <rect x="40" y="80" width="62" height="36" rx="8" fill="#33291f"/>
+          <text x="52" y="103" fill="#d8c7b1" font-size="11" font-family="Golos Text, sans-serif">школа</text>
+          <circle cx="200" cy="96" r="30" fill="none" stroke="#c89b6a" stroke-opacity=".35"/>
+          <circle cx="200" cy="96" r="9" fill="#c89b6a"/>
+          <text x="214" y="88" fill="#f3eadf" font-size="12" font-family="Golos Text, sans-serif">ваша квартира</text>
+        </svg>
+      </div>
+      <ul class="facts">
+        <li><b>7</b><span><strong>минут пешком до школы</strong>Средняя школа и два детских сада в радиусе 600 м</span></li>
+        <li><b>4</b><span><strong>минуты до набережной</strong>Парк и выход к Каме</span></li>
+        <li><b>2028</b><span><strong>новая дорога по генплану</strong>Разгрузит выезд из района в час пик</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="sec">
+    <p class="eyebrow">Как проходит сделка</p>
+    <h2>Три шага от показа до ключей</h2>
+    <div class="steps">
+      <div class="step"><h3>Онлайн-показ</h3><p>Смотрите квартиру по видеосвязи, ездите только на ту, что понравилась.</p></div>
+      <div class="step"><h3>Проверка и ипотека</h3><p>Проверяем документы и одобряем ипотеку параллельно, чтобы не терять неделю.</p></div>
+      <div class="step"><h3>Сделка</h3><p>Готовим договор, сопровождаем расчёты и передачу ключей.</p></div>
+    </div>
+  </section>
+
+  <section class="sec" id="book">
+    <p class="eyebrow">Запись</p>
+    <h2>Запишитесь на онлайн-показ</h2>
+    <p class="lede">Три вопроса, и риелтор подберёт квартиры к показу.</p>
+    <form class="book" id="bookForm">
+      <div class="row2">
+        <label for="f-budget">Бюджет
+          <select id="f-budget"><option>до 5 млн ₽</option><option selected>5–8 млн ₽</option><option>8–12 млн ₽</option><option>больше 12 млн ₽</option></select>
+        </label>
+        <label for="f-area">Район
+          <select id="f-area"><option>Любой</option><option>Свердловский</option><option selected>Мотовилихинский</option><option>Дзержинский</option><option>Индустриальный</option><option>Ленинский</option><option>Кировский</option><option>Орджоникидзевский</option></select>
+        </label>
+      </div>
+      <label for="f-mort">Ипотека
+        <select id="f-mort"><option selected>Нужна</option><option>Не нужна</option><option>Пока не знаю</option></select>
+      </label>
+      <label for="f-phone">Телефон или Telegram
+        <input id="f-phone" inputmode="tel" placeholder="+7 900 000-00-00" autocomplete="off">
+      </label>
+      <button class="btn" type="submit">Записаться на показ</button>
+      <p class="done" id="done" hidden>В прототипе заявка никуда не уходит. На рабочем сайте её примет бот: уточнит детали и запишет вас к риелтору в календарь.</p>
+    </form>
+  </section>
+
+  <footer>
+    <div class="logo">Мой Риелтор</div>
+    <div>Пермь, ул. Ленина, 38А</div>
+    <div>Концепт: AI Digital Service</div>
+  </footer>
+</main>
+
+<script>
+(() => {
+  const N = 244;              // число кадров прогулки
+  const src = i => 'frames3/f' + String(i + 1).padStart(3, '0') + '.webp';
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const walk = document.getElementById('walk');
+  const caps = [...document.querySelectorAll('.cap')];
+  const rooms = [...document.querySelectorAll('#rooms span')];
+  const hint = document.getElementById('hint');
+  const imgs = new Array(N);
+  let cur = -1, want = 0;
+
+  function load(i) {
+    if (imgs[i]) return imgs[i];
+    const im = new Image(); im.decoding = 'async'; im.src = src(i);
+    im.onload = () => { if (i === want || cur < 0) draw(); };
+    return imgs[i] = im;
+  }
+  // сначала каждый 8-й кадр — прогулка листается сразу, потом добираем остальные
+  for (let s of [8, 4, 2, 1]) for (let i = 0; i < N; i += s) load(i);
+
+  function size() {
+    const r = cv.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1);
+    cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d);
+    cur = -1; draw();
+  }
+  function nearest(i) {
+    for (let k = 0; k < N; k++) {
+      for (const j of [i - k, i + k]) if (j >= 0 && j < N && imgs[j] && imgs[j].complete && imgs[j].naturalWidth) return j;
+    }
+    return -1;
+  }
+  function draw() {
+    const j = nearest(want); if (j < 0 || j === cur) return;
+    const im = imgs[j], W = cv.width, H = cv.height;
+    const s = Math.max(W / im.naturalWidth, H / im.naturalHeight);
+    const w = im.naturalWidth * s, h = im.naturalHeight * s;
+    ctx.drawImage(im, (W - w) / 2, (H - h) / 2, w, h);
+    cur = j;
+  }
+  function onScroll() {
+    const r = walk.getBoundingClientRect();
+    const p = Math.min(1, Math.max(0, -r.top / (r.height - innerHeight)));
+    want = Math.min(N - 1, Math.round(p * (N - 1)));
+    draw();
+    caps.forEach(c => c.classList.toggle('on', p >= +c.dataset.from && p < +c.dataset.to));
+    const room = Math.min(4, Math.floor(p * 5 + 0.0001));
+    rooms.forEach((s, k) => s.classList.toggle('on', k <= room));
+    hint.style.opacity = p > 0.02 ? 0 : 1;
+  }
+  let ticking = false;
+  addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; onScroll(); }); } }, { passive: true });
+  addEventListener('resize', size);
+  size(); onScroll();
+
+  // карточки объектов из кадров прогулки
+  const objs = [
+    { f: .45, price: '6 950 000 ₽', meta: '2-комнатная · 58 м² · Мотовилихинский' },
+    { f: .7,  price: '8 400 000 ₽', meta: '3-комнатная · 76 м² · Свердловский' },
+    { f: .97, price: '5 300 000 ₽', meta: '1-комнатная · 41 м² · вид на Каму' },
+  ];
+  document.getElementById('objs').innerHTML = objs.map(o =>
+    '<article class="obj"><div class="ph" style="background-image:url(' + src(Math.round(o.f * (N - 1))) + ')"></div>' +
+    '<div class="body"><div class="price">' + o.price + '</div><div class="meta">' + o.meta + '</div>' +
+    '<a class="show" href="#book">Показать онлайн</a></div></article>').join('');
+
+  document.getElementById('bookForm').addEventListener('submit', e => {
+    e.preventDefault(); document.getElementById('done').hidden = false;
+  });
+})();
+</script>
+
+</body></html>
