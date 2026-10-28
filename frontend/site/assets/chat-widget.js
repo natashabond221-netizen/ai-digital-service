@@ -14,7 +14,7 @@
   var panelOpen = false;
 
   // ─── DOM-элементы (создаются при инициализации) ────────────────────────────
-  var fab, panel, regScreen, chatScreen, regForm, regName, regEmail, regPhone, regErr;
+  var fab, panel, regScreen, chatScreen, regForm, regName, regEmail, regPhone, regAgree, regErr;
   var chatLog, chatInput, sendBtn, typingEl;
 
   // ─── Инициализация ─────────────────────────────────────────────────────────
@@ -69,6 +69,16 @@
     regEmail = makeInput('email', 'chat-email', 'Email', false);
     regPhone = makeInput('tel', 'chat-phone', 'Телефон', false);
 
+    // Согласие на обработку ПДн: без него диалог не начинается (152-ФЗ).
+    var regAgreeWrap = document.createElement('label');
+    regAgreeWrap.className = 'chat-agree';
+    regAgree = document.createElement('input');
+    regAgree.type = 'checkbox';
+    regAgreeWrap.appendChild(regAgree);
+    var regAgreeText = document.createElement('span');
+    regAgreeText.innerHTML = 'Согласен на обработку персональных данных и передачу переписки сервису нейросети по <a href="politika.html" target="_blank">политике</a>';
+    regAgreeWrap.appendChild(regAgreeText);
+
     regErr = document.createElement('div');
     regErr.className = 'chat-reg-err';
     regErr.setAttribute('role', 'alert');
@@ -82,6 +92,7 @@
     regForm.appendChild(regName.wrap);
     regForm.appendChild(regEmail.wrap);
     regForm.appendChild(regPhone.wrap);
+    regForm.appendChild(regAgreeWrap);
     regForm.appendChild(regErr);
     regForm.appendChild(regSubmit);
     regForm.addEventListener('submit', function (ev) { ev.preventDefault(); submitRegister(); });
@@ -178,6 +189,10 @@
     // Хотя бы один из email/phone обязателен
     if (!email && !phone) {
       showRegErr('Укажите email или телефон — хотя бы одно поле.');
+      return;
+    }
+    if (!regAgree.checked) {
+      showRegErr('Нужно согласие на обработку персональных данных.');
       return;
     }
     hideRegErr();
