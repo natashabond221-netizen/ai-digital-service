@@ -52,15 +52,12 @@ header.top{position:absolute;z-index:15;left:0;right:0;top:14px;display:flex;jus
 .hint{position:absolute;left:50%;top:46%;transform:translateX(-50%);white-space:nowrap;font-size:13px;color:var(--cream);padding:8px 14px;border-radius:999px;background:rgba(22,18,14,.72);transition:opacity .4s}
 
 @media (min-width:900px){
-  .stage{grid-template-columns:minmax(0,1fr) calc(100svh * 9 / 16);}
-  .stage canvas,.shade{grid-area:1/2}
-  .caps{grid-area:1/1}
+  /* квартира на весь экран, как на телефоне; подписи слева поверх затемнения */
   .cap p{display:block}
   .cap{left:5vw;right:3vw;max-width:560px;bottom:auto;top:50%;transform:translateY(calc(-50% + 14px))}
   .cap.on{transform:translateY(-50%)}
   .rooms{left:7vw;right:auto;width:min(520px,40vw);bottom:48px}
-  .hint{grid-area:1/2}
-  .shade{background:linear-gradient(90deg,rgba(22,18,14,.5),transparent 30%)}
+  .shade{background:linear-gradient(90deg,rgba(22,18,14,.88) 0%,rgba(22,18,14,.6) 32%,transparent 58%),linear-gradient(180deg,rgba(22,18,14,.5) 0%,transparent 18%,transparent 80%,rgba(22,18,14,.7) 100%)}
 }
 
 /* --- ниже прогулки --- */
