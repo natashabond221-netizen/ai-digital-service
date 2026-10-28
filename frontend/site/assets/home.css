@@ -290,7 +290,9 @@ section{position:relative}
   .top .wrap{height:64px}.top nav{display:none}.logo img{width:28px;height:28px}.logo{font-size:15px}
   .top .btn{padding:8px 14px;font-size:14px}
   .hero{padding-top:104px}
-  .hero .wrap,.pain .wrap,.svc .wrap,.reels .wrap,.faq .wrap,.final .wrap,.auto .head,.cases .grid{grid-template-columns:1fr;gap:40px}
+  /* minmax(0,1fr): длинная почта и ряд кнопок не растягивают колонку шире экрана */
+  .hero .wrap,.pain .wrap,.svc .wrap,.reels .wrap,.faq .wrap,.final .wrap,.auto .head,.cases .grid{grid-template-columns:minmax(0,1fr);gap:40px}
+  .contacts div{grid-template-columns:90px minmax(0,1fr)}.contacts a{overflow-wrap:anywhere}
   .hero .btns .btn{width:100%}
   .facts{gap:20px;margin-top:40px}.facts b{font-size:22px}.facts span{font-size:12px}
   .hero-dev{margin:20px auto 0;width:min(320px,82vw);justify-self:center}
