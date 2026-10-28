@@ -187,3 +187,28 @@ def test_history_битый_id_404_а_не_500(client):
     """Аудит 02.10.2026: мусор вместо UUID ронял ручку в 500."""
     resp = client.get("/chat/history/notauuid")
     assert resp.status_code == 404
+
+
+def test_register_marks_lead_source_for_panel_badge(client, db_factory):
+    """Панель читает источник из utm_source — лид из чата должен быть «chat_widget»."""
+    client.post("/chat/register", json={"name": "Игорь", "email": "igor@example.com"})
+    db = db_factory()
+    lead = db.execute(select(InboundLead).where(InboundLead.email == "igor@example.com")).scalar_one()
+    assert lead.utm.get("utm_source") == "chat_widget"
+
+
+def test_sessions_lists_conversations_with_contact_and_last_message(client, monkeypatch):
+    async def _fake_run_turn(**kw):
+        return {"reply": "Сайт с ботом — от 30 000 ₽.", "intent": "price", "is_hot_lead": True}
+
+    monkeypatch.setattr("backend.api.chat.run_turn", _fake_run_turn)
+    reg = client.post("/chat/register", json={"name": "Вера", "phone": "+79005556677"}).json()
+    client.post("/chat/message", json={"session_id": reg["session_id"], "text": "Сколько стоит сайт?"})
+
+    resp = client.get("/chat/sessions")
+    assert resp.status_code == 200
+    row = next(r for r in resp.json() if r["session_id"] == reg["session_id"])
+    assert row["name"] == "Вера"
+    assert row["phone"] == "+79005556677"
+    assert row["messages"] == 2
+    assert row["first_question"] == "Сколько стоит сайт?"

@@ -75,7 +75,8 @@ async def register(body: RegisterIn, db: Session = Depends(get_db)) -> RegisterO
             phone=body.phone,
             name=body.name,
             roi_answers={},
-            utm={"source": "chat_widget"},
+            # utm_source — по нему панель ставит бейдж «💬 Чат».
+            utm={"utm_source": "chat_widget"},
         )
         db.add(lead)
         db.flush()
@@ -182,3 +183,47 @@ async def history(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
         .order_by(ChatMessage.created_at)
     ).scalars().all()
     return [{"role": r.role, "content": r.content} for r in rows]
+
+
+@router.get("/sessions")
+async def sessions(limit: int = 50, db: Session = Depends(get_db)) -> list[dict]:
+    """Список разговоров для панели оператора: свежие сверху.
+
+    Снаружи адрес закрыт паролем nginx (открыты только register и message);
+    панель ходит на бэкенд изнутри.
+
+    Args:
+        limit: сколько последних разговоров вернуть.
+        db: сессия БД.
+
+    Returns:
+        Список {session_id, created_at, name, email, phone, messages,
+        first_question, last_at}.
+    """
+    rows = db.execute(
+        select(ChatSession, InboundLead)
+        .outerjoin(InboundLead, InboundLead.id == ChatSession.lead_id)
+        .order_by(ChatSession.created_at.desc())
+        .limit(min(limit, 200))
+    ).all()
+    out = []
+    for chat, lead in rows:
+        msgs = db.execute(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == chat.id)
+            .order_by(ChatMessage.created_at)
+        ).scalars().all()
+        first = next((m.content for m in msgs if m.role == "user"), None)
+        email = lead.email if lead else None
+        out.append({
+            "session_id": str(chat.id),
+            "created_at": chat.created_at.isoformat() if chat.created_at else None,
+            "name": lead.name if lead else None,
+            # Заглушка, которую ставит register без почты, оператору не нужна.
+            "email": None if email and email.endswith("@nomail.local") else email,
+            "phone": lead.phone if lead else None,
+            "messages": len(msgs),
+            "first_question": first,
+            "last_at": msgs[-1].created_at.isoformat() if msgs and msgs[-1].created_at else None,
+        })
+    return out

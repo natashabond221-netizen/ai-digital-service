@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import os
 from collections import defaultdict
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 import pandas as pd
@@ -85,6 +87,9 @@ _SOURCE_BADGES = {
     # Лендинг песен и клипов — отдельный продукт со своим разговором,
     # его заявки нельзя путать с лидами старой витрины.
     "landing_studio": "🎵 Studio",
+    # Новая главная aidigitalservice.ru (28.10): форма заявки и чат-консультант.
+    "site_home": "🌐 Сайт",
+    "chat_widget": "💬 Чат",
 }
 
 
@@ -1396,7 +1401,9 @@ def render_inbound() -> None:
     for it in items:
         roi = it.get("computed_roi_rub")
         roi_label = f"{roi} ₽/мес" if roi is not None else "—"
-        badge = source_badge((it.get("utm") or {}).get("utm_source"))
+        utm = it.get("utm") or {}
+        # Старые лиды чата писали источник в ключ "source".
+        badge = source_badge(utm.get("utm_source") or utm.get("source"))
         with st.expander(
             f"{it['email']} · {it.get('niche_type') or '—'} · ROI {roi_label} · {badge}"
         ):
@@ -1495,9 +1502,59 @@ def _gen_media(kind: str, draft_id: str, aspect: str) -> None:
                    f"создать: {data.get('error', '')}. Попробуйте ещё раз.")
 
 
-tab_inbox, tab_review, tab_weights, tab_hunter, tab_inbound, tab_content = st.tabs(
+def _msk(iso: str | None) -> str:
+    """ISO-время из API → «28.10 21:47» по Москве."""
+    if not iso:
+        return "—"
+    try:
+        return datetime.fromisoformat(iso).astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m %H:%M")
+    except ValueError:
+        return iso[:16]
+
+
+def render_chats() -> None:
+    """Вкладка «Чаты»: разговоры посетителей с AI-консультантом на сайте."""
+    st.subheader("Чаты с сайта")
+    try:
+        items = _api_get("/chat/sessions", params={"limit": 100}) or []
+    except httpx.HTTPError as e:
+        st.error(f"Не удалось загрузить чаты: {e}")
+        return
+    if not items:
+        st.info("Пока нет ни одного разговора.")
+        return
+
+    table = pd.DataFrame([{
+        "Начат (МСК)": _msk(it.get("created_at")),
+        "Имя": it.get("name") or "—",
+        "Почта": it.get("email") or "—",
+        "Телефон": it.get("phone") or "—",
+        "Сообщений": it.get("messages", 0),
+        "Первый вопрос": it.get("first_question") or "—",
+    } for it in items])
+    st.dataframe(table, hide_index=True, use_container_width=True)
+
+    labels = {
+        it["session_id"]: f"{_msk(it.get('created_at'))} · {it.get('name') or 'Без имени'} · "
+                          f"{it.get('email') or it.get('phone') or 'без контактов'}"
+        for it in items
+    }
+    sid = st.selectbox("Открыть переписку", list(labels), format_func=labels.get)
+    try:
+        history = _api_get(f"/chat/history/{sid}") or []
+    except httpx.HTTPError as e:
+        st.error(f"Не удалось загрузить переписку: {e}")
+        return
+    if not history:
+        st.caption("В этом разговоре ещё нет сообщений.")
+    for m in history:
+        with st.chat_message("user" if m.get("role") == "user" else "assistant"):
+            st.markdown(m.get("content", ""))
+
+
+tab_inbox, tab_review, tab_weights, tab_hunter, tab_inbound, tab_chats, tab_content = st.tabs(
     ["📋 Inbox", "🔔 Требует внимания", "⚖️ Веса", "🔎 Hunter",
-     "📨 Входящие холодные", "🎨 Контент"]
+     "📨 Входящие холодные", "💬 Чаты", "🎨 Контент"]
 )
 with tab_inbox:
     render_inbox()
@@ -1509,5 +1566,7 @@ with tab_hunter:
     render_hunter()
 with tab_inbound:
     render_inbound()
+with tab_chats:
+    render_chats()
 with tab_content:
     render_content()
