@@ -1,110 +1,291 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI Digital Service — мультиагентные системы для бизнеса России и соседних стран</title>
-<meta name="description" content="Превращаем рутину бизнеса в работу ИИ-агентов. Строим мультиагентные системы для бизнеса России и соседних стран. Посчитайте вашу выгоду за минуту.">
+<title>AI Digital Service — сайты с AI-ботом и amoCRM для бизнеса</title>
+<meta name="description" content="Делаем сайты и ботов, которые отвечают клиенту за минуту, уточняют бюджет и сроки и передают заявку в amoCRM и Telegram. Сайт с ботом — от 30 000 ₽.">
+<meta property="og:title" content="Сайт, который не теряет ни одного клиента">
+<meta property="og:description" content="AI-бот отвечает за минуту и передаёт заявку в amoCRM и Telegram. Днём и ночью.">
+<meta name="theme-color" content="#0b0518">
+<link rel="icon" href="assets/logo-a.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/site.css?v=8">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=JetBrains+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/home.css?v=1">
+<link rel="stylesheet" href="assets/chat.css?v=1">
 </head>
 <body>
 
-  <!-- ═══ HERO (тёмный) ═══ -->
-  <header class="hero">
-    <div class="eyebrow">AI Digital Service</div>
-    <h1>Превращаем рутину бизнеса<br>в работу <span class="accent arc">ИИ-агентов</span></h1>
-    <p>Проектируем и внедряем мультиагентные системы для бизнеса России и соседних стран: меньше ручной работы, быстрее реакция на клиента, выше маржа.</p>
-    <!-- Hero-визуал крупной полосой ВЫШЕ кнопок. <img hero.webp> — fallback (no-JS / reduced-motion);
-         .hero-anim наполняет JS-модулем поверх картинки (см. assets/hero-anim.js). -->
-    <div class="hero-visual" aria-hidden="true">
-      <img src="assets/hero.webp" alt="" width="1024" height="1024">
-      <div class="hero-anim"></div>
-    </div>
-    <div class="hero-actions">
-      <a class="btn btn-primary" href="form.html">Посчитать выгоду →</a>
-      <a class="btn btn-outline" href="#products">Смотреть продукты</a>
-    </div>
-    <div class="micro">Ответ на почту · без звонков · бесплатно</div>
-  </header>
+<header class="top" id="top">
+  <div class="wrap">
+    <a class="logo" href="#"><img src="assets/logo-a.svg" alt="">AI Digital Service</a>
+    <nav><a href="#uslugi">Услуги</a><a href="#avtomatizaciya">Автоматизация</a><a href="#keysy">Кейсы</a><a href="#voprosy">Вопросы</a></nav>
+    <a class="btn btn-2" href="#zayavka">Обсудить проект</a>
+  </div>
+</header>
 
-  <!-- ═══ КАК ЭТО РАБОТАЕТ ═══ -->
-  <section class="section">
-    <div class="eyebrow">Как это работает</div>
-    <h2>Три шага до работающей системы</h2>
-    <p class="lead">Без долгих обследований: начинаем с вашей самой болезненной задачи и расширяемся, если результат устроил.</p>
-    <div class="cards steps reveal">
-      <div class="card"><div class="num">Шаг 1</div><h3>Экспресс-аудит</h3><p>Вы отвечаете на несколько вопросов по своей нише. Мы находим, где утекают часы и деньги.</p></div>
-      <div class="card"><div class="num">Шаг 2</div><h3>Расчёт выгоды</h3><p>Считаем потенциальную экономию в рублях и предлагаем конкретный пакет под вашу задачу.</p></div>
-      <div class="card"><div class="num">Шаг 3</div><h3>Внедрение системы</h3><p>Собираем мультиагентную систему на готовых проверенных блоках и подключаем к вашим каналам.</p></div>
+<main>
+<!-- 1. Первый экран -->
+<section class="hero">
+  <svg class="ribbons" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="rg1" x1="0" x2="1"><stop offset="0" stop-color="#7c3aed" stop-opacity="0"/><stop offset=".35" stop-color="#7c3aed" stop-opacity=".5"/><stop offset="1" stop-color="#60a5fa" stop-opacity=".5"/></linearGradient>
+      <linearGradient id="rg2" x1="0" x2="1"><stop offset="0" stop-color="#c084fc" stop-opacity="0"/><stop offset=".5" stop-color="#a855f7" stop-opacity=".32"/><stop offset="1" stop-color="#60a5fa" stop-opacity=".2"/></linearGradient>
+      <linearGradient id="rg3" x1="0" x2="1"><stop offset="0" stop-color="#60a5fa" stop-opacity="0"/><stop offset=".6" stop-color="#60a5fa" stop-opacity=".26"/><stop offset="1" stop-color="#8b5cf6" stop-opacity=".38"/></linearGradient>
+    </defs>
+    <path d="M-80 900 C 320 900, 560 600, 800 500 S 1000 440, 1060 440 L 1060 520 C 980 520, 900 530, 820 570 S 380 960, -80 960 Z" fill="url(#rg2)"/>
+    <path d="M-80 790 C 360 800, 600 520, 820 420 S 1000 360, 1060 360 L 1060 430 C 960 430, 880 450, 800 490 S 400 880, -80 880 Z" fill="url(#rg1)"/>
+    <path d="M1000 400 C 1160 400, 1200 520, 1260 600 S 1360 700, 1500 700 L 1500 760 C 1340 760, 1280 690, 1220 640 S 1120 470, 1000 470 Z" fill="url(#rg3)"/>
+    <path d="M1000 330 C 1140 330, 1180 250, 1240 200 S 1360 150, 1500 150 L 1500 190 C 1380 190, 1300 220, 1260 260 S 1120 390, 1000 390 Z" fill="url(#rg3)"/>
+  </svg>
+  <div class="wrap">
+    <div>
+      <p class="mono label" style="border:0;padding:0;margin-bottom:24px">Сайты · AI-боты · amoCRM</p>
+      <h1>Сайт, который <em>не теряет</em> ни одного клиента</h1>
+      <p class="lead">AI-бот отвечает за минуту, уточняет задачу, бюджет и сроки и передаёт заявку в amoCRM и Telegram. Днём и ночью.</p>
+      <div class="btns"><a class="btn btn-1" href="#zayavka">Обсудить проект</a><a class="btn btn-2" href="#put">Как это работает ↓</a></div>
+      <div class="facts"><div><b>1 мин</b><span>ответ клиенту</span></div><div><b>24/7</b><span>без выходных</span></div><div><b>от 10 дней</b><span>до запуска</span></div></div>
     </div>
-  </section>
-
-  <!-- ═══ 7 ПРОДУКТОВ ═══ -->
-  <section class="section" id="products" style="padding-top:0;">
-    <div class="eyebrow">Продукты</div>
-    <h2>Что мы строим под <span class="arc">вашу нишу</span></h2>
-    <p class="lead">Семь готовых направлений. Каждое закрывает конкретную боль отрасли — точный пакет подбираем по вашему ОКВЭД и ответам аудита.</p>
-    <div class="cards reveal">
-      <div class="card"><span class="asset"><img src="assets/niche-manufacturing.webp" alt="Авто-Пилорама" width="1024" height="1024" loading="lazy"></span><h3>Авто-Пилорама</h3><p>Производство: дефицит материала всплывает уже после того, как срок обещан клиенту. Связываем склад, производство и продажи в единый контур — дефицит виден заранее.</p></div>
-      <div class="card"><span class="asset"><img src="assets/niche-legal.webp" alt="Авто-Юрист" width="1024" height="1024" loading="lazy"></span><h3>Авто-Юрист</h3><p>Юристам и консалтингу: типовые договоры собираются вручную, каждая правка — риск ошибки. AI-ассистент готовит документы из шаблона за минуты.</p></div>
-      <div class="card"><span class="asset"><img src="assets/niche-wholesale.webp" alt="Авто-Сейлз" width="1024" height="1024" loading="lazy"></span><h3>Авто-Сейлз</h3><p>Опт и снабжение: сделку забирает тот, кто ответил первым. Квалифицируем входящие за минуты и подсказываем, по какой заявке звонить раньше.</p></div>
-      <div class="card"><span class="asset"><img src="assets/niche-services.webp" alt="Авто-Сервис" width="1024" height="1024" loading="lazy"></span><h3>Авто-Сервис</h3><p>Сервису: один-два плохих отзыва «не дозвонишься» — минус 20–30% записи. Держим клиента в курсе статуса автоматически, админ перестаёт быть узким горлышком.</p></div>
-      <div class="card"><span class="asset"><img src="assets/niche-accountant.webp" alt="Авто-Бухгалтер" width="1024" height="1024" loading="lazy"></span><h3>Авто-Бухгалтер</h3><p>Бухгалтерам: полдня в неделю — напоминания клиентам про первичку и сроки. Бот сам напоминает, собирает документы и складывает в одну папку.</p></div>
-      <div class="card"><span class="asset"><img src="assets/niche-seller.webp" alt="Авто-Селлер" width="1024" height="1024" loading="lazy"></span><h3>Авто-Селлер</h3><p>Селлерам WB/Ozon: конкурент снизил цену ночью — вы узнаёте утром, потеряв позиции. Агент следит за ценами круглосуточно и пересчитывает вашу с защитой маржи.</p></div>
-      <div class="card"><span class="asset"><img src="assets/niche-assistant.webp" alt="Авто-Помощник" width="1024" height="1024" loading="lazy"></span><h3>Авто-Помощник</h3><p>Собственнику: день расходится на мелочи в мессенджерах и таблицах. Начинаем с одного Telegram-бота под самую болезненную рутину и наращиваем дальше.</p></div>
-    </div>
-  </section>
-
-  <!-- ═══ КЕЙСЫ (собственные разработки) ═══ -->
-  <section class="section" style="padding-top:0;">
-    <div class="eyebrow">Кейсы</div>
-    <h2>Сначала строим для себя</h2>
-    <p class="lead">Не показываем выдуманных клиентов. Показываем системы, которые построили сами и гоняем на собственных задачах.</p>
-    <div class="cards cases reveal">
-      <div class="card">
-        <span class="badge prod">в проде</span>
-        <h3>AI-SDR</h3>
-        <p>Мультиагентная воронка продаж на собственном outbound: поиск компаний, квалификация по ИКП, генерация персональных писем и обработка ответов. Работает в проде, на живых пилотах.</p>
+    <div class="hero-dev">
+      <div class="glass screen">
+        <div class="bar"><div class="d"><i></i><i></i><i></i></div>AI-помощник · Кухни на заказ<span class="r online">● онлайн</span></div>
+        <div class="chat">
+          <div class="m cl">Сколько стоит кухня 3 метра?</div>
+          <div class="m bot">Зависит от фасадов. Подскажите, какой бюджет и к какому сроку нужна кухня?</div>
+          <div class="m cl">До 250 тыс., к Новому году</div>
+          <div class="m bot">Успеваем. Записал вас на бесплатный замер, дизайнер позвонит завтра до 12.</div>
+        </div>
       </div>
-      <div class="card">
-        <span class="badge personal">личный R&amp;D</span>
-        <h3>AI-Trader</h3>
-        <p>Каскад из шести агентов с инженерной защитой Iron Hand (пять veto-правил: любое NO отклоняет сигнал). Личный R&amp;D, режим dry-run — отрабатываем дисциплину принятия решений.</p>
+      <div class="stand"></div><div class="base"></div>
+      <div class="card tgc"><span class="ic tg"><svg width="16" height="16" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M21.5 4.5 2.8 11.7c-.9.4-.9 1.6.1 1.9l4.7 1.5 1.8 5.6c.2.7 1.1.9 1.6.4l2.6-2.4 4.9 3.6c.6.4 1.4.1 1.6-.6l3.2-15.4c.2-.9-.7-1.6-1.8-1.3Z"/></svg></span><div><div class="mono" style="font-size:12px">Telegram · менеджеру</div><div style="font-size:14.5px;font-weight:500"><span class="warm"></span>Новая заявка: кухня, 250 000 ₽</div></div></div>
+      <div class="card crm"><div class="k"><span class="mono" style="font-size:12px">amoCRM</span><span class="tag">квалифицирован</span></div><div class="n">Кухня 3 м, к Новому году</div><div class="kv"><span>Бюджет</span><b>250 000 ₽</b></div><div class="kv"><span>Следующий шаг</span><b>замер</b></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 2. Боль -->
+<section class="sec pain">
+  <div class="wrap">
+    <div><h2 class="h2">Клиент написал в 21:47.<br>Менеджер увидел в 9:30.</h2><p class="lead">За ночь он успел написать ещё в три компании. Кухню закажет у той, что ответила первой.</p></div>
+    <div class="inbox">
+      <div class="it"><div class="h"><span>Сайт · 21:47</span><b>не отвечено</b></div><p>Здравствуйте, сколько стоит угловая кухня?</p></div>
+      <div class="it"><div class="h"><span>WhatsApp · 22:15</span><b>не отвечено</b></div><p>Вы делаете шкафы-купе на заказ?</p></div>
+      <div class="it"><div class="h"><span>VK · 23:02</span><b>не отвечено</b></div><p>Можно замер в субботу?</p></div>
+      <p class="sub">Знакомо? Дальше — как это выглядит, когда отвечает бот.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 3. Сцена «путь заявки» -->
+<section class="scene" id="put" aria-label="Путь одной заявки: от сайта до менеджера">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div>
+        <div class="steps" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="cap" data-s="1"><p class="mono label">01 · Сайт</p><h3>Клиент пишет вам в любое время.</h3><p>С сайта, из Telegram или VK — хоть в пятницу в 21:47.</p></div>
+        <div class="cap" data-s="2"><p class="mono label">02 · AI-бот</p><h3>Бот отвечает за минуту.</h3><p>И спрашивает то, что спросил бы ваш лучший менеджер: задача, бюджет, сроки.</p></div>
+        <div class="cap" data-s="3"><p class="mono label">03 · amoCRM и Битрикс24</p><h3>Переписка становится сделкой.</h3><p>Не теряется в мессенджере: контакт и все ответы сразу в вашей CRM.</p></div>
+        <div class="cap" data-s="4"><p class="mono label">04 · Воронка</p><h3>Сделка сама встаёт на нужный этап.</h3><p>Менеджеру ставится задача. Ничего не нужно переносить руками.</p></div>
+        <div class="cap" data-s="5"><p class="mono label">05 · Telegram и VK</p><h3>Менеджер узнаёт сразу.</h3><p>Всё главное — в одном сообщении. CRM открывать не нужно.</p></div>
+        <div class="cap" data-s="6"><p class="mono label">Итог</p><h3>Пока вы отдыхали, бот записал клиента на замер.</h3><p>Сайт, бот, CRM и уведомления — одна система. Соберём такую под ваш бизнес.</p><div class="btns"><a class="btn btn-1" href="#zayavka">Обсудить проект</a><a class="btn btn-2" href="#uslugi">Посмотреть цены ↓</a></div></div>
       </div>
-      <div class="card">
-        <span class="badge rd">R&amp;D / PoC</span>
-        <h3>Survival Hub</h3>
-        <p>Proof of Concept мультиагентной архитектуры: построены агенты и контур, часть переносится на SaaS-модель. Демонстрирует применимость подхода к новым задачам.</p>
-      </div>
-      <div class="card">
-        <span class="badge prod">в проде</span>
-        <h3>AI-Консультант</h3>
-        <p>Агент, с которым вы общаетесь на этом сайте прямо сейчас, — наша собственная разработка. Отвечает круглосуточно без участия человека, понимает вопросы по нишам и помогает подобрать решение.</p>
-        <button class="btn btn-outline" type="button" onclick="window.openWidget && window.openWidget()">Попробовать прямо тут →</button>
+      <div class="dev" id="dev">
+        <div class="glass screen">
+          <div class="bar"><div class="d"><i></i><i></i><i></i></div><span id="devTitle">kuhni-perm.ru</span><span class="r mono" style="font-size:12px">пт, 21:47</span></div>
+        </div>
+        <div class="stand"></div><div class="base"></div>
+
+        <div class="layer l1" data-l="1"><div class="site"><div class="nv"><i></i>Кухни<span>Замер</span><span>Контакты</span></div><h4>Кухни на заказ в Перми</h4><span class="sb">Рассчитать кухню</span><div class="ph"></div>
+          <div class="widget"><div class="h">AI-помощник <span class="online">● онлайн</span></div><div class="m cl on" style="max-width:100%;font-size:14px">Здравствуйте! Сколько стоит угловая кухня, примерно 3 метра?</div></div></div></div>
+
+        <div class="layer l2" data-l="2"><div class="chat">
+          <div class="m bot">Добрый вечер! Какие фасады хотите: плёнка, пластик или эмаль?</div>
+          <div class="m cl">Эмаль, светлые</div>
+          <div class="m bot">На какой бюджет ориентируетесь и к какому сроку нужна кухня?</div>
+          <div class="m cl">Где-то до 250 тысяч. Хотим к Новому году</div>
+          <div class="m bot">Успеваем, если замер на этой неделе. Могу записать: четверг 10:00 или суббота 12:00.</div>
+          <div class="m cl">Суббота. Ирина, +7 912 000-00-00</div>
+        </div></div>
+
+        <div class="layer l3" data-l="3">
+          <div class="env"><div class="a">Ирина · угловая кухня</div><div class="b">до 250 000 ₽ · к Новому году · 7 сообщений</div>
+            <svg class="cursor" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2 L4 19 L8.5 14.8 L11.6 21.5 L14.4 20.3 L11.4 13.7 L17.5 13.7 Z" fill="#fff" stroke="#8b5cf6" stroke-width="1.4" stroke-linejoin="round"/></svg></div>
+          <div class="folder"><div class="f"></div><span class="mono" style="font-size:12px">amoCRM</span></div>
+        </div>
+
+        <div class="layer l4" data-l="4"><div class="crmui">
+          <div class="cols" id="cols">
+            <div class="col"><div class="h">Новая заявка</div><div class="g"></div><div class="g"></div></div>
+            <div class="col"><div class="h">Квалифи&shy;цирован</div><div class="g"></div></div>
+            <div class="col"><div class="h">Замер назначен</div><div class="g" style="margin-top:52px"></div></div>
+            <div class="col"><div class="h">Проект и смета</div><div class="g"></div><div class="g"></div></div>
+            <div class="col"><div class="h">Договор</div><div class="g"></div></div>
+            <div class="deal" id="deal">Угловая кухня 3 м, эмаль<br>250 000 ₽</div>
+          </div>
+          <div class="panel"><span class="tag">квалифицирован</span><div class="ti">Угловая кухня 3 м, эмаль</div>
+            <div class="kv"><span>Бюджет</span><b>250 000 ₽</b></div><div class="kv"><span>Контакт</span><b>Ирина</b></div><div class="kv"><span>Район</span><b>Мотовилиха</b></div><div class="kv"><span>Срок</span><b>к Новому году</b></div><div class="kv"><span>Источник</span><b>Сайт · AI-бот</b></div>
+            <div class="task">Задача Алексею: подтвердить замер · сб, 12:00</div></div>
+        </div></div>
+
+        <div class="pills" aria-hidden="true"><div class="pill"><b>задача</b>угловая кухня, 3 м, эмаль</div><div class="pill"><b>бюджет</b>до 250 000 ₽</div><div class="pill"><b>срок</b>к Новому году</div></div>
+
+        <div class="ntf tgn"><div class="hd"><span class="ic tg"><svg width="16" height="16" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M21.5 4.5 2.8 11.7c-.9.4-.9 1.6.1 1.9l4.7 1.5 1.8 5.6c.2.7 1.1.9 1.6.4l2.6-2.4 4.9 3.6c.6.4 1.4.1 1.6-.6l3.2-15.4c.2-.9-.7-1.6-1.8-1.3Z"/></svg></span><span class="who">Telegram · Бот заявок · сейчас</span></div>
+          <div class="body"><span class="warm"></span><b>Новая заявка с сайта</b><br>Угловая кухня 3 м, эмаль<br>Бюджет: до 250 000 ₽ · к Новому году<br>Ирина, Мотовилиха · +7 912 000-00-00<br>Замер: сб, 12:00</div>
+          <div class="acts"><span>Открыть сделку</span><span>Позвонить</span></div></div>
+        <div class="ntf vkn"><div class="hd" style="margin:0"><span class="ic vk">VK</span><div><div class="who">VK · сообщество</div><div style="font-size:14px;font-weight:500">Новая заявка с сайта</div></div></div></div>
       </div>
     </div>
-  </section>
+    <span class="note">Пример диалога. Имя и телефон вымышлены.</span>
+  </div>
+</section>
 
-  <!-- ═══ БЛОК ВЫГОДЫ + CTA ═══ -->
-  <section class="cta-block" id="vygoda">
-    <div class="eyebrow" style="color:var(--blue-light);">Ваша выгода</div>
-    <div class="figure reveal">до 40 часов в месяц</div>
-    <h2>Узнайте, сколько сэкономит <span class="arc">ваш бизнес</span></h2>
-    <p>Ответьте на несколько вопросов по своей нише — посчитаем потенциальную выгоду в рублях и пришлём расчёт на почту. Без звонков и обязательств.</p>
-    <a class="btn btn-primary" href="form.html">Посчитать выгоду →</a>
-  </section>
+<!-- 4. Услуги и цены -->
+<section class="sec svc" id="uslugi">
+  <div class="wrap">
+    <div><p class="mono label">Услуги</p><h2 class="h2">Что делаем</h2><p class="lead">Можно всё вместе, можно по отдельности.</p></div>
+    <div>
+      <div class="rows">
+        <a class="row" href="#zayavka" data-need="Сайт с ботом"><h3>Сайт или лендинг с AI-ботом</h3><p>Сайт, который сам отвечает посетителям и собирает заявки.</p><span class="pr">от 30 000 ₽</span></a>
+        <a class="row" href="#zayavka" data-need="AI-бот"><h3>AI-бот для заявок</h3><p>Отвечает за минуту, уточняет задачу, бюджет и сроки. Ставится на ваш сайт.</p><span class="pr">по задаче</span></a>
+        <a class="row" href="#zayavka" data-need="CRM"><h3>Интеграция с amoCRM и Битрикс24</h3><p>Сделка, контакт, переписка и задача менеджеру — автоматически.</p><span class="pr">по задаче</span></a>
+        <a class="row" href="#zayavka" data-need="Бот в Telegram / VK"><h3>Боты в Telegram и VK</h3><p>Отвечают клиентам в мессенджере и присылают заявки менеджеру.</p><span class="pr">от 10 000 ₽</span></a>
+        <a class="row" href="#zayavka" data-need="Ролик Reels"><h3>Рекламные ролики Reels</h3><p>Вертикальные ролики для брендов и блогеров.</p><span class="pr">от 10 000 ₽</span></a>
+      </div>
+      <p class="tiers">Сайт с ботом: Эконом 30 000 ₽ · 10 дней — Стандарт 50 000 ₽ · 14 дней — Бизнес 80 000 ₽ · 21 день</p>
+      <div class="after"><a class="btn btn-1" href="#zayavka">Обсудить проект</a><span>Точную цену назовём после короткого разговора о задаче.</span></div>
+    </div>
+  </div>
+</section>
 
-  <!-- ═══ ПОДВАЛ ═══ -->
-  <footer class="footer">
-    <div>AI Digital Service — мультиагентные системы для бизнеса России и соседних стран</div>
-    <div style="margin-top:8px;"><a href="mailto:m.gorbunov@aidigitalservice.ru">m.gorbunov@aidigitalservice.ru</a></div>
-  </footer>
+<!-- 5. Как работаем -->
+<section class="sec how" style="padding-top:0">
+  <div class="wrap">
+    <p class="mono label">Как работаем</p>
+    <h2 class="h2">Начинаем с разговора,<br>а не с договора на сто страниц.</h2>
+    <div class="cards">
+      <div><div class="vis"><span class="num">01</span><div class="ui"><span class="ck"></span>Созвон назначен · чт, 11:00</div></div><h4>Созвон</h4><p>Разбираемся, откуда приходят заявки и где они теряются.</p></div>
+      <div><div class="vis" style="background:radial-gradient(120% 90% at 70% 20%,rgba(96,165,250,.38),rgba(26,11,46,.9) 60%),var(--bg-1)"><span class="num">02</span><div class="ui"><div class="ck">Сайт с ботом</div><div class="ck">amoCRM</div><div class="ck">Уведомления в Telegram</div><div class="mono" style="margin-top:6px">Итого: от 30 000 ₽</div></div></div><h4>План и цена</h4><p>Показываем, что сделаем, сколько стоит и когда будет готово. Одна страница.</p></div>
+      <div><div class="vis"><span class="num">03</span><div class="ui"><div class="m bot" style="font-size:12.5px;max-width:100%;padding:7px 10px">Записал вас на замер в субботу.</div><div class="mono" style="margin-top:8px;font-size:11px">на проверке у вас</div></div></div><h4>Делаем и показываем</h4><p>Собираем сайт и бота, учим бота на ваших ответах. Вы проверяете каждую реплику.</p></div>
+      <div><div class="vis" style="background:radial-gradient(120% 90% at 50% 10%,rgba(126,226,168,.22),rgba(26,11,46,.9) 60%),var(--bg-1)"><span class="num">04</span><div class="ui"><div><span class="warm"></span>Новая заявка с сайта</div><div><span class="warm"></span>Новая заявка с сайта</div><div><span class="warm"></span>Новая заявка из VK</div></div></div><h4>Запуск</h4><p>Подключаем к сайту и CRM, смотрим первые настоящие заявки и правим.</p></div>
+    </div>
+  </div>
+</section>
 
-  <script src="assets/site.js?v=1"></script>
-  <script src="assets/hero-anim.js?v=2"></script>
-  <script src="assets/chat-widget.js?v=2"></script>
+<!-- 6. Кейсы -->
+<section class="sec cases" id="keysy" style="padding-top:0">
+  <div class="wrap">
+    <p class="mono label">Кейсы</p>
+    <h2 class="h2">Что уже сделали</h2><p class="lead">Показываем только своё. Без выдуманных клиентов.</p>
+    <div class="grid">
+      <div class="case"><div class="glass shot"><img src="assets/case-studio.webp" alt="Первый экран сайта Studio Digital" loading="lazy" width="1200" height="750"></div>
+        <span class="mono">Работает · с оплатой</span><h3>Studio Digital — песни и клипы в подарок</h3><p>Сайт, где заказывают персональную песню и клип, оплачивают онлайн и получают результат.</p><a class="more" href="https://studio.aidigitalservice.ru/" target="_blank" rel="noopener">Открыть сайт →</a></div>
+      <div class="case c2"><div class="glass shot"><img src="assets/case-rieltor.webp" alt="Концепт сайта агентства недвижимости на телефоне" loading="lazy" width="480" height="816"></div>
+        <span class="mono">Концепт</span><h3>Сайт агентства недвижимости, Пермь</h3><p>Прокрутка превращается в прогулку по квартире. Видео и объекты созданы нейросетью для показа идеи.</p><a class="more" href="https://demo.aidigitalservice.ru/rieltor/" target="_blank" rel="noopener">Посмотреть концепт →</a></div>
+    </div>
+  </div>
+</section>
+
+<!-- 7. Ролики Reels -->
+<section class="sec reels">
+  <div class="wrap">
+    <div><p class="mono label">Ролики</p><h2 class="h2">И ещё — ролики для Reels</h2><p class="lead">Клипы на песни и ролики с AI-аватаром для брендов и блогеров. Сценарий, монтаж, графика.</p><p class="pr">от 10 000 ₽</p><a class="btn btn-2" href="#zayavka" data-need="Ролик Reels">Обсудить ролик</a></div>
+    <div class="strip">
+      <div class="glass reel"><div class="in wait">ждёт ролика:<br>клип Studio</div></div>
+      <div class="glass reel"><div class="in wait">ждёт ролика:<br>ролик с аватаром</div></div>
+      <div class="glass reel"><div class="in wait">ждёт ролика:<br>клип Studio</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 8. Дальше сайта — автоматизация по отраслям -->
+<section class="sec auto" id="avtomatizaciya">
+  <div class="wrap">
+    <p class="mono label">Дальше сайта</p>
+    <div class="head"><h2 class="h2">Сайт — только начало.<br>Дальше — автоматизация вашей отрасли.</h2>
+      <div class="gift"><b>Карта автоматизации — в подарок к сайту.</b> Разбираем ваши процессы и показываем, что отдать AI-агентам, в каком порядке и сколько это стоит.</div></div>
+    <div class="ladder"><span><span class="mono">01</span><b>Заявки</b> — сайт и AI-бот</span><span><span class="mono">02</span><b>Продажи</b> — CRM и уведомления</span><span class="cur"><span class="mono">03</span><b>Ваша отрасль</b> — склад, документы, клиенты</span></div>
+    <div class="car" id="car"><div class="track" id="track">
+      <article class="nc"><div class="ms"><div class="hh">Склад · пиломатериал</div><div class="r"><span>Сосна, бревно 6 м</span><span>42 м³</span></div><div class="r"><span>Доска 50×150</span><span class="chip">дефицит через 3 дня</span></div><div class="r"><span>Брус 100×100</span><span class="c-ok">хватает</span></div><div class="r"><span>Горбыль</span><span>8 м³</span></div></div>
+        <div><h4>Пилорамам</h4><ul><li>Остатки леса и пиломатериала — в одном окне, без обзвона склада</li><li>Дефицит виден до того, как пообещали срок клиенту</li><li>Бот принимает заказ на доску и сам считает кубатуру</li></ul></div></article>
+      <article class="nc"><div class="ms"><div class="hh">Заказ №214 · кухня угловая</div><div class="r"><span>Замер</span><span class="c-ok">готово</span></div><div class="r"><span>Проект и смета</span><span class="c-ok">готово</span></div><div class="r"><span>Цех</span><span class="c-blue">в работе</span></div><div class="r"><span>Монтаж</span><span>14.11</span></div></div>
+        <div><h4>Мебельным фабрикам</h4><ul><li>Бот считает кухню и записывает на замер</li><li>Заказ идёт по этапам, клиент сам видит статус</li><li>Материалы под заказы — без срывов в цеху</li></ul></div></article>
+      <article class="nc"><div class="ms"><div class="hh">Документы · клиент Петров</div><div class="r"><span>Договор услуг</span><span class="c-ok">собран</span></div><div class="r"><span>Доверенность</span><span class="c-ok">собрана</span></div><div class="r"><span>Срок по иску</span><span class="c-blue">напомнить 12.11</span></div></div>
+        <div><h4>Юристам</h4><ul><li>Договоры из ваших шаблонов за минуты, без перепечатки</li><li>Бот сам собирает у клиента документы и данные</li><li>Ни одного пропущенного срока</li></ul></div></article>
+      <article class="nc"><div class="ms"><div class="hh">Telegram · клиника</div><div class="r"><span>Завтра 10:00 · терапевт</span><span class="c-ok">подтвердил</span></div><div class="r"><span>Завтра 11:30 · УЗИ</span><span class="c-blue">напомнили</span></div><div class="r"><span>Пт 9:00 · стоматолог</span><span>перенёс</span></div></div>
+        <div><h4>Врачам и клиникам</h4><ul><li>Запись через бота днём и ночью</li><li>Напоминания о приёме — меньше неявок</li><li>Ответы на частые вопросы без администратора</li></ul></div></article>
+      <article class="nc"><div class="ms"><div class="hh">Сервис · заказ-наряд 0381</div><div class="r"><span>Диагностика</span><span class="c-ok">готово</span></div><div class="r"><span>Замена колодок</span><span class="c-blue">в работе</span></div><div class="r"><span>Клиенту</span><span>«готово к 18:00»</span></div></div>
+        <div><h4>Автосервисам</h4><ul><li>Запись на ремонт и ТО через бота</li><li>Клиент сам получает статус машины — без звонков «когда готово»</li><li>Напоминания о следующем ТО</li></ul></div></article>
+      <article class="nc"><div class="ms"><div class="hh">Входящие · сегодня</div><div class="r"><span>Запрос КП · металлопрокат</span><span class="c-ok">горячий</span></div><div class="r"><span>Запрос КП · крепёж</span><span class="c-blue">тёплый</span></div><div class="r"><span>Вопрос о доставке</span><span>справка</span></div></div>
+        <div><h4>Опту и снабжению</h4><ul><li>Бот разбирает входящие запросы и отвечает первым</li><li>Подсказывает, по какой заявке звонить раньше</li><li>Черновик КП — из вашего прайса</li></ul></div></article>
+      <article class="nc"><div class="ms"><div class="hh">Первичка · октябрь</div><div class="r"><span>ООО «Северный»</span><span class="c-ok">прислали</span></div><div class="r"><span>ИП Кузнецов</span><span class="c-blue">напомнили</span></div><div class="r"><span>ООО «Лес-Пром»</span><span class="chip">срок завтра</span></div></div>
+        <div><h4>Бухгалтериям</h4><ul><li>Бот сам напоминает клиентам про первичку и сроки</li><li>Документы собираются в одну папку</li><li>Видно, кто прислал, а кто нет</li></ul></div></article>
+      <article class="nc"><div class="ms"><div class="hh">Цены · WB / Ozon</div><div class="r"><span>Конкурент снизил цену</span><span class="c-blue">03:12</span></div><div class="r"><span>Ваша цена пересчитана</span><span class="c-ok">маржа в норме</span></div><div class="r"><span>Остаток на складе WB</span><span class="chip">на 5 дней</span></div></div>
+        <div><h4>Селлерам WB и Ozon</h4><ul><li>Следим за ценами конкурентов круглосуточно</li><li>Пересчитываем вашу цену с защитой маржи</li><li>Предупреждаем, когда пора везти товар на склад</li></ul></div></article>
+    </div></div>
+    <div class="ctl"><button id="prev" aria-label="Назад">←</button><button id="next" aria-label="Дальше">→</button><span class="cnt" id="cnt">1–2 из 8</span><div class="dots" id="dots"><i class="on"></i><i></i><i></i><i></i></div></div>
+  </div>
+</section>
+
+<!-- 9. Вопросы -->
+<section class="sec faq" id="voprosy" style="padding-top:0">
+  <div class="wrap">
+    <div><p class="mono label">Вопросы</p><h2 class="h2">Частые вопросы</h2></div>
+    <div>
+      <details open><summary>Бот не наговорит клиенту лишнего?</summary><p>Бот отвечает по вашим материалам: прайсу, условиям, срокам. Если ответа нет, он так и говорит: «уточню у менеджера» — и передаёт заявку человеку. Все реплики вы проверяете до запуска.</p></details>
+      <details><summary>У нас нет amoCRM. Это обязательно?</summary><p>Нет. Заявки могут приходить сразу в Telegram или VK. Если захотите CRM — подключим amoCRM или Битрикс24.</p></details>
+      <details><summary>Можно только бота, без нового сайта?</summary><p>Да. Бота можно поставить на ваш сайт или запустить в Telegram и VK.</p></details>
+      <details><summary>Сколько это стоит?</summary><p>Сайт с ботом — от 30 000 ₽, бот в Telegram или VK — от 10 000 ₽, ролик для Reels — от 10 000 ₽. Точную цену назовём после разговора о задаче. <span class="wait">[ждёт данных: ежемесячные расходы после запуска]</span></p></details>
+      <details><summary>Сколько времени до запуска?</summary><p>Сайт с ботом — от 10 рабочих дней после получения материалов, больше страниц и интеграций — до 21 дня.</p></details>
+      <details><summary>Где хранятся данные клиентов?</summary><p class="wait">[ждёт данных: ответ про хранение персональных данных и 152-ФЗ]</p></details>
+    </div>
+  </div>
+</section>
+
+<!-- 10. Финал с формой -->
+<section class="sec final" id="zayavka">
+  <div class="wrap">
+    <div class="glass formbox" id="formbox">
+      <form id="lead" action="https://api.aidigitalservice.ru/webhooks/cold-lead" method="post" novalidate>
+        <label>Как вас зовут<input name="name" required autocomplete="name"></label>
+        <label>Email<input name="email" type="email" required autocomplete="email" placeholder="you@company.ru"></label>
+        <label>Телефон или Telegram<input name="phone" autocomplete="tel" placeholder="+7 … или @ник"></label>
+        <span style="font-size:14px;color:var(--ink-2)">Что нужно</span>
+        <div class="need" id="need">
+          <label><input type="checkbox" name="need" value="Сайт с ботом"><span>Сайт с ботом</span></label>
+          <label><input type="checkbox" name="need" value="AI-бот"><span>AI-бот</span></label>
+          <label><input type="checkbox" name="need" value="CRM"><span>amoCRM / Битрикс24</span></label>
+          <label><input type="checkbox" name="need" value="Бот в Telegram / VK"><span>Бот в Telegram / VK</span></label>
+          <label><input type="checkbox" name="need" value="Автоматизация"><span>Автоматизация бизнеса</span></label>
+          <label><input type="checkbox" name="need" value="Ролик Reels"><span>Ролик Reels</span></label>
+        </div>
+        <label>Пара слов о задаче<textarea name="comment" rows="3"></textarea></label>
+        <label class="agree"><input type="checkbox" name="agree" required><span>Согласен на обработку персональных данных <span class="wait">[ждёт данных: ссылка на политику]</span></span></label>
+        <button class="btn btn-1" type="submit">Обсудить проект</button>
+        <p class="formmsg" id="formmsg" role="alert"></p>
+        <p class="hint">Ответим в рабочее время, обычно в тот же день.</p>
+      </form>
+      <div class="formdone"><h3>Заявка у нас.</h3><p>Михаил свяжется с вами по почте, в Telegram или по телефону.</p></div>
+    </div>
+    <div>
+      <p class="mono label">Заявка</p>
+      <h2 class="h2">Обсудим ваш проект</h2>
+      <p class="lead">Расскажите в двух словах, что нужно. Ответим и предложим, с чего начать.</p>
+      <div class="contacts">
+        <div><span class="mono">Почта</span><a href="mailto:m.gorbunov@aidigitalservice.ru">m.gorbunov@aidigitalservice.ru</a></div>
+        <div><span class="mono">Telegram</span><span class="wait">[ждёт данных: ник]</span></div>
+        <div><span class="mono">VK</span><span class="wait">[ждёт данных: сообщество]</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap"><span class="logo"><img src="assets/logo-a.svg" alt="">AI Digital Service</span><span>Сайты, AI-боты и amoCRM для бизнеса</span><span class="wait">[ждёт данных: реквизиты]</span><span>© 2026</span></div>
+</footer>
+
+<script src="assets/home.js?v=1"></script>
+<script src="assets/chat-widget.js?v=2"></script>
 </body>
 </html>
