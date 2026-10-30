@@ -1,0 +1,130 @@
+"""Разборы заказчиков: приём от скилла /b2b-kp, список для Inbox, выбор зацепок.
+
+Префикс /leads/prospects — его уже закрывает basic auth nginx (location /leads),
+прод-конфиг nginx не меняется. Схема: docs/superpowers/specs/2026-10-30-prospects-inbox-design.md.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from loguru import logger
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.api.leads import get_db
+from backend.db.models import Prospect, ProspectStatus
+
+router = APIRouter(prefix="/leads/prospects", tags=["prospects"])
+
+
+class ProspectIn(BaseModel):
+    """Разбор от скилла. Ключ — source + source_id."""
+
+    source: str = Field(max_length=32)
+    source_id: str = Field(max_length=128)
+    name: str = Field(max_length=512)
+    city: str | None = None
+    website: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    inn: str | None = Field(default=None, max_length=12)
+    summary: str | None = None
+    razbor: dict[str, Any] = Field(default_factory=dict)
+    razbor_md: str | None = None
+
+
+class ProspectOut(BaseModel):
+    """Строка для списка во вкладке «Разборы»."""
+
+    id: str
+    source: str
+    source_id: str
+    name: str
+    city: str | None
+    website: str | None
+    email: str | None
+    status: str
+    summary: str | None
+    razbor: dict[str, Any]
+    razbor_md: str | None
+    choice: dict[str, Any] | None
+    updated_at: datetime | None
+
+
+class ChoiceIn(BaseModel):
+    """Выбор Михаила: номера зацепок и код захода («А», «Б»)."""
+
+    hooks: list[int] = Field(min_length=1)
+    approach: str = Field(max_length=8)
+    note: str | None = None
+
+
+def _out(p: Prospect) -> ProspectOut:
+    """Строка таблицы → ответ API."""
+    return ProspectOut(
+        id=str(p.id), source=p.source, source_id=p.source_id, name=p.name, city=p.city,
+        website=p.website, email=p.email, status=p.status.value, summary=p.summary,
+        razbor=p.razbor or {}, razbor_md=p.razbor_md, choice=p.choice, updated_at=p.updated_at,
+    )
+
+
+@router.post("", response_model=ProspectOut)
+def upsert_prospect(body: ProspectIn, db: Session = Depends(get_db)) -> ProspectOut:
+    """Принимает разбор; повторный разбор той же карточки обновляет строку.
+
+    Args:
+        body: Разбор от скилла.
+        db: Сессия БД.
+
+    Returns:
+        Сохранённый разбор.
+    """
+    p = db.scalars(
+        select(Prospect).where(Prospect.source == body.source, Prospect.source_id == body.source_id)
+    ).first()
+    if p is None:
+        p = Prospect(source=body.source, source_id=body.source_id, name=body.name)
+        db.add(p)
+    for field, value in body.model_dump(exclude={"source", "source_id"}).items():
+        setattr(p, field, value)
+    db.commit()
+    db.refresh(p)
+    logger.info("prospect сохранён: {}:{} {}", p.source, p.source_id, p.name)
+    return _out(p)
+
+
+@router.get("")
+def list_prospects(
+    status: ProspectStatus | None = Query(default=None), db: Session = Depends(get_db)
+) -> dict[str, list[ProspectOut]]:
+    """Список разборов, новые сверху; фильтр по статусу."""
+    q = select(Prospect).order_by(Prospect.updated_at.desc())
+    if status is not None:
+        q = q.where(Prospect.status == status)
+    return {"items": [_out(p) for p in db.scalars(q).all()]}
+
+
+@router.post("/{prospect_id}/choice", response_model=ProspectOut)
+def choose(prospect_id: uuid.UUID, body: ChoiceIn, db: Session = Depends(get_db)) -> ProspectOut:
+    """Фиксирует выбор зацепок и захода; дальше скилл пишет письмо и КП.
+
+    Raises:
+        HTTPException: 404 — нет разбора; 422 — зацепки или захода нет в разборе.
+    """
+    p = db.get(Prospect, prospect_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="prospect_not_found")
+    known_hooks = {h.get("n") for h in (p.razbor or {}).get("hooks", [])}
+    known_approaches = {a.get("code") for a in (p.razbor or {}).get("approaches", [])}
+    if not set(body.hooks) <= known_hooks or body.approach not in known_approaches:
+        raise HTTPException(status_code=422, detail="unknown_hook_or_approach")
+    p.choice = body.model_dump()
+    p.status = ProspectStatus.CHOSEN
+    db.commit()
+    db.refresh(p)
+    logger.info("prospect выбор: {} hooks={} approach={}", p.name, body.hooks, body.approach)
+    return _out(p)

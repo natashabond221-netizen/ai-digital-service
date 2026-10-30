@@ -17,6 +17,7 @@ from backend.api.content import router as content_router
 from backend.api.hunter import router as hunter_router
 from backend.api.inbound import router as inbound_router
 from backend.api.leads import router as leads_router
+from backend.api.prospects import router as prospects_router
 from backend.api.payments import router as payments_router
 from backend.api.redirects import router as redirects_router
 from backend.api.screenwriter import router as screenwriter_router
@@ -98,6 +99,7 @@ app.add_middleware(
 
 
 app.include_router(hunter_router)
+app.include_router(prospects_router)  # до leads_router: /leads/prospects раньше /leads/{inn}
 app.include_router(leads_router)
 app.include_router(sow_router)
 app.include_router(webhooks_router)

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{КОМПАНИЯ}} — предложение AI Digital Service</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<style>
+  /* Фирменный стиль (memory brand-style): светлая тема для печати, фиолетовый только в акцентах */
+  :root {
+    --violet: #7c3aed; --violet-2: #8b5cf6; --blue-accent: #60a5fa;
+    --ink: #1a1030; --muted: #5b5270; --line: #e6e0f5; --soft: #f6f3ff; --bg: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 Manrope, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 780px; margin: 0 auto; padding: 48px 24px 64px; }
+  h1, h2 { font-family: "Space Grotesk", sans-serif; letter-spacing: -0.02em; line-height: 1.2; }
+  h1 { font-size: 30px; margin: 6px 0 8px; }
+  h2 { font-size: 20px; margin: 36px 0 10px; }
+  .eyebrow { text-transform: uppercase; letter-spacing: .16em; font-size: 12px; font-weight: 700; color: var(--violet-2); }
+  .lead { color: var(--muted); font-size: 16px; }
+  .fact { border-left: 3px solid var(--violet); background: var(--soft); padding: 10px 14px; margin: 10px 0; border-radius: 0 10px 10px 0; }
+  .fact a { color: var(--violet); word-break: break-all; font-size: 13px; }
+  .note { color: var(--muted); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 13px; color: var(--muted); font-weight: 600; }
+  tr.ours td { background: var(--soft); font-weight: 600; }
+  .price { font-family: "Space Grotesk", sans-serif; font-size: 26px; color: var(--violet); }
+  .cta { margin-top: 36px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 22px; }
+  footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
+  @media print { main { padding: 0; } h2 { break-after: avoid; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="eyebrow">AI Digital Service · для {{КОМПАНИЯ}}</div>
+  <h1>{{ЗАГОЛОВОК: последствие боли, решённое — напр. «Заявки на кухни в выходные — без потерь»}}</h1>
+  <p class="lead">{{1–2 фразы: что мы предлагаем как первый шаг и зачем}}</p>
+
+  <h2>Что получаете</h2>
+  <p>{{Результат в его цифрах и словах: напр. «каждая заявка с сайта получает ответ за минуту, даже в воскресенье»}}</p>
+
+  <h2>Что мы увидели</h2>
+  <!-- 1–3 факта, каждый со ссылкой и датой, только новые для владельца. Без упрёка: «так у всей ниши». -->
+  <div class="fact">{{ФАКТ 1}}<br><a href="{{URL}}">{{URL}}</a></div>
+
+  <h2>Расчёт</h2>
+  <p>{{Порог окупаемости: «пилот окупается N заказами: цена ÷ средний чек». Или формула с допущениями явно}}</p>
+  <p class="note">Оценка по открытым данным, точнее посчитаем вместе по вашим цифрам.</p>
+
+  <h2>Варианты</h2>
+  <table>
+    <tr><th>Вариант</th><th>Плюсы</th><th>Минусы</th></tr>
+    <tr><td>Оставить как есть</td><td>Бесплатно</td><td>{{потери из блока выше}}</td></tr>
+    <tr><td>{{Альтернатива: человек на телефоне / шаблонный бот / CRM}}</td><td>{{честно}}</td><td>{{честно}}</td></tr>
+    <tr class="ours"><td>Пилот AI Digital Service</td><td>{{ценность}}</td><td>{{честно: напр. собираем под вас, 1–2 недели настройки}}</td></tr>
+  </table>
+
+  <h2>Первый шаг — пилот</h2>
+  <ul>
+    <li>{{Этап 1 — что делаем и что это вам даёт}}</li>
+    <li>{{Этап 2 — что делаем и что это вам даёт}}</li>
+    <li>{{Что входит}} · <strong>не входит:</strong> {{напр. сопровождение, если выбран вариант без абонентки}}</li>
+  </ul>
+
+  <h2>Почему сработает у вас</h2>
+  <p>{{1–2 довода из разведки: напр. «заявки уже идут через сайт и WhatsApp — их нужно не искать, а не терять»}}</p>
+
+  <h2>Как измерим</h2>
+  <p>{{Чем меряем результат пилота: напр. «сколько заявок пришло вне рабочего времени и сколько из них стали заказами»}}</p>
+  <div class="price">от {{ЦЕНА}} ₽</div>
+  <p class="note">{{сопровождение — от … ₽/мес или вариант «на ваших аккаунтах, следите сами»}}</p>
+  <!-- ⚠ Цены подтверждает Михаил перед отправкой (references/offer.md). -->
+
+  <h2>Что нужно от вас</h2>
+  <p>{{доступы/данные: напр. доступ к мессенджеру компании, кому присылать заявки}}</p>
+
+  <div class="cta">
+    <strong>{{Следующий шаг с датой: «15 минут в четверг — покажу, как это будет выглядеть у вас»}}</strong><br>
+    Попробовать нашего AI-консультанта самому: <a href="https://aidigitalservice.ru">aidigitalservice.ru</a>
+  </div>
+
+  <footer>Михаил · AI Digital Service · {{ТЕЛЕФОН}} · {{ПОЧТА}}<br>Предложение действительно 30 дней. Сроки и состав фиксируются в техническом задании.</footer>
+</main>
+</body>
+</html>

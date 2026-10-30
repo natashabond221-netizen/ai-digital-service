@@ -658,6 +658,66 @@ class InboundLead(Base):
         return f"<InboundLead {self.id} {self.email!r} status={self.status.value}>"
 
 
+class ProspectStatus(str, Enum):
+    """Стадия разбора заказчика (скилл /b2b-kp → Inbox → письмо)."""
+
+    RESEARCHED = "researched"  # разбор готов, ждёт выбора зацепок Михаилом
+    CHOSEN = "chosen"          # зацепки и заход выбраны — писать письмо и КП
+    DRAFTED = "drafted"        # письмо и КП готовы, ждут «Отправить»
+    APPROVED = "approved"      # отправка одобрена
+    SENT = "sent"
+    REPLIED = "replied"
+    SKIPPED = "skipped"        # «не писать»
+
+
+class Prospect(Base):
+    """Разбор заказчика, найденного в 2ГИС/Яндексе или на сайте.
+
+    Живёт отдельно от leads: там ключ — ИНН, а в карточках 2ГИС ИНН нет.
+    Ключ — источник + id карточки; повторный разбор обновляет строку.
+    Схема: docs/superpowers/specs/2026-10-30-prospects-inbox-design.md.
+    """
+
+    __tablename__ = "prospects"
+    __table_args__ = (UniqueConstraint("source", "source_id", name="uq_prospects_source"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    name: Mapped[str] = mapped_column(String(512), nullable=False)
+    city: Mapped[str | None] = mapped_column(String(255))
+    website: Mapped[str | None] = mapped_column(String(512))
+    email: Mapped[str | None] = mapped_column(String(255))
+    phone: Mapped[str | None] = mapped_column(String(64))
+    inn: Mapped[str | None] = mapped_column(String(12))
+    status: Mapped[ProspectStatus] = mapped_column(
+        SAEnum(
+            ProspectStatus,
+            name="prospect_status",
+            values_callable=lambda enum_cls: [e.value for e in enum_cls],
+        ),
+        nullable=False,
+        default=ProspectStatus.RESEARCHED,
+        index=True,
+    )
+    summary: Mapped[str | None] = mapped_column(Text)
+    razbor: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    razbor_md: Mapped[str | None] = mapped_column(Text)
+    choice: Mapped[dict | None] = mapped_column(JSONB)
+    letters: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Prospect {self.source}:{self.source_id} {self.name!r} {self.status.value}>"
+
+
 class ChatSession(Base):
     """Сессия диалога с AI-Консультантом."""
 
