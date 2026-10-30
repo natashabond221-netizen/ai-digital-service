@@ -2,6 +2,7 @@
 
     python3 -I push_prospect.py docs/sales/clients/<slug>/razbor.json
     python3 -I push_prospect.py --check     # проверить логин и пароль, ничего не отправляя
+    python3 -I push_prospect.py --letters <id разбора> docs/sales/clients/<slug>/letters.json
 
 Адрес и пароль панели — из окружения или из .env в корне проекта:
 PANEL_API_BASE (по умолчанию https://api.aidigitalservice.ru), PANEL_USER, PANEL_PASSWORD.
@@ -40,7 +41,8 @@ def panel_settings(env_file: Path = ENV_FILE) -> dict[str, str]:
     return found
 
 
-def build_request(payload: dict, base: str, user: str, password: str) -> urllib.request.Request:
+def build_request(payload: dict, base: str, user: str, password: str,
+                  path: str = "/leads/prospects", method: str = "POST") -> urllib.request.Request:
     """Собирает POST /leads/prospects с basic auth.
 
     Args:
@@ -54,22 +56,30 @@ def build_request(payload: dict, base: str, user: str, password: str) -> urllib.
     """
     token = base64.b64encode(f"{user}:{password}".encode()).decode()
     return urllib.request.Request(
-        f"{base.rstrip('/')}/leads/prospects",
+        f"{base.rstrip('/')}{path}",
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={"Content-Type": "application/json", "Authorization": f"Basic {token}"},
-        method="POST",
+        method=method,
     )
 
 
-def push(path: str, env_file: Path = ENV_FILE) -> bool:
-    """Читает разбор из файла и отправляет его; True — сохранён в панели."""
+def push(path: str, env_file: Path = ENV_FILE, prospect_id: str | None = None) -> bool:
+    """Читает разбор (или письмо+КП при prospect_id) из файла и отправляет; True — в панели.
+
+    Args:
+        path: JSON-файл: разбор для POST /leads/prospects или письмо
+            {variants, recommended, kp_html} для PUT /leads/prospects/{id}/letters.
+        env_file: .env с PANEL_*.
+        prospect_id: id разбора — режим «письмо и КП».
+    """
     cfg = panel_settings(env_file)
     if not cfg.get("PANEL_USER") or not cfg.get("PANEL_PASSWORD"):
         logger.error("нет PANEL_USER / PANEL_PASSWORD в .env — разбор не отправлен")
         return False
     with open(path, encoding="utf-8") as f:
         payload = json.load(f)
-    req = build_request(payload, cfg["PANEL_API_BASE"], cfg["PANEL_USER"], cfg["PANEL_PASSWORD"])
+    target = (f"/leads/prospects/{prospect_id}/letters", "PUT") if prospect_id else ("/leads/prospects", "POST")
+    req = build_request(payload, cfg["PANEL_API_BASE"], cfg["PANEL_USER"], cfg["PANEL_PASSWORD"], *target)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             out = json.loads(resp.read())
@@ -104,5 +114,11 @@ def check(env_file: Path = ENV_FILE) -> bool:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    ok = check() if sys.argv[1:] == ["--check"] else push(sys.argv[1])
+    args = sys.argv[1:]
+    if args == ["--check"]:
+        ok = check()
+    elif args[:1] == ["--letters"] and len(args) == 3:
+        ok = push(args[2], prospect_id=args[1])
+    else:
+        ok = push(args[0])
     sys.exit(0 if ok else 1)
