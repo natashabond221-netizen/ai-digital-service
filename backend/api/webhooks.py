@@ -860,8 +860,13 @@ def _bot_reason(data: dict[str, Any]) -> str | None:
     return None
 
 
-async def _notify_cold_lead(row: InboundLead) -> None:
-    """Ветка B: новая заявка без ИНН — всё, что человек написал о себе."""
+async def _notify_cold_lead(row: InboundLead, first_seen: datetime | None = None) -> None:
+    """Ветка B: заявка без ИНН — всё, что человек написал о себе.
+
+    Args:
+        row: Заявка.
+        first_seen: Дата первой заявки с этой почты, если эта — повторная.
+    """
     answers = row.roi_answers or {}
     lines = [
         ("Имя", row.name),
@@ -872,9 +877,10 @@ async def _notify_cold_lead(row: InboundLead) -> None:
         ("Ниша", row.niche_type),
         ("ROI, ₽/мес", row.computed_roi_rub),
         ("Источник", (row.utm or {}).get("utm_source")),
+        ("Первая заявка", first_seen.strftime("%d.%m.%Y") if first_seen else None),
     ]
     await _notify_operator(
-        "Новая заявка с сайта",
+        "Повторная заявка с сайта" if first_seen else "Новая заявка с сайта",
         "\n".join(f"{k}: {v}" for k, v in lines if v not in (None, "")),
     )
 
@@ -980,7 +986,12 @@ async def cold_lead_webhook(
         existing.roi_answers = roi_answers
         existing.utm = utm
         existing.computed_roi_rub = roi
+        existing.name = data.get("name") or existing.name
+        existing.phone = data.get("phone") or existing.phone
         db.commit()
+        db.refresh(existing)
+        # 30.10: повтор уходил без Telegram — живая заявка терялась в списке.
+        await _notify_cold_lead(existing, first_seen=existing.created_at)
         logger.info("cold-lead исход: duplicate email={}", email)
         return ColdLeadOut(
             status="duplicate", computed_roi_rub=roi, inbound_id=str(existing.id)

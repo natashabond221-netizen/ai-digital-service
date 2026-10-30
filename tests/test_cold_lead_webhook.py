@@ -253,3 +253,29 @@ def test_спам_виден_в_панели_отдельно(client):
     assert client.get("/inbound").json()["items"] == []
     spam = client.get("/inbound?status=spam").json()["items"]
     assert [i["email"] for i in spam] == ["aveyekoha655@gmail.com"]
+
+
+def test_повторная_заявка_шлёт_telegram_и_поднимается_наверх(client, db_factory):
+    """30.10: заявка Михаила на почту с июльской заявкой ушла в duplicate —
+    без Telegram и с датой 06.07 внизу списка."""
+    client.post("/webhooks/cold-lead", data={**HUMAN, "email": "old@firma.ru", "name": "Старый"})
+    client.post("/webhooks/cold-lead", data={**HUMAN, "email": "other@firma.ru", "name": "Другой"})
+    r = client.post("/webhooks/cold-lead", data={**HUMAN, "email": "old@firma.ru", "name": "Иван",
+                                                  "phone": "@ivan", "comment": "хочу сайт с ботом"})
+    assert r.json()["status"] == "duplicate"
+    (subject, body), _ = _notify_calls()[-1]
+    assert subject == "Повторная заявка с сайта"
+    assert "Первая заявка:" in body and "хочу сайт с ботом" in body and "@ivan" in body
+    old = [i for i in client.get("/inbound").json()["items"] if i["email"] == "old@firma.ru"]
+    assert old[0]["name"] == "Иван" and old[0]["phone"] == "@ivan"
+
+
+def test_список_входящих_по_последней_активности(client, db_factory):
+    from datetime import datetime, timezone
+    client.post("/webhooks/cold-lead", data={**HUMAN, "email": "a@firma.ru"})
+    client.post("/webhooks/cold-lead", data={**HUMAN, "email": "b@firma.ru"})
+    with db_factory() as s:
+        a = s.scalars(select(InboundLead).where(InboundLead.email == "a@firma.ru")).one()
+        a.last_activity_at = datetime(2030, 1, 1, tzinfo=timezone.utc)
+        s.commit()
+    assert [i["email"] for i in client.get("/inbound").json()["items"]] == ["a@firma.ru", "b@firma.ru"]

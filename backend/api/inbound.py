@@ -35,6 +35,7 @@ def list_inbound(status: InboundStatus = InboundStatus.NEW,
     status=spam — отсеянные фильтром ботов, чтобы живую можно было найти)."""
     rows = db.scalars(
         select(InboundLead).where(InboundLead.status == status)
+        .order_by(InboundLead.last_activity_at.desc())
     ).all()
     return {
         "items": [
@@ -48,6 +49,7 @@ def list_inbound(status: InboundStatus = InboundStatus.NEW,
                 "computed_roi_rub": r.computed_roi_rub,
                 "utm": r.utm,
                 "created_at": r.created_at.isoformat(),
+                "last_activity_at": r.last_activity_at.isoformat(),
             }
             for r in rows
         ]
