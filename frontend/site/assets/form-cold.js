@@ -43,6 +43,7 @@
     }
   });
 
+  var opened = Date.now();
   form.addEventListener('submit', function (ev) {
     ev.preventDefault();
     errBox.classList.remove('err'); errBox.style.display = 'none';
@@ -51,6 +52,7 @@
     var fd = new FormData(form);
     var utm = parseUtm();
     Object.keys(utm).forEach(function (k) { fd.append(k, utm[k]); });
+    fd.append('ft', String(Date.now() - opened));  // бэк отсеивает ботов без ft
 
     fetch(form.action, { method: 'POST', body: fd })
       .then(function (r) { return r.json(); })

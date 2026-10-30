@@ -832,11 +832,50 @@ async def _notify_operator(subject: str, body: str) -> None:
     await _n(subject, body)
 
 
+# Поля, которые форма главной шлёт для защиты от ботов (не в анкету).
+_ANTISPAM_FIELDS = {"ft", "website", "agree", "submit"}
+
+
+def _bot_reason(data: dict[str, Any]) -> str | None:
+    """Почему заявка похожа на бота, или None для живого посетителя.
+
+    Скрипт страницы шлёт `ft` — сколько мс форма была открыта. Бот, который
+    постит прямо на адрес формы (29.10.2026), страницу не открывает и `ft`
+    не шлёт. `website` — скрытое поле-ловушка: человек его не видит.
+
+    Args:
+        data: Поля заявки.
+
+    Returns:
+        Причина отказа для журнала или None.
+    """
+    if (data.get("website") or "").strip():
+        return "honeypot"
+    try:
+        fill_ms = int(data.get("ft") or "")
+    except ValueError:
+        return "no_fill_time"
+    if fill_ms < settings.cold_lead_min_fill_ms:
+        return "too_fast"
+    return None
+
+
 async def _notify_cold_lead(row: InboundLead) -> None:
-    """Ветка B: новая холодная заявка без ИНН."""
+    """Ветка B: новая заявка без ИНН — всё, что человек написал о себе."""
+    answers = row.roi_answers or {}
+    lines = [
+        ("Имя", row.name),
+        ("Email", row.email),
+        ("Телефон / Telegram", row.phone),
+        ("Что нужно", answers.get("need")),
+        ("Комментарий", answers.get("comment")),
+        ("Ниша", row.niche_type),
+        ("ROI, ₽/мес", row.computed_roi_rub),
+        ("Источник", (row.utm or {}).get("utm_source")),
+    ]
     await _notify_operator(
-        "Новая заявка с сайта (нужен ИНН)",
-        f"Email: {row.email}\nНиша(подсказка): {row.niche_type}\nROI: {row.computed_roi_rub}",
+        "Новая заявка с сайта",
+        "\n".join(f"{k}: {v}" for k, v in lines if v not in (None, "")),
     )
 
 
@@ -863,6 +902,12 @@ async def cold_lead_webhook(
     if data.get("test") == "test" and len(data) <= 2:
         return ColdLeadOut(status="accepted_branch_b")
 
+    bot = _bot_reason(data)
+    if bot:
+        # Боту отвечаем как человеку — не подсказываем, что его отсеяли.
+        logger.info("cold-lead исход: rejected_bot reason={}", bot)
+        return ColdLeadOut(status="accepted_branch_b")
+
     email = (data.get("email") or "").strip().lower()
     if not email:
         raise HTTPException(status_code=400, detail="email_required")
@@ -886,7 +931,7 @@ async def cold_lead_webhook(
         (email.split("@")[-1] if "@" in email else "?"), bool(inn_raw),
     )
 
-    SERVICE = {"email", "inn", "name", "phone", "type", "test", "submitted_at"}
+    SERVICE = {"email", "inn", "name", "phone", "type", "test", "submitted_at"} | _ANTISPAM_FIELDS
     utm = {k: v for k, v in data.items() if k.startswith("utm_")}
     roi_answers = {
         k: v for k, v in data.items() if k not in SERVICE and not k.startswith("utm_")

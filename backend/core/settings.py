@@ -181,6 +181,7 @@ class Settings(BaseSettings):
     cold_lead_dedup_window_seconds: int = 120  # защита от двойного клика
     cold_lead_rate_limit_per_min: int = 5      # заявок с одного IP в минуту
     cold_lead_notify_email: str = "m.gorbunov@aidigitalservice.ru"
+    cold_lead_min_fill_ms: int = 3000          # быстрее — бот (скрипт страницы шлёт ft)
 
     # SoW-Architect (Sprint 6): порог computed_confidence_score.
     # При score < порога — requires_human_review=True, в Inbox подсветка
