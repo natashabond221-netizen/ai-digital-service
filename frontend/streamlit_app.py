@@ -1425,6 +1425,13 @@ def render_inbound() -> None:
     """Входящие холодные заявки (ветка B). Тонкий UI: рендер + вызовы API,
     вся логика переноса — на бэке (/inbound/{id}/qualify)."""
     st.subheader("Входящие холодные заявки")
+    spam = (_api_get("/inbound", {"status": "spam"}) or {}).get("items", [])
+    if spam:
+        with st.expander(f"🚫 Отсеяно как боты: {len(spam)} — проверить, нет ли живых"):
+            for it in sorted(spam, key=lambda x: x["created_at"], reverse=True):
+                st.markdown(f"{it['created_at'][:16]} · {it.get('name') or '—'} · {it['email'] or '—'} · "
+                            f"{(it.get('roi_answers') or {}).get('spam_reason')} · "
+                            f"{(it.get('roi_answers') or {}).get('comment') or ''}")
     data = _api_get("/inbound")
     items = data.get("items", [])
     if not items:
