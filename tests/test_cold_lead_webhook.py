@@ -209,13 +209,25 @@ def _notify_calls():
     {**BOT_29_10, "ft": "800"},                                      # заполнил быстрее 3 с
     {**HUMAN, "email": "a@b.ru", "name": "Иван", "website": "x.ru"},  # заполнил ловушку
 ])
-def test_бот_отбрасывается_молча(client, db_factory, payload):
+def test_подозрительная_заявка_в_спам_без_telegram(client, db_factory, payload):
+    """30.10: живая заявка со старой страницы из кэша браузера (без ft) была
+    выброшена молча. Теперь подозрительное не теряется — лежит со статусом spam."""
     r = client.post("/webhooks/cold-lead", data=payload)
     assert r.status_code == 200
     assert r.json()["status"] == "accepted_branch_b"  # боту не подсказываем
     with db_factory() as s:
-        assert s.scalars(select(InboundLead)).all() == []
+        row = s.scalars(select(InboundLead)).one()
+        assert row.status == InboundStatus.SPAM
+        assert row.roi_answers["spam_reason"] in ("no_fill_time", "too_fast", "honeypot")
+        assert row.email == payload["email"]
     assert _notify_calls() == []
+
+
+def test_спам_не_мешает_живой_заявке_с_той_же_почтой(client, db_factory):
+    client.post("/webhooks/cold-lead", data={"email": "ivan@firma.ru", "comment": "старая страница"})
+    r = client.post("/webhooks/cold-lead", data={**HUMAN, "email": "ivan@firma.ru", "name": "Иван"})
+    assert r.json()["status"] == "accepted_branch_b" and r.json()["inbound_id"]
+    assert len(_notify_calls()) == 1
 
 
 def test_заявка_главной_уведомление_с_именем_телефоном_и_комментарием(client, db_factory):
@@ -234,3 +246,10 @@ def test_заявка_главной_уведомление_с_именем_те
     for part in ("Иван", "ivan@firma.ru", "@ivan_tg", "AI-бот", "Нужен бот для записи", "site_home"):
         assert part in body
     assert "None" not in body and "ИНН" not in body
+
+
+def test_спам_виден_в_панели_отдельно(client):
+    client.post("/webhooks/cold-lead", data=BOT_29_10)
+    assert client.get("/inbound").json()["items"] == []
+    spam = client.get("/inbound?status=spam").json()["items"]
+    assert [i["email"] for i in spam] == ["aveyekoha655@gmail.com"]

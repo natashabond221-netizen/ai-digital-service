@@ -904,8 +904,18 @@ async def cold_lead_webhook(
 
     bot = _bot_reason(data)
     if bot:
+        # Не выбрасываем: 30.10 так потерялась живая заявка со старой страницы
+        # из кэша браузера (без ft). Лежит со статусом spam, без Telegram.
         # Боту отвечаем как человеку — не подсказываем, что его отсеяли.
-        logger.info("cold-lead исход: rejected_bot reason={}", bot)
+        db.add(InboundLead(
+            email=(data.get("email") or "").strip().lower()[:255],
+            phone=data.get("phone"), name=data.get("name"), status=InboundStatus.SPAM,
+            roi_answers={"spam_reason": bot, **{k: v for k, v in data.items()
+                                                if k in ("need", "comment", "website", "ft")}},
+            utm={k: v for k, v in data.items() if k.startswith("utm_")},
+        ))
+        db.commit()
+        logger.info("cold-lead исход: spam reason={}", bot)
         return ColdLeadOut(status="accepted_branch_b")
 
     email = (data.get("email") or "").strip().lower()

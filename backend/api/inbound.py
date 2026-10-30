@@ -29,10 +29,12 @@ class QualifyOut(BaseModel):
 
 
 @router.get("")
-def list_inbound(db: Session = Depends(get_db)) -> dict:
-    """Список холодных заявок со status=new для Streamlit-вкладки."""
+def list_inbound(status: InboundStatus = InboundStatus.NEW,
+                 db: Session = Depends(get_db)) -> dict:
+    """Список холодных заявок для Streamlit-вкладки (по умолчанию status=new;
+    status=spam — отсеянные фильтром ботов, чтобы живую можно было найти)."""
     rows = db.scalars(
-        select(InboundLead).where(InboundLead.status == InboundStatus.NEW)
+        select(InboundLead).where(InboundLead.status == status)
     ).all()
     return {
         "items": [
