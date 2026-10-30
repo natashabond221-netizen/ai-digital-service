@@ -13,6 +13,9 @@ from backend.db.models import Base, InboundLead, InboundStatus, Lead
 from backend.main import app
 from tests.conftest import register_sqlite_json_merge
 
+# Живой посетитель: скрипт страницы шлёт ft — сколько мс форма была открыта.
+HUMAN = {"ft": "5000"}
+
 
 @pytest.fixture()
 def db_factory():
@@ -51,7 +54,7 @@ def _isolate():
 
 
 def test_branch_b_no_inn_creates_inbound(client, db_factory):
-    r = client.post("/webhooks/cold-lead", data={
+    r = client.post("/webhooks/cold-lead", data={**HUMAN, 
         "email": "cold@example.ru", "type": "assistant",
         "qra1_hours_per_day": "3", "qra2_people": "2", "qra3_salary": "60000",
         "utm_source": "yandex", "utm_campaign": "test",
@@ -78,7 +81,7 @@ def test_branch_a_valid_inn_creates_lead_briefed_no_email(client, db_factory):
          patch("backend.api.webhooks.process_audit_async", side_effect=_audit), \
          patch("backend.api.webhooks.map_pain", side_effect=_pain) as p_pain, \
          patch("backend.api.webhooks._notify_branch_a", side_effect=_notify) as p_notify:
-        r = client.post("/webhooks/cold-lead", data={
+        r = client.post("/webhooks/cold-lead", data={**HUMAN, 
             "email": "ceo@firma.ru", "inn": "7700000000", "type": "assistant",
             "qra1_hours_per_day": "3", "qra2_people": "2", "qra3_salary": "60000",
         })
@@ -103,7 +106,7 @@ def test_branch_a_map_pain_failure_still_returns_roi(client, db_factory):
          patch("backend.api.webhooks.process_audit_async", side_effect=_audit), \
          patch("backend.api.webhooks.map_pain", side_effect=_pain_boom), \
          patch("backend.api.webhooks._notify_branch_a", side_effect=_notify):
-        r = client.post("/webhooks/cold-lead", data={
+        r = client.post("/webhooks/cold-lead", data={**HUMAN, 
             "email": "ceo@firma.ru", "inn": "7700000000", "type": "assistant",
             "qra1_hours_per_day": "3", "qra2_people": "2", "qra3_salary": "60000",
         })
@@ -114,7 +117,7 @@ def test_branch_a_map_pain_failure_still_returns_roi(client, db_factory):
 
 
 def test_invalid_inn_goes_branch_b_not_400(client, db_factory):
-    r = client.post("/webhooks/cold-lead", data={
+    r = client.post("/webhooks/cold-lead", data={**HUMAN, 
         "email": "x@example.ru", "inn": "123", "type": "legal",
         "qrl1_docs_per_month": "50", "qrl2_minutes_per_doc": "45", "qrl3_hourly_rate": "1500",
     })
@@ -124,7 +127,7 @@ def test_invalid_inn_goes_branch_b_not_400(client, db_factory):
 
 def test_no_mx_rejected(client, db_factory):
     with patch("backend.api.webhooks.has_mx_record", return_value=False):
-        r = client.post("/webhooks/cold-lead", data={"email": "x@bad.tld"})
+        r = client.post("/webhooks/cold-lead", data={**HUMAN, "email": "x@bad.tld"})
     assert r.status_code == 200
     assert r.json()["status"] == "rejected_mx"
     with db_factory() as s:
@@ -132,7 +135,7 @@ def test_no_mx_rejected(client, db_factory):
 
 
 def test_dedup_same_email_updates_not_creates(client, db_factory):
-    payload = {"email": "dup@example.ru", "type": "assistant",
+    payload = {**HUMAN, "email": "dup@example.ru", "type": "assistant",
                "qra1_hours_per_day": "3", "qra2_people": "2", "qra3_salary": "60000"}
     client.post("/webhooks/cold-lead", data=payload)
     payload["qra1_hours_per_day"] = "5"
@@ -153,7 +156,7 @@ def test_за_суточным_потолком_инн_не_уходит_в_dada
     async def _resolve(*a, **k): return ("assistant", "62.01")
     async def _audit(*a, **k): return {"status": "accepted", "new_stage": "briefed"}
     async def _none(*a, **k): return None
-    form = {"email": "ceo@firma.ru", "inn": "7700000000", "type": "assistant"}
+    form = {**HUMAN, "email": "ceo@firma.ru", "inn": "7700000000", "type": "assistant"}
     with patch("backend.api.webhooks.resolve_niche_by_inn", side_effect=_resolve) as res, \
          patch("backend.api.webhooks.process_audit_async", side_effect=_audit), \
          patch("backend.api.webhooks.map_pain", side_effect=_none) as pain, \
@@ -186,3 +189,48 @@ def test_uvicorn_за_nginx_видит_настоящий_адрес_клиен�
     assert "172.18.0.1" in trusted
     assert trusted.get_trusted_client_address("6.6.6.6, 5.5.5.5")[0] \
         == "5.5.5.5"
+
+
+# ─── 30.10.2026: спам-бот слал форму главной напрямую, минуя страницу ───
+
+# Заявка, пришедшая 29.10: POST прямо на адрес формы (есть agree и submit,
+# которые скрипт страницы не шлёт), текст на гавайском «хочу узнать цену».
+BOT_29_10 = {"email": "aveyekoha655@gmail.com", "agree": "on", "submit": "",
+             "comment": "Aloha, makemake wau eʻike i kāu kumukūʻai."}
+
+
+def _notify_calls():
+    import backend.api.webhooks as wh
+    return wh._notify_operator.call_args_list
+
+
+@pytest.mark.parametrize("payload", [
+    BOT_29_10,                                                       # без метки времени
+    {**BOT_29_10, "ft": "800"},                                      # заполнил быстрее 3 с
+    {**HUMAN, "email": "a@b.ru", "name": "Иван", "website": "x.ru"},  # заполнил ловушку
+])
+def test_бот_отбрасывается_молча(client, db_factory, payload):
+    r = client.post("/webhooks/cold-lead", data=payload)
+    assert r.status_code == 200
+    assert r.json()["status"] == "accepted_branch_b"  # боту не подсказываем
+    with db_factory() as s:
+        assert s.scalars(select(InboundLead)).all() == []
+    assert _notify_calls() == []
+
+
+def test_заявка_главной_уведомление_с_именем_телефоном_и_комментарием(client, db_factory):
+    r = client.post("/webhooks/cold-lead", data={
+        **HUMAN, "name": "Иван", "email": "ivan@firma.ru", "phone": "@ivan_tg",
+        "need": "AI-бот, amoCRM / Битрикс24", "comment": "Нужен бот для записи",
+        "utm_source": "site_home",
+    })
+    assert r.json()["status"] == "accepted_branch_b"
+    with db_factory() as s:
+        row = s.scalars(select(InboundLead)).one()
+        assert row.name == "Иван" and row.phone == "@ivan_tg"
+        assert "ft" not in row.roi_answers  # служебное поле не в анкете
+    (subject, body), _ = _notify_calls()[0]
+    assert subject == "Новая заявка с сайта"
+    for part in ("Иван", "ivan@firma.ru", "@ivan_tg", "AI-бот", "Нужен бот для записи", "site_home"):
+        assert part in body
+    assert "None" not in body and "ИНН" not in body

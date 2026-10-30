@@ -1405,7 +1405,8 @@ def render_inbound() -> None:
         # Старые лиды чата писали источник в ключ "source".
         badge = source_badge(utm.get("utm_source") or utm.get("source"))
         with st.expander(
-            f"{it['email']} · {it.get('niche_type') or '—'} · ROI {roi_label} · {badge}"
+            f"{it.get('name') or '—'} · {it['email']} · {it.get('phone') or 'без телефона'} · "
+            f"{it.get('niche_type') or '—'} · ROI {roi_label} · {badge}"
         ):
             st.json(it["roi_answers"])
             inn = st.text_input("ИНН для квалификации", key=f"inn_{it['id']}")

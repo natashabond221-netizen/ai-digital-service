@@ -1,6 +1,7 @@
 // home.js — главная: шапка, сцена «путь заявки» по прокрутке, карусель отраслей, форма заявки.
 (function () {
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var opened = Date.now();  // ft: бэк отсеивает заявки без него и быстрее 3 с — это боты
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
@@ -88,6 +89,7 @@
     var need = fd.getAll('need'); fd.delete('need'); fd.delete('agree');
     if (need.length) fd.append('need', need.join(', '));
     fd.append('utm_source', new URL(location.href).searchParams.get('utm_source') || 'site_home');
+    fd.append('ft', String(Date.now() - opened));
     var btn = form.querySelector('button'); btn.disabled = true;
     fetch(form.action, { method: 'POST', body: fd })
       .then(function (r) { return r.json(); })
