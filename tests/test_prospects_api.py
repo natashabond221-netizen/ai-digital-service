@@ -85,3 +85,21 @@ def test_фильтр_по_статусу(client):
     client.post(f"/leads/prospects/{pid}/choice", json={"hooks": [1], "approach": "А"})
     names = [i["name"] for i in client.get("/leads/prospects?status=researched").json()["items"]]
     assert names == ["Рондо"]
+
+
+def test_письмо_и_кп_ложатся_в_карточку_разбора(client, db_factory):
+    pid = client.post("/leads/prospects", json=ZM).json()["id"]
+    client.post(f"/leads/prospects/{pid}/choice", json={"hooks": [1], "approach": "А"})
+    letters = {"variants": [{"approach": "А", "subject": "Заявки вечером", "body": "Здравствуйте!"}],
+               "recommended": "А", "kp_html": "<html>КП</html>"}
+    r = client.put(f"/leads/prospects/{pid}/letters", json=letters)
+    assert r.status_code == 200
+    item = client.get("/leads/prospects").json()["items"][0]
+    assert item["status"] == "drafted"
+    assert item["letters"]["variants"][0]["subject"] == "Заявки вечером"
+    assert item["letters"]["kp_html"] == "<html>КП</html>"
+
+
+def test_письмо_без_вариантов_отклоняется(client):
+    pid = client.post("/leads/prospects", json=ZM).json()["id"]
+    assert client.put(f"/leads/prospects/{pid}/letters", json={"variants": []}).status_code == 422

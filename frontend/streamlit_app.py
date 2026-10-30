@@ -1415,7 +1415,23 @@ def render_prospects() -> None:
                                 horizontal=True, key=f"pa_{it['id']}") if codes else None
             if st.button("Берём в работу", key=f"pc_{it['id']}", disabled=not hooks or not approach):
                 _api_post(f"/leads/prospects/{it['id']}/choice", {"hooks": hooks, "approach": approach})
-                st.success("Выбор сохранён — скилл напишет письмо и КП.")
+                st.success("Выбор сохранён — письмо и КП появятся в этой карточке.")
+            letters = it.get("letters") or {}
+            if letters:
+                st.markdown("---\n### ✉️ Письмо — готово, ждёт вашей отправки")
+                for v in letters.get("variants", []):
+                    mark = " · рекомендую" if v.get("approach") == letters.get("recommended") else ""
+                    st.markdown(f"**Вариант {v.get('approach')}{mark}** — тема: «{v.get('subject')}»")
+                    st.text_area("Текст", v.get("body", ""), height=260,
+                                 key=f"pl_{it['id']}_{v.get('approach')}")
+                if letters.get("kp_html"):
+                    # Не встраиваем: HTML с текстами из чужих сайтов исполнялся бы
+                    # с доступом к панели. Скачанный файл открывается отдельно.
+                    st.markdown("### 📄 КП")
+                    st.download_button("Скачать КП — откроется в браузере", letters["kp_html"],
+                                       file_name=f"KP-{it['name']}.html", key=f"pk_{it['id']}")
+            elif it.get("choice"):
+                st.info("Зацепки выбраны — письмо и КП появятся здесь, как только скилл их напишет.")
             if it.get("razbor_md"):
                 with st.popover("Полный разбор"):
                     st.markdown(it["razbor_md"])
@@ -1446,11 +1462,29 @@ def render_inbound() -> None:
         with st.expander(
             f"{(it.get('last_activity_at') or it['created_at'])[:10]} · "
             f"{it.get('name') or '—'} · {it['email']} · {it.get('phone') or 'без телефона'} · "
-            f"{it.get('niche_type') or '—'} · ROI {roi_label} · {badge}"
+            f"{badge}"
         ):
-            st.json(it["roi_answers"])
-            inn = st.text_input("ИНН для квалификации", key=f"inn_{it['id']}")
-            if st.button("Квалифицировать → leads", key=f"q_{it['id']}"):
+            answers = it.get("roi_answers") or {}
+            if answers.get("need"):
+                st.markdown(f"**Что нужно:** {answers['need']}")
+            if answers.get("comment"):
+                st.markdown(f"**Комментарий:** {answers['comment']}")
+            chat = it.get("chat") or []
+            if chat:
+                st.markdown(f"**Переписка с AI-консультантом** ({len(chat)} сообщ.)")
+                for m in chat:
+                    with st.chat_message("user" if m.get("role") == "user" else "assistant"):
+                        st.markdown(m.get("content", ""))
+            if not (answers.get("need") or answers.get("comment") or chat):
+                st.caption("Человек ничего не написал — только контакты.")
+            rest = {k: v for k, v in answers.items() if k not in ("need", "comment") and v not in ("", None)}
+            with st.popover("Анкета ROI и перенос в leads по ИНН"):
+                st.caption(f"Ниша: {it.get('niche_type') or '—'} · ROI {roi_label}")
+                if rest:
+                    st.json(rest)
+                inn = st.text_input("ИНН для квалификации", key=f"inn_{it['id']}")
+                qualify = st.button("Квалифицировать → leads", key=f"q_{it['id']}")
+            if qualify:
                 resp = _api_post(
                     f"/inbound/{it['id']}/qualify", {"inn": inn}, timeout=60.0
                 )

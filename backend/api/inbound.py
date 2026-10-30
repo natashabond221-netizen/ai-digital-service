@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from backend.agents.briefer.runner import process_audit_async
 from backend.agents.pain_mapper.runner import map_pain
 from backend.api.leads import get_db
-from backend.db.models import InboundLead, InboundStatus, Lead, LeadStage
+from backend.db.models import ChatMessage, ChatSession, InboundLead, InboundStatus, Lead, LeadStage
 from backend.services.okved_niche_bridge import resolve_niche_by_inn
 
 router = APIRouter(prefix="/inbound", tags=["inbound"])
@@ -37,6 +37,18 @@ def list_inbound(status: InboundStatus = InboundStatus.NEW,
         select(InboundLead).where(InboundLead.status == status)
         .order_by(InboundLead.last_activity_at.desc())
     ).all()
+    # Переписка с AI-консультантом — прямо в карточке заявки (30.10: «всё в одном месте»).
+    chats: dict[uuid.UUID, list[dict]] = {}
+    if rows:
+        msgs = db.execute(
+            select(ChatSession.lead_id, ChatMessage.role, ChatMessage.content, ChatMessage.created_at)
+            .join(ChatMessage, ChatMessage.session_id == ChatSession.id)
+            .where(ChatSession.lead_id.in_([r.id for r in rows]))
+            .order_by(ChatMessage.created_at, ChatMessage.id)
+        ).all()
+        for lead_id, role, content, at in msgs:
+            chats.setdefault(lead_id, []).append(
+                {"role": role, "content": content, "at": at.isoformat() if at else None})
     return {
         "items": [
             {
@@ -50,6 +62,7 @@ def list_inbound(status: InboundStatus = InboundStatus.NEW,
                 "utm": r.utm,
                 "created_at": r.created_at.isoformat(),
                 "last_activity_at": r.last_activity_at.isoformat(),
+                "chat": chats.get(r.id, []),
             }
             for r in rows
         ]

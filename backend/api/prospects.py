@@ -52,6 +52,7 @@ class ProspectOut(BaseModel):
     razbor: dict[str, Any]
     razbor_md: str | None
     choice: dict[str, Any] | None
+    letters: dict[str, Any] | None
     updated_at: datetime | None
 
 
@@ -63,12 +64,28 @@ class ChoiceIn(BaseModel):
     note: str | None = None
 
 
+class LetterVariant(BaseModel):
+    """Один вариант первого письма."""
+
+    approach: str = Field(max_length=8)
+    subject: str
+    body: str
+
+
+class LettersIn(BaseModel):
+    """Письмо (варианты по заходам) и КП, написанные скиллом по выбору Михаила."""
+
+    variants: list[LetterVariant] = Field(min_length=1)
+    recommended: str | None = None
+    kp_html: str | None = None
+
+
 def _out(p: Prospect) -> ProspectOut:
     """Строка таблицы → ответ API."""
     return ProspectOut(
         id=str(p.id), source=p.source, source_id=p.source_id, name=p.name, city=p.city,
         website=p.website, email=p.email, status=p.status.value, summary=p.summary,
-        razbor=p.razbor or {}, razbor_md=p.razbor_md, choice=p.choice, updated_at=p.updated_at,
+        razbor=p.razbor or {}, razbor_md=p.razbor_md, choice=p.choice, letters=p.letters, updated_at=p.updated_at,
     )
 
 
@@ -127,4 +144,22 @@ def choose(prospect_id: uuid.UUID, body: ChoiceIn, db: Session = Depends(get_db)
     db.commit()
     db.refresh(p)
     logger.info("prospect выбор: {} hooks={} approach={}", p.name, body.hooks, body.approach)
+    return _out(p)
+
+
+@router.put("/{prospect_id}/letters", response_model=ProspectOut)
+def put_letters(prospect_id: uuid.UUID, body: LettersIn, db: Session = Depends(get_db)) -> ProspectOut:
+    """Кладёт письмо и КП в карточку разбора; статус — drafted (ждёт «Отправить»).
+
+    Raises:
+        HTTPException: 404 — нет разбора.
+    """
+    p = db.get(Prospect, prospect_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="prospect_not_found")
+    p.letters = body.model_dump()
+    p.status = ProspectStatus.DRAFTED
+    db.commit()
+    db.refresh(p)
+    logger.info("prospect письмо: {} вариантов={}", p.name, len(body.variants))
     return _out(p)

@@ -279,3 +279,18 @@ def test_список_входящих_по_последней_активнос�
         a.last_activity_at = datetime(2030, 1, 1, tzinfo=timezone.utc)
         s.commit()
     assert [i["email"] for i in client.get("/inbound").json()["items"]] == ["a@firma.ru", "b@firma.ru"]
+
+
+def test_во_входящих_видна_переписка_из_чата(client, db_factory):
+    """30.10: в карточке заявки из чата было «{}» — переписку искать в другой вкладке."""
+    from backend.db.models import ChatMessage, ChatSession
+    with db_factory() as s:
+        lead = InboundLead(email="chat@firma.ru", name="Анна", roi_answers={}, utm={"utm_source": "chat_widget"})
+        s.add(lead); s.flush()
+        chat = ChatSession(lead_id=lead.id); s.add(chat); s.flush()
+        s.add_all([ChatMessage(session_id=chat.id, role="user", content="Нужен бот для записи"),
+                   ChatMessage(session_id=chat.id, role="assistant", content="Расскажите про поток заявок")])
+        s.commit()
+    item = client.get("/inbound").json()["items"][0]
+    assert [m["content"] for m in item["chat"]] == ["Нужен бот для записи", "Расскажите про поток заявок"]
+    assert item["chat"][0]["role"] == "user"
