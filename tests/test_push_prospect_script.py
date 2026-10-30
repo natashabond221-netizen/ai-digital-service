@@ -35,7 +35,7 @@ def test_разбор_уходит_в_панель_с_паролем(tmp_path, m
     monkeypatch.setenv("PANEL_API_BASE", f"http://127.0.0.1:{srv.server_port}")
     monkeypatch.setenv("PANEL_USER", "m")
     monkeypatch.setenv("PANEL_PASSWORD", "секрет")
-    assert pp.push(str(f)) is True
+    assert pp.push(str(f), env_file=tmp_path / "нет.env") is True
     assert got["path"] == "/leads/prospects"
     assert base64.b64decode(got["auth"].split()[1]).decode() == "m:секрет"
     assert got["body"]["name"] == "Рондо"
@@ -44,7 +44,7 @@ def test_разбор_уходит_в_панель_с_паролем(tmp_path, m
 def test_без_пароля_не_отправляет(tmp_path, monkeypatch):
     monkeypatch.delenv("PANEL_USER", raising=False)
     monkeypatch.delenv("PANEL_PASSWORD", raising=False)
-    assert pp.push(str(tmp_path / "нет.json")) is False
+    assert pp.push(str(tmp_path / "нет.json"), env_file=tmp_path / "нет.env") is False
 
 
 def test_панель_недоступна_не_падает(tmp_path, monkeypatch):
@@ -53,4 +53,14 @@ def test_панель_недоступна_не_падает(tmp_path, monkeypat
     monkeypatch.setenv("PANEL_API_BASE", "http://127.0.0.1:9")
     monkeypatch.setenv("PANEL_USER", "m")
     monkeypatch.setenv("PANEL_PASSWORD", "p")
-    assert pp.push(str(f)) is False
+    assert pp.push(str(f), env_file=tmp_path / "нет.env") is False
+
+
+def test_пароль_берётся_из_env_файла_и_только_panel(tmp_path, monkeypatch):
+    for k in pp.PANEL_KEYS:
+        monkeypatch.delenv(k, raising=False)
+    env = tmp_path / ".env"
+    env.write_text('KIE_API_KEY=чужой\nPANEL_USER=mihail\nPANEL_PASSWORD="с=равно"\n', encoding="utf-8")
+    cfg = pp.panel_settings(env)
+    assert cfg == {"PANEL_USER": "mihail", "PANEL_PASSWORD": "с=равно",
+                   "PANEL_API_BASE": "https://api.aidigitalservice.ru"}
