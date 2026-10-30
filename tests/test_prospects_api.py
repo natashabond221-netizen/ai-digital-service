@@ -1,0 +1,87 @@
+"""Разборы заказчиков (prospects) — приём от скилла /b2b-kp и выбор зацепок."""
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from backend.api.leads import get_db
+from backend.db.models import Base, Prospect, ProspectStatus
+from backend.main import app
+from tests.conftest import register_sqlite_json_merge
+
+
+@pytest.fixture()
+def db_factory():
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
+                           poolclass=StaticPool)
+    register_sqlite_json_merge(engine)
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine, autocommit=False, autoflush=False)
+
+
+@pytest.fixture()
+def client(db_factory):
+    def _get_db():
+        with db_factory() as s:
+            yield s
+    app.dependency_overrides[get_db] = _get_db
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+ZM = {
+    "source": "2gis", "source_id": "2252329095319480",
+    "name": "Золотой мебельщик", "city": "Пермь",
+    "website": "https://zolotoi-mebelshchik.ru/", "email": "mr.mebel2014@mail.ru",
+    "inn": "5948995170",
+    "summary": "Связь держится на двух менеджерах в рабочие часы; цена по запросу.",
+    "razbor": {"root": "связь на двух людях",
+               "hooks": [{"n": 1, "title": "Ответ и расчёт сразу в Jivo и WhatsApp"},
+                         {"n": 2, "title": "Статус заказа и рекламации"}],
+               "approaches": [{"code": "А"}, {"code": "Б"}], "recommended": "А"},
+    "razbor_md": "# Золотой мебельщик\n...",
+}
+
+
+def test_разбор_принимается_и_виден_в_списке(client, db_factory):
+    r = client.post("/leads/prospects", json=ZM)
+    assert r.status_code == 200
+    assert r.json()["status"] == "researched"
+    items = client.get("/leads/prospects").json()["items"]
+    assert [i["name"] for i in items] == ["Золотой мебельщик"]
+    assert items[0]["razbor"]["hooks"][0]["n"] == 1
+
+
+def test_повторный_разбор_обновляет_а_не_дублирует(client, db_factory):
+    client.post("/leads/prospects", json=ZM)
+    client.post("/leads/prospects", json={**ZM, "summary": "новое резюме"})
+    with db_factory() as s:
+        rows = s.scalars(select(Prospect)).all()
+        assert len(rows) == 1 and rows[0].summary == "новое резюме"
+
+
+def test_выбор_зацепок_и_захода(client, db_factory):
+    pid = client.post("/leads/prospects", json=ZM).json()["id"]
+    r = client.post(f"/leads/prospects/{pid}/choice", json={"hooks": [1], "approach": "А"})
+    assert r.status_code == 200
+    with db_factory() as s:
+        p = s.get(Prospect, __import__("uuid").UUID(pid))
+        assert p.status == ProspectStatus.CHOSEN
+        assert p.choice == {"hooks": [1], "approach": "А", "note": None}
+
+
+def test_выбор_несуществующей_зацепки_отклоняется(client):
+    pid = client.post("/leads/prospects", json=ZM).json()["id"]
+    r = client.post(f"/leads/prospects/{pid}/choice", json={"hooks": [7], "approach": "А"})
+    assert r.status_code == 422
+
+
+def test_фильтр_по_статусу(client):
+    pid = client.post("/leads/prospects", json=ZM).json()["id"]
+    client.post("/leads/prospects", json={**ZM, "source_id": "1", "name": "Рондо"})
+    client.post(f"/leads/prospects/{pid}/choice", json={"hooks": [1], "approach": "А"})
+    names = [i["name"] for i in client.get("/leads/prospects?status=researched").json()["items"]]
+    assert names == ["Рондо"]

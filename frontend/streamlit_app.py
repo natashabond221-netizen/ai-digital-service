@@ -1389,6 +1389,38 @@ st.title("AI Digital Service — Inbox")
 
 render_health_warning()
 
+def render_prospects() -> None:
+    """Разборы заказчиков от скилла /b2b-kp: резюме, зацепки, выбор захода."""
+    st.subheader("Разборы заказчиков")
+    data = _api_get("/leads/prospects")
+    items = (data or {}).get("items", [])
+    if not items:
+        st.info("Разборов пока нет. Скилл /b2b-kp кладёт их сюда сам.")
+        return
+    for it in items:
+        rz = it.get("razbor") or {}
+        with st.expander(f"{it['name']} · {it.get('city') or '—'} · {it['status']}"):
+            st.markdown(it.get("summary") or "—")
+            for h in rz.get("hooks", []):
+                benefit = f" — {h['benefit']}" if h.get("benefit") else ""
+                st.markdown(f"**{h['n']}.** {h.get('title', '')}{benefit}")
+            for a in rz.get("approaches", []):
+                st.markdown(f"Заход **{a['code']}**: {a.get('first_line', '')}")
+            if it.get("choice"):
+                st.success(f"Выбрано: зацепки {it['choice']['hooks']}, заход {it['choice']['approach']}")
+            hooks = st.multiselect("Зацепки", [h["n"] for h in rz.get("hooks", [])], key=f"ph_{it['id']}")
+            codes = [a["code"] for a in rz.get("approaches", [])]
+            approach = st.radio("Заход", codes, index=codes.index(rz["recommended"])
+                                if rz.get("recommended") in codes else 0,
+                                horizontal=True, key=f"pa_{it['id']}") if codes else None
+            if st.button("Берём в работу", key=f"pc_{it['id']}", disabled=not hooks or not approach):
+                _api_post(f"/leads/prospects/{it['id']}/choice", {"hooks": hooks, "approach": approach})
+                st.success("Выбор сохранён — скилл напишет письмо и КП.")
+            if it.get("razbor_md"):
+                with st.popover("Полный разбор"):
+                    st.markdown(it["razbor_md"])
+
+
 def render_inbound() -> None:
     """Входящие холодные заявки (ветка B). Тонкий UI: рендер + вызовы API,
     вся логика переноса — на бэке (/inbound/{id}/qualify)."""
@@ -1552,8 +1584,8 @@ def render_chats() -> None:
             st.markdown(m.get("content", ""))
 
 
-tab_inbox, tab_review, tab_weights, tab_hunter, tab_inbound, tab_chats, tab_content = st.tabs(
-    ["📋 Inbox", "🔔 Требует внимания", "⚖️ Веса", "🔎 Hunter",
+tab_inbox, tab_prospects, tab_review, tab_weights, tab_hunter, tab_inbound, tab_chats, tab_content = st.tabs(
+    ["📋 Inbox", "🧭 Разборы", "🔔 Требует внимания", "⚖️ Веса", "🔎 Hunter",
      "📨 Входящие холодные", "💬 Чаты", "🎨 Контент"]
 )
 with tab_inbox:
@@ -1566,6 +1598,8 @@ with tab_hunter:
     render_hunter()
 with tab_inbound:
     render_inbound()
+with tab_prospects:
+    render_prospects()
 with tab_chats:
     render_chats()
 with tab_content:
