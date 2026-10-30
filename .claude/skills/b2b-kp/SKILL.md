@@ -84,6 +84,9 @@ argument-hint: "[сайт заказчика или ссылка на 2ГИС; �
 зацепки (суть, доказательство, выгода), заходы и какой рекомендуешь. В конце образец ответа:
 «1, 3, заход Б». Зацепок нет — так и скажи и предложи не писать. Без ответа письмо не пиши.
 
+Выбор Михаил делает в чате или кнопкой «Берём в работу» во вкладке «🧭 Разборы»
+(`GET /leads/prospects?status=chosen` — что уже выбрано).
+
 ### 5. Первое письмо — `references/writing.md`, раздел «Письмо»
 Два варианта (разные заходы), какой рекомендуешь и почему. Прогони каждый по проверкам там же.
 
@@ -105,6 +108,11 @@ argument-hint: "[сайт заказчика или ссылка на 2ГИС; �
   razbor_md: <весь razbor.md>}`. `source_id` — id карточки 2ГИС, иначе Яндекса, иначе домен сайта.
   Отправить: `python3 -I .claude/skills/b2b-kp/scripts/push_prospect.py docs/sales/clients/<slug>/razbor.json`
   (адрес и пароль панели — из `.env`). Не отправилось — скажи Михаилу, md всё равно лежит.
+
+После письма и КП положи их в ту же карточку разбора — Михаил читает всё в одном месте:
+`letters.json` = `{variants: [{approach, subject, body}], recommended, kp_html: <весь kp.html>}`,
+`python3 -I .claude/skills/b2b-kp/scripts/push_prospect.py --letters <id разбора> docs/sales/clients/<slug>/letters.json`
+(id — из ответа на отправку разбора или из GET /leads/prospects). Статус станет «drafted».
 
 Если Мак доступен (`ssh mac-mihail true`), открой `kp.html` на Маке (`open`), после того
 как Syncthing довёз файл (md5 совпал).

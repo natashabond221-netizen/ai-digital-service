@@ -64,3 +64,28 @@ def test_пароль_берётся_из_env_файла_и_только_panel(t
     cfg = pp.panel_settings(env)
     assert cfg == {"PANEL_USER": "mihail", "PANEL_PASSWORD": "с=равно",
                    "PANEL_API_BASE": "https://api.aidigitalservice.ru"}
+
+
+def test_письмо_уходит_в_карточку_разбора(tmp_path, monkeypatch):
+    got = {}
+
+    class H(BaseHTTPRequestHandler):
+        def do_PUT(self):  # noqa: N802
+            got["path"] = self.path
+            got["body"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            body = json.dumps({"id": "p1", "name": "ЗМ", "status": "drafted"}).encode()
+            self.send_response(200); self.end_headers(); self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.handle_request, daemon=True).start()
+    f = tmp_path / "letters.json"
+    f.write_text(json.dumps({"variants": [{"approach": "А", "subject": "s", "body": "b"}]}), encoding="utf-8")
+    monkeypatch.setenv("PANEL_API_BASE", f"http://127.0.0.1:{srv.server_port}")
+    monkeypatch.setenv("PANEL_USER", "m")
+    monkeypatch.setenv("PANEL_PASSWORD", "p")
+    assert pp.push(str(f), env_file=tmp_path / "нет.env", prospect_id="p1") is True
+    assert got["path"] == "/leads/prospects/p1/letters"
+    assert got["body"]["variants"][0]["approach"] == "А"
