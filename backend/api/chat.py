@@ -6,7 +6,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from loguru import logger
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from backend.agents.consultant.config import load_tenant_config
@@ -180,7 +180,8 @@ async def history(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
     rows = db.execute(
         select(ChatMessage)
         .where(ChatMessage.session_id == sid)
-        .order_by(ChatMessage.created_at)
+        # Вопрос и ответ — одна транзакция, время одинаковое: вопрос раньше ответа.
+        .order_by(ChatMessage.created_at, case((ChatMessage.role == "user", 0), else_=1))
     ).scalars().all()
     return [{"role": r.role, "content": r.content} for r in rows]
 

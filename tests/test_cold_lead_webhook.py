@@ -288,8 +288,12 @@ def test_во_входящих_видна_переписка_из_чата(clien
         lead = InboundLead(email="chat@firma.ru", name="Анна", roi_answers={}, utm={"utm_source": "chat_widget"})
         s.add(lead); s.flush()
         chat = ChatSession(lead_id=lead.id); s.add(chat); s.flush()
-        s.add_all([ChatMessage(session_id=chat.id, role="user", content="Нужен бот для записи"),
-                   ChatMessage(session_id=chat.id, role="assistant", content="Расскажите про поток заявок")])
+        # Как в /chat/message: вопрос и ответ одной транзакцией, время одинаковое;
+        # ответ добавлен первым — порядок не должен зависеть от вставки.
+        from datetime import datetime, timezone
+        same = datetime(2026, 10, 30, 10, 0, tzinfo=timezone.utc)
+        s.add_all([ChatMessage(session_id=chat.id, role="assistant", content="Расскажите про поток заявок", created_at=same),
+                   ChatMessage(session_id=chat.id, role="user", content="Нужен бот для записи", created_at=same)])
         s.commit()
     item = client.get("/inbound").json()["items"][0]
     assert [m["content"] for m in item["chat"]] == ["Нужен бот для записи", "Расскажите про поток заявок"]

@@ -6,7 +6,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from loguru import logger
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from backend.agents.briefer.runner import process_audit_async
@@ -44,7 +44,9 @@ def list_inbound(status: InboundStatus = InboundStatus.NEW,
             select(ChatSession.lead_id, ChatMessage.role, ChatMessage.content, ChatMessage.created_at)
             .join(ChatMessage, ChatMessage.session_id == ChatSession.id)
             .where(ChatSession.lead_id.in_([r.id for r in rows]))
-            .order_by(ChatMessage.created_at, ChatMessage.id)
+            # Вопрос и ответ пишутся одной транзакцией — время у них одинаковое;
+            # при равенстве вопрос клиента раньше ответа бота.
+            .order_by(ChatMessage.created_at, case((ChatMessage.role == "user", 0), else_=1))
         ).all()
         for lead_id, role, content, at in msgs:
             chats.setdefault(lead_id, []).append(
