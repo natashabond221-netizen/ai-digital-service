@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -90,7 +90,8 @@ def _out(p: Prospect) -> ProspectOut:
 
 
 @router.post("", response_model=ProspectOut)
-def upsert_prospect(body: ProspectIn, db: Session = Depends(get_db)) -> ProspectOut:
+def upsert_prospect(body: ProspectIn, background: BackgroundTasks,
+                    db: Session = Depends(get_db)) -> ProspectOut:
     """Принимает разбор; повторный разбор той же карточки обновляет строку.
 
     Args:
@@ -103,6 +104,7 @@ def upsert_prospect(body: ProspectIn, db: Session = Depends(get_db)) -> Prospect
     p = db.scalars(
         select(Prospect).where(Prospect.source == body.source, Prospect.source_id == body.source_id)
     ).first()
+    created = p is None
     if p is None:
         p = Prospect(source=body.source, source_id=body.source_id, name=body.name)
         db.add(p)
@@ -111,6 +113,10 @@ def upsert_prospect(body: ProspectIn, db: Session = Depends(get_db)) -> Prospect
     db.commit()
     db.refresh(p)
     logger.info("prospect сохранён: {}:{} {}", p.source, p.source_id, p.name)
+    if created:
+        # Резюме с кнопками выбора — Михаилу в Telegram (повторный разбор не шлём).
+        from backend.services.prospect_telegram import notify_new_prospect
+        background.add_task(notify_new_prospect, p.id)
     return _out(p)
 
 
@@ -135,16 +141,28 @@ def choose(prospect_id: uuid.UUID, body: ChoiceIn, db: Session = Depends(get_db)
     p = db.get(Prospect, prospect_id)
     if p is None:
         raise HTTPException(status_code=404, detail="prospect_not_found")
+    if not apply_choice(db, p, body.hooks, body.approach, body.note):
+        raise HTTPException(status_code=422, detail="unknown_hook_or_approach")
+    db.refresh(p)
+    return _out(p)
+
+
+def apply_choice(db: Session, p: Prospect, hooks: list[int], approach: str,
+                 note: str | None = None) -> bool:
+    """Сохраняет выбор зацепок и захода — общий путь для панели и Telegram.
+
+    Returns:
+        False, если таких зацепок или захода в разборе нет (ничего не меняет).
+    """
     known_hooks = {h.get("n") for h in (p.razbor or {}).get("hooks", [])}
     known_approaches = {a.get("code") for a in (p.razbor or {}).get("approaches", [])}
-    if not set(body.hooks) <= known_hooks or body.approach not in known_approaches:
-        raise HTTPException(status_code=422, detail="unknown_hook_or_approach")
-    p.choice = body.model_dump()
+    if not hooks or not set(hooks) <= known_hooks or approach not in known_approaches:
+        return False
+    p.choice = {"hooks": hooks, "approach": approach, "note": note}
     p.status = ProspectStatus.CHOSEN
     db.commit()
-    db.refresh(p)
-    logger.info("prospect выбор: {} hooks={} approach={}", p.name, body.hooks, body.approach)
-    return _out(p)
+    logger.info("prospect выбор: {} hooks={} approach={}", p.name, hooks, approach)
+    return True
 
 
 @router.put("/{prospect_id}/letters", response_model=ProspectOut)
