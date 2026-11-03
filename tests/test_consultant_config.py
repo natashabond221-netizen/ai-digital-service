@@ -14,7 +14,7 @@ def test_consultant_chain_exists_and_multi_provider():
 def test_load_tenant_config_ai_digital_service():
     cfg = load_tenant_config("ai_digital_service")
     assert cfg.tenant_id == "ai_digital_service"
-    assert len(cfg.knowledge.products) == 6
+    assert len(cfg.knowledge.products) == 7  # 03.11: + простой бот и система (лестница цен)
     assert cfg.guardrails.max_messages_per_session == 30
     assert "10 рабочих дней" in cfg.guardrails.on_timeline_question
 
@@ -23,3 +23,14 @@ def test_config_has_no_raw_jargon():
     cfg = load_tenant_config("ai_digital_service")
     assert "SMB" not in cfg.knowledge.about
     assert "MAS" not in cfg.knowledge.about
+
+
+def test_цены_консультанта_совпадают_с_сайтом():
+    """03.11: лестница цен — сайт и AI-консультант называют одно и то же,
+    иначе заказчик из письма с КП на 60 000 увидит «бот от 10 000» без пояснений."""
+    from pathlib import Path
+    cfg = load_tenant_config("ai_digital_service")
+    faq = (Path(__file__).parents[1] / "frontend/site/index.html").read_text(encoding="utf-8")
+    for price in ("от 10 000 ₽", "от 30 000 ₽", "от 60 000 ₽", "от 140 000 ₽", "от 15 000 ₽"):
+        assert price in cfg.guardrails.on_price_question, price
+        assert price in faq, price
