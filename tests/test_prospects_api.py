@@ -125,3 +125,21 @@ def test_резюме_в_telegram_только_для_нового_разбор�
     client.post("/leads/prospects", json=ZM)
     client.post("/leads/prospects", json={**ZM, "summary": "обновили"})
     assert len(calls) == 1
+
+
+
+def test_разбор_из_очереди_hunter(client, db_factory, monkeypatch):
+    """03.11: компания из очереди после разбора — researched, Telegram, карточка 2ГИС сохраняется."""
+    import backend.services.prospect_telegram as pt
+    calls = []
+
+    async def _notify(pid):
+        calls.append(pid)
+    monkeypatch.setattr(pt, "notify_new_prospect", _notify)
+    with db_factory() as s:
+        s.add(Prospect(source="2gis", source_id=ZM["source_id"], name="ЗМ", status=ProspectStatus.QUEUED,
+                       razbor={"card": {"rating": 4.2}}))
+        s.commit()
+    item = client.post("/leads/prospects", json=ZM).json()
+    assert item["status"] == "researched" and len(calls) == 1
+    assert item["razbor"]["card"] == {"rating": 4.2} and item["razbor"]["hooks"][0]["n"] == 1

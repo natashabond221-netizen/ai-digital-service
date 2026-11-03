@@ -108,12 +108,19 @@ def upsert_prospect(body: ProspectIn, background: BackgroundTasks,
     if p is None:
         p = Prospect(source=body.source, source_id=body.source_id, name=body.name)
         db.add(p)
+    # Разбор компании из очереди Hunter — для Михаила это новый разбор.
+    from_queue = p.status == ProspectStatus.QUEUED
+    card = (p.razbor or {}).get("card")
     for field, value in body.model_dump(exclude={"source", "source_id"}).items():
         setattr(p, field, value)
+    if from_queue:
+        p.status = ProspectStatus.RESEARCHED
+    if card and "card" not in (p.razbor or {}):
+        p.razbor = {**(p.razbor or {}), "card": card}
     db.commit()
     db.refresh(p)
     logger.info("prospect сохранён: {}:{} {}", p.source, p.source_id, p.name)
-    if created:
+    if created or from_queue:
         # Резюме с кнопками выбора — Михаилу в Telegram (повторный разбор не шлём).
         from backend.services.prospect_telegram import notify_new_prospect
         background.add_task(notify_new_prospect, p.id)
