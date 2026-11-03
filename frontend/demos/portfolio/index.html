@@ -54,6 +54,16 @@ p{margin:0 0 12px;color:var(--muted);max-width:64ch}
 .steps span{color:var(--muted);font-size:14.5px}
 section{padding-top:60px}
 footer{margin-top:60px;color:var(--muted-2);font-size:13.5px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:32px}
+.tabs button{font:inherit;font-size:14.5px;font-weight:700;padding:9px 16px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--muted);cursor:pointer}
+.tabs button[aria-pressed="true"]{background:var(--violet);border-color:var(--violet);color:#fff}
+.tabs button.beauty{border-color:rgba(244,114,182,.55);color:#f9a8d4}
+.tabs button.beauty[aria-pressed="true"]{background:linear-gradient(135deg,#db2777,#a855f7);border-color:transparent;color:#fff;box-shadow:0 8px 24px rgba(219,39,119,.35)}
+.tabs button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.work.is-beauty{border-color:rgba(244,114,182,.5)}
+.tag.beauty{background:linear-gradient(135deg,#db2777,#a855f7);color:#fff}
+.work[hidden]{display:none}
+.grid{margin-top:18px}
 .live{font-weight:700;font-size:14.5px;color:var(--blue);text-decoration:none}
 .live:hover,.live:focus-visible{text-decoration:underline;outline:none}
 </style>
@@ -66,11 +76,18 @@ footer{margin-top:60px;color:var(--muted-2);font-size:13.5px}
   <p class="lede">Монтируем на собственной платформе для вертикального видео: фирменный стиль, субтитры, графика и звук настраиваются один раз и держат единый уровень в каждом ролике. Сценарий, озвучку и графику готовим с помощью нейросетей, финальную проверку делает человек.</p>
   <div class="facts"><span>9:16 для Reels, Клипов ВК, Shorts</span><span>Субтитры в каждом ролике</span><span>Реклама услуг, обучающие, клипы</span></div>
 
+  <div class="tabs" role="group" aria-label="Фильтр по сфере">
+    <button type="button" data-f="all" aria-pressed="true">Все</button>
+    <button type="button" data-f="beauty" class="beauty" aria-pressed="false">Бьюти-сфера</button>
+    <button type="button" data-f="services" aria-pressed="false">Реклама услуг</button>
+    <button type="button" data-f="clips" aria-pressed="false">Клипы</button>
+  </div>
+
   <div class="grid">
-    <article class="work">
+    <article class="work is-beauty" data-cat="beauty">
       <video src="v/lodo-serum.mp4" poster="v/lodo-serum.jpg" controls playsinline preload="none"></video>
       <div class="body">
-        <div class="tags"><span class="tag main">Товар на маркетплейсе</span><span class="tag">AI-аватар</span></div>
+        <div class="tags"><span class="tag beauty">Бьюти</span><span class="tag main">Товар на маркетплейсе</span><span class="tag">AI-аватар</span></div>
         <h3>Сыворотка для ресниц LODO</h3>
         <span class="dur">0:35</span>
         <ul>
@@ -83,7 +100,7 @@ footer{margin-top:60px;color:var(--muted-2);font-size:13.5px}
       </div>
     </article>
 
-    <article class="work">
+    <article class="work" data-cat="services">
       <video src="v/site-chatbots.mp4" poster="v/site-chatbots.jpg" controls playsinline preload="none"></video>
       <div class="body">
         <div class="tags"><span class="tag main">Реклама услуги</span><span class="tag">Сайты с чат-ботами</span></div>
@@ -98,7 +115,7 @@ footer{margin-top:60px;color:var(--muted-2);font-size:13.5px}
       </div>
     </article>
 
-    <article class="work">
+    <article class="work" data-cat="services">
       <video src="v/hosts-program.mp4" poster="v/hosts-program.jpg" controls playsinline preload="none"></video>
       <div class="body">
         <div class="tags"><span class="tag main">Обучающий</span><span class="tag">Реклама сервиса</span></div>
@@ -113,7 +130,7 @@ footer{margin-top:60px;color:var(--muted-2);font-size:13.5px}
       </div>
     </article>
 
-    <article class="work">
+    <article class="work" data-cat="clips">
       <video src="v/clip-anya-maksim.mp4" poster="v/clip-anya-maksim.jpg" controls playsinline preload="none"></video>
       <div class="body">
         <div class="tags"><span class="tag main">Клип-история</span><span class="tag">Песня на заказ</span></div>
@@ -128,7 +145,7 @@ footer{margin-top:60px;color:var(--muted-2);font-size:13.5px}
       </div>
     </article>
 
-    <article class="work">
+    <article class="work" data-cat="clips">
       <video src="v/clip-places.mp4" poster="v/clip-places.jpg" controls playsinline preload="none"></video>
       <div class="body">
         <div class="tags"><span class="tag main">Клип из поездки</span><span class="tag">Фото → видео</span></div>
@@ -142,7 +159,7 @@ footer{margin-top:60px;color:var(--muted-2);font-size:13.5px}
       </div>
     </article>
 
-    <article class="work">
+    <article class="work" data-cat="services">
       <video src="v/realty-walk.mp4" poster="v/realty-walk.jpg" controls playsinline preload="none" muted></video>
       <div class="body">
         <div class="tags"><span class="tag main">Моушн для сайта</span><span class="tag">Недвижимость</span></div>
@@ -173,5 +190,16 @@ footer{margin-top:60px;color:var(--muted-2);font-size:13.5px}
 
   <footer>AI Digital Service · Ролики сжаты для быстрой загрузки, исходники в полном качестве — по запросу.</footer>
 </div>
+<script>
+(function(){
+  var btns=document.querySelectorAll('.tabs button'), works=document.querySelectorAll('.work');
+  function show(f){
+    btns.forEach(function(b){b.setAttribute('aria-pressed', String(b.dataset.f===f));});
+    works.forEach(function(w){w.hidden = f!=='all' && w.dataset.cat!==f;});
+  }
+  btns.forEach(function(b){b.addEventListener('click',function(){show(b.dataset.f);history.replaceState(null,'',b.dataset.f==='all'?location.pathname:'#'+b.dataset.f);});});
+  var h=location.hash.slice(1); if(document.querySelector('.tabs button[data-f="'+h+'"]')) show(h);
+})();
+</script>
 </body>
 </html>
