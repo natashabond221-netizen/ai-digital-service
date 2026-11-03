@@ -211,7 +211,7 @@ class MapsRunIn(BaseModel):
 
     niche: str = Field(min_length=3, max_length=120)
     cities: list[str] = Field(min_length=1, max_length=10)
-    per_city: int = Field(default=50, ge=10, le=200)
+    per_city: int = Field(default=30, ge=10, le=200)  # 03.11: 4 города × 30 ≈ $0.92 — в дневной лимит $1
 
 
 class MapsRunOut(BaseModel):

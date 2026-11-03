@@ -1306,7 +1306,7 @@ def render_hunter_maps() -> None:
     st.subheader("🗺 Найти по картам (2ГИС)")
     niche = st.text_input("Ниша — как ищут в 2ГИС", "мебель на заказ", key="maps_niche")
     cities_raw = st.text_input("Города через запятую", "Пермь, Екатеринбург, Казань, Челябинск", key="maps_cities")
-    per_city = st.slider("Карточек на город", 10, 200, 50, 10, key="maps_per_city")
+    per_city = st.slider("Карточек на город", 10, 200, 30, 10, key="maps_per_city")
     cities = [c.strip() for c in cities_raw.split(",") if c.strip()]
     est = _api_get("/hunter/maps-estimate", {"cities": len(cities), "per_city": per_city}) or {}
     st.caption(f"Оценка: до ${est.get('estimate_usd', '?')} · дневной лимит Apify ${est.get('daily_budget_usd', '?')}. "
