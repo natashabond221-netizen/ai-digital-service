@@ -1301,9 +1301,41 @@ def render_hunter_progress(active_id: str) -> None:
             st.rerun(scope="app")
 
 
+def render_hunter_maps() -> None:
+    """«Найти по картам»: 2ГИС через Apify → очередь разборов (вкладка «🧭 Разборы»)."""
+    st.subheader("🗺 Найти по картам (2ГИС)")
+    niche = st.text_input("Ниша — как ищут в 2ГИС", "мебель на заказ", key="maps_niche")
+    cities_raw = st.text_input("Города через запятую", "Пермь, Екатеринбург, Казань, Челябинск", key="maps_cities")
+    per_city = st.slider("Карточек на город", 10, 200, 50, 10, key="maps_per_city")
+    cities = [c.strip() for c in cities_raw.split(",") if c.strip()]
+    est = _api_get("/hunter/maps-estimate", {"cities": len(cities), "per_city": per_city}) or {}
+    st.caption(f"Оценка: до ${est.get('estimate_usd', '?')} · дневной лимит Apify ${est.get('daily_budget_usd', '?')}. "
+               "Сети (3+ филиала) и уже найденные пропускаются; в очередь — с сайтом и только с телефоном.")
+    if st.button(f"Найти — до ${est.get('estimate_usd', '?')}", key="maps_go", disabled=not (niche and cities)):
+        resp = _api_post("/hunter/maps-jobs", {"niche": niche, "cities": cities, "per_city": per_city})
+        if resp and resp.get("job_id"):
+            st.success("Ищу. Результат — во вкладке «🧭 Разборы», раздел «Очередь».")
+        else:
+            st.error(f"Не запустилось: {resp}")
+    jobs = [j for j in (_api_get("/hunter/jobs") or []) if (j.get("params") or {}).get("mode") == "maps"]
+    if jobs:
+        j = jobs[0]
+        s = j.get("stats") or {}
+        st.markdown(
+            f"**Последний поиск:** {j['params'].get('niche')} · {', '.join(j['params'].get('cities', []))} · "
+            f"{j['status']}\n\nНайдено {s.get('found', 0)} · в очередь с сайтом **{s.get('queued_site', 0)}**, "
+            f"только телефон {s.get('queued_phone', 0)} · сети {s.get('chain', 0)} · уже были {s.get('duplicates', 0)} · "
+            f"потрачено ${s.get('apify_charged_usd', 0)}")
+        for e in s.get("errors", []):
+            st.warning(e)
+
+
 def render_hunter() -> None:
     """Таб «Hunter» — запуск поиска лидов из UI."""
     st.title("Hunter — поиск лидов")
+    render_hunter_maps()
+    st.divider()
+    st.caption("Старый поиск по реестру (ОКВЭД → DaData) — ниже, оставлен как был.")
 
     # --- Форма ---
     col_form, col_history = st.columns([2, 1])
@@ -1393,7 +1425,21 @@ def render_prospects() -> None:
     """Разборы заказчиков от скилла /b2b-kp: резюме, зацепки, выбор захода."""
     st.subheader("Разборы заказчиков")
     data = _api_get("/leads/prospects")
-    items = (data or {}).get("items", [])
+    all_items = (data or {}).get("items", [])
+    queued = [it for it in all_items if it["status"] == "queued"]
+    items = [it for it in all_items if it["status"] != "queued"]
+    if queued:
+        with_site = [it for it in queued if it.get("website")]
+        with st.expander(f"📥 Очередь из Hunter: {len(queued)} (с сайтом — {len(with_site)}) — "
+                         "скажите Claude «разбери очередь»"):
+            only_site = st.checkbox("Только с сайтом", True, key="pq_site")
+            rows = [{"Компания": it["name"], "Город": it.get("city"), "Сайт": it.get("website"),
+                     "Почта": it.get("email"), "Карточка": it.get("summary"),
+                     "2ГИС": ((it.get("razbor") or {}).get("card") or {}).get("url")}
+                    for it in (with_site if only_site else queued)]
+            st.dataframe(rows, hide_index=True, width="stretch",
+                         column_config={"Сайт": st.column_config.LinkColumn(),
+                                        "2ГИС": st.column_config.LinkColumn(display_text="открыть")})
     if not items:
         st.info("Разборов пока нет. Скилл /b2b-kp кладёт их сюда сам.")
         return

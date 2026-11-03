@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from backend.agents.hunter.jobs import run_hunter_job
 from backend.agents.hunter.niche_presets import NICHE_PRESETS
 from backend.db import session as _session_module
+from backend.core.settings import settings
 from backend.db.models import HunterJob, Region
 
 router = APIRouter(prefix="/hunter", tags=["hunter"])
@@ -200,3 +201,54 @@ def list_niche_presets() -> list[NichePresetOut]:
         Список NichePresetOut.
     """
     return [NichePresetOut(**p) for p in NICHE_PRESETS]
+
+
+# ─── 03.11.2026: «Найти по картам» — 2ГИС через Apify → очередь разборов ───
+
+
+class MapsRunIn(BaseModel):
+    """Прогон по картам: ниша словами, города, карточек на город."""
+
+    niche: str = Field(min_length=3, max_length=120)
+    cities: list[str] = Field(min_length=1, max_length=10)
+    per_city: int = Field(default=50, ge=10, le=200)
+
+
+class MapsRunOut(BaseModel):
+    job_id: uuid.UUID
+    estimate_usd: float
+
+
+@router.get("/maps-estimate")
+def maps_estimate(cities: int = 1, per_city: int = 50) -> dict[str, float]:
+    """Верхняя оценка стоимости прогона — панель показывает её до кнопки."""
+    from backend.sources.apify_2gis_search import estimate_usd
+    return {"estimate_usd": estimate_usd(cities, per_city),
+            "daily_budget_usd": settings.apify_daily_budget_usd}
+
+
+@router.post("/maps-jobs", response_model=MapsRunOut, status_code=202)
+def run_maps(payload: MapsRunIn, background_tasks: BackgroundTasks,
+             db: Session = Depends(get_db)) -> MapsRunOut:
+    """Запускает поиск по картам в фоне. Кнопка в панели = разрешение на трату.
+
+    Raises:
+        HTTPException 409: уже идёт прогон Hunter.
+        HTTPException 503: нет ключа Apify.
+    """
+    from backend.agents.hunter.maps_runner import run_maps_job
+    from backend.sources.apify_2gis_search import estimate_usd
+    if not settings.apify_token:
+        raise HTTPException(status_code=503, detail="apify_token_missing")
+    running = db.execute(select(HunterJob).where(HunterJob.status == "running").limit(1)).scalar_one_or_none()
+    if running is not None:
+        raise HTTPException(status_code=409, detail=f"Another Hunter job is already running: {running.id}")
+    cities = [c.strip() for c in payload.cities if c.strip()]
+    job = HunterJob(id=uuid.uuid4(), status="running",
+                    params={"mode": "maps", "niche": payload.niche.strip(), "cities": cities,
+                            "per_city": payload.per_city}, stats={"mode": "maps"})
+    db.add(job)
+    db.commit()
+    background_tasks.add_task(run_maps_job, job_id=job.id, niche=payload.niche.strip(),
+                              cities=cities, per_city=payload.per_city)
+    return MapsRunOut(job_id=job.id, estimate_usd=estimate_usd(len(cities), payload.per_city))

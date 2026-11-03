@@ -661,6 +661,7 @@ class InboundLead(Base):
 class ProspectStatus(str, Enum):
     """Стадия разбора заказчика (скилл /b2b-kp → Inbox → письмо)."""
 
+    QUEUED = "queued"          # найден Hunter'ом на картах, ждёт разбора скиллом
     RESEARCHED = "researched"  # разбор готов, ждёт выбора зацепок Михаилом
     CHOSEN = "chosen"          # зацепки и заход выбраны — писать письмо и КП
     DRAFTED = "drafted"        # письмо и КП готовы, ждут «Отправить»
