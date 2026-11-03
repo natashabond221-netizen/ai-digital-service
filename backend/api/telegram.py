@@ -139,6 +139,12 @@ async def handle_update(update: dict) -> None:
     Args:
         update: тело апдейта Telegram.
     """
+    if update.get("callback_query"):
+        # Кнопки разборов заказчиков (prospects) — Михаилу в Telegram.
+        from backend.services.prospect_telegram import handle_callback
+        await handle_callback(update["callback_query"])
+        return
+
     msg = update.get("message") or {}
     text = (msg.get("text") or "").strip()
     chat_id = (msg.get("chat") or {}).get("id")
@@ -194,7 +200,7 @@ async def poll_updates(*, stop: "asyncio.Event | None" = None) -> None:
                 r = await client.get(
                     f"{base}/bot{token}/getUpdates",
                     params={"offset": offset, "timeout": 25,
-                            "allowed_updates": '["message"]'})
+                            "allowed_updates": '["message", "callback_query"]'})
             if r.status_code != 200:
                 logger.warning("telegram polling HTTP {}: {}",
                                r.status_code, r.text[:200])

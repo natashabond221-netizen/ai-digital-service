@@ -32,6 +32,16 @@ def client(db_factory):
     app.dependency_overrides.clear()
 
 
+@pytest.fixture(autouse=True)
+def _no_telegram(monkeypatch):
+    """Резюме в Telegram — фоновая задача с настоящей БД; в тестах API глушим."""
+    import backend.services.prospect_telegram as pt
+
+    async def _noop(pid):
+        return None
+    monkeypatch.setattr(pt, "notify_new_prospect", _noop)
+
+
 ZM = {
     "source": "2gis", "source_id": "2252329095319480",
     "name": "Золотой мебельщик", "city": "Пермь",
@@ -103,3 +113,15 @@ def test_письмо_и_кп_ложатся_в_карточку_разбора(
 def test_письмо_без_вариантов_отклоняется(client):
     pid = client.post("/leads/prospects", json=ZM).json()["id"]
     assert client.put(f"/leads/prospects/{pid}/letters", json={"variants": []}).status_code == 422
+
+
+def test_резюме_в_telegram_только_для_нового_разбора(client, monkeypatch):
+    import backend.services.prospect_telegram as pt
+    calls = []
+
+    async def _notify(pid):
+        calls.append(pid)
+    monkeypatch.setattr(pt, "notify_new_prospect", _notify)
+    client.post("/leads/prospects", json=ZM)
+    client.post("/leads/prospects", json={**ZM, "summary": "обновили"})
+    assert len(calls) == 1

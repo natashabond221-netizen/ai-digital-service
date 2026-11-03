@@ -347,6 +347,13 @@ async def process_reply(
         lead = _find_lead_by_contact(None, channel, handle, email, phone)
 
     if lead is None:
+        # Ответ на письмо по разбору заказчика (prospects, скилл /b2b-kp)?
+        from backend.services.prospect_telegram import notify_prospect_reply
+        if await notify_prospect_reply(email, text):
+            return ProcessReplyResult(
+                inn=None, final_class="PROSPECT_REPLY", final_stage="replied",
+                confidence=1.0, reason_code="prospect", summary_ru="Ответ заказчика по разбору",
+            )
         # Пишем в «безадресный» лог через loguru — Inbox-агрегатор подберёт
         # позже, или менеджер в Streamlit увидит, что пришло что-то без привязки.
         logger.warning(
