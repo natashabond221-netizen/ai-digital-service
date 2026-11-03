@@ -151,7 +151,7 @@ YA = {"placeId": "1309782827", "title": "Золотой Мебельщик", "we
 def test_карточка_яндекса():
     kind, f = mr.parse_yandex_card(YA, "мебель")
     assert kind == "site" and f["source"] == "yandex" and f["source_id"] == "1309782827"
-    assert f["website"] == "http://www.zm.ru/" and f["phone"] == "+7 (342) 206-70-07" and f["city"] == "Пермь"
+    assert f["website"] == "http://www.zm.ru" and f["phone"] == "+7 (342) 206-70-07" and f["city"] == "Пермь"
     assert f["razbor"]["card"]["socials"] == {"vk": "https://vk.ru/zm", "whatsapp": "https://wa.me/7"}
     assert mr.parse_yandex_card({"title": "x"}, "m") == ("empty", None)
 
@@ -198,3 +198,30 @@ def test_api_страна_и_источники(client, factory):
         p = db.scalars(select(HunterJob)).one().params
     assert p["country"] == "kz" and p["sources"] == ["2gis", "yandex"] and p["only_site"] is True
     assert client.post("/hunter/maps-jobs", json={"niche": "мебель", "cities": ["X"], "country": "us"}).status_code == 422
+
+
+
+# ─── проба Яндекса 03.11: сети-рекламодатели, метки в адресе, float32-рейтинг ───
+
+def test_яндекс_сеть_мимо():
+    assert mr.parse_yandex_card({**YA, "chain": {"id": "6002084", "name": "Hoff"}}, "м") == ("chain", None)
+
+
+def test_рекламные_метки_отрезаются():
+    kind, f = mr.parse_yandex_card({**YA, "website": ["https://зевс59.рф/?utm_source=kartochka_yk&yclid=138"],
+                                    "totalScore": 4.900000095367432}, "м")
+    assert f["website"] == "https://зевс59.рф" and f["razbor"]["card"]["rating"] == 4.9
+    kind, f = mr.parse_card({**SITE, "website": ["http://zm.ru/catalog/?utm_source=2gis"]}, "м")
+    assert f["website"] == "http://zm.ru/catalog"
+
+
+def test_мессенджеры_яндекса_в_разных_ключах():
+    kind, f = mr.parse_yandex_card({**YA, "socialLinks": [{"type": "telegram", "url": "https://t.me/zm"}]}, "м")
+    assert f["razbor"]["card"]["socials"] == {"telegram": "https://t.me/zm"}
+
+
+def test_образец_сырых_полей_в_итогах(factory):
+    stats = {}
+    with factory() as db:
+        mr.save_cards(db, [{**YA, "chain": {"id": "1", "name": "Hoff"}}], "м", stats, "yandex")
+    assert stats["sample_socialLinks"] == ["href", "type"] and stats["sample_chain"] == ["id", "name"]
