@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     apify_token: str | None = None
     apify_enabled: bool = False
     apify_actor_2gis: str = "m_mamaev~2gis-places-scraper"
+    apify_actor_yandex: str = "m_mamaev~yandex-maps-places-scraper"  # Hunter «Найти по картам», 03.11
     # Старт актора стоит $0.03 против $0.003 за результат — отсюда батчинг.
     # Начинаем с 8: время прогона на пачку неизвестно, калибруется живой пробой.
     apify_batch_size: int = 8

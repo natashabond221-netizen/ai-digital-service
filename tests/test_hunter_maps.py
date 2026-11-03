@@ -69,7 +69,7 @@ def test_очередь_без_дублей(factory):
 
 
 def _fake_search(items, charged=0.3, error=None):
-    async def _s(niche, city, max_items):
+    async def _s(niche, city, max_items, *a, **k):
         return apify_2gis_search.SearchOutcome(items=items, run_id="r", charged_usd=charged, error=error)
     return _s
 
@@ -137,3 +137,64 @@ def test_очередь_видна_в_разборах(factory, monkeypatch):
     finally:
         app.dependency_overrides.clear()
     assert [i["name"] for i in items] == ["Золотой мебельщик"]
+
+
+
+# ─── Яндекс Карты и СНГ (03.11) ───
+# Поля — по схеме выдачи актора m_mamaev/yandex-maps-places-scraper.
+YA = {"placeId": "1309782827", "title": "Золотой Мебельщик", "website": ["http://www.zm.ru/"],
+      "phones": [{"number": "+7 (342) 206-70-07"}], "totalScore": 4.4, "reviewsCount": 24,
+      "socialLinks": [{"type": "vkontakte", "href": "https://vk.ru/zm"}, {"type": "whatsapp", "href": "https://wa.me/7"}],
+      "region": {"name": "Пермь"}, "url": "https://yandex.ru/maps/org/1309782827/", "categories": ["Мебель на заказ"]}
+
+
+def test_карточка_яндекса():
+    kind, f = mr.parse_yandex_card(YA, "мебель")
+    assert kind == "site" and f["source"] == "yandex" and f["source_id"] == "1309782827"
+    assert f["website"] == "http://www.zm.ru/" and f["phone"] == "+7 (342) 206-70-07" and f["city"] == "Пермь"
+    assert f["razbor"]["card"]["socials"] == {"vk": "https://vk.ru/zm", "whatsapp": "https://wa.me/7"}
+    assert mr.parse_yandex_card({"title": "x"}, "m") == ("empty", None)
+
+
+def test_одна_компания_в_2гис_и_яндексе_не_дублируется(factory):
+    stats = {}
+    with factory() as db:
+        mr.save_cards(db, [SITE], "мебель", stats, "2gis")      # http://zm.ru
+        mr.save_cards(db, [YA], "мебель", stats, "yandex")      # http://www.zm.ru/ — тот же домен
+        assert len(db.scalars(select(Prospect)).all()) == 1
+    assert stats["duplicates"] == 1
+
+
+def test_вход_актора_снг_и_только_с_сайтом():
+    p = apify_2gis_search.build_input("мебель", "Алматы", 30, apify_2gis_search.COUNTRY_2GIS["kz"], True)
+    assert p["domain"] == "2gis.kz" and p["filterHasSite"] is True and p["locationQuery"] == "Алматы"
+    assert "filterHasSite" not in apify_2gis_search.build_input("x", "y", 10, only_site=False)
+    y = apify_2gis_search.build_input_yandex("мебель", "Ташкент", 30)
+    assert y == {"query": ["мебель"], "locations": "Ташкент", "maxItems": 30, "language": "RU", "mapsDomain": "yandex.ru"}
+
+
+def test_прогон_по_двум_источникам(factory, monkeypatch):
+    calls = []
+
+    async def _gis(niche, city, n, domain, only_site):
+        calls.append(("2gis", city, domain, only_site))
+        return apify_2gis_search.SearchOutcome(items=[SITE], charged_usd=0.1)
+
+    async def _ya(niche, city, n):
+        calls.append(("yandex", city))
+        return apify_2gis_search.SearchOutcome(items=[YA], charged_usd=0.2)
+    monkeypatch.setattr(apify_2gis_search, "search", _gis)
+    monkeypatch.setattr(apify_2gis_search, "search_yandex", _ya)
+    stats = asyncio.run(mr.run_maps(uuid.uuid4(), "мебель", ["Алматы"], 30, ("2gis", "yandex"), "kz", True))
+    assert calls == [("2gis", "Алматы", "2gis.kz", True), ("yandex", "Алматы")]
+    assert stats["charged_2gis"] == 0.1 and stats["charged_yandex"] == 0.2 and stats["duplicates"] == 1
+
+
+def test_api_страна_и_источники(client, factory):
+    r = client.post("/hunter/maps-jobs", json={"niche": "мебель", "cities": ["Алматы"], "per_city": 30,
+                                               "sources": ["2gis", "yandex"], "country": "kz"})
+    assert r.status_code == 202 and r.json()["estimate_usd"] == round(apify_2gis_search.estimate_usd(1, 30) * 2, 2)
+    with factory() as db:
+        p = db.scalars(select(HunterJob)).one().params
+    assert p["country"] == "kz" and p["sources"] == ["2gis", "yandex"] and p["only_site"] is True
+    assert client.post("/hunter/maps-jobs", json={"niche": "мебель", "cities": ["X"], "country": "us"}).status_code == 422
