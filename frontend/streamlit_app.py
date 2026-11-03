@@ -1307,12 +1307,24 @@ def render_hunter_maps() -> None:
     niche = st.text_input("Ниша — как ищут в 2ГИС", "мебель на заказ", key="maps_niche")
     cities_raw = st.text_input("Города через запятую", "Пермь, Екатеринбург, Казань, Челябинск", key="maps_cities")
     per_city = st.slider("Карточек на город", 10, 200, 30, 10, key="maps_per_city")
+    countries = {"ru": "Россия", "kz": "Казахстан", "kg": "Кыргызстан", "uz": "Узбекистан", "by": "Беларусь",
+                 "am": "Армения", "az": "Азербайджан", "ge": "Грузия", "tj": "Таджикистан"}
+    c1, c2, c3 = st.columns(3)
+    country = c1.selectbox("Страна", list(countries), format_func=countries.get, key="maps_country")
+    labels = {"2gis": "2ГИС", "yandex": "Яндекс Карты"}
+    sources = c2.multiselect("Где искать", list(labels), default=["2gis"], format_func=labels.get, key="maps_sources")
+    only_site = c3.checkbox("Только с сайтом", True, key="maps_only_site",
+                            help="2ГИС отдаёт только компании с сайтом — не платим за «только телефон». "
+                                 "У Яндекса такого фильтра нет: карточки без сайта лягут как «только телефон».")
     cities = [c.strip() for c in cities_raw.split(",") if c.strip()]
-    est = _api_get("/hunter/maps-estimate", {"cities": len(cities), "per_city": per_city}) or {}
+    est = _api_get("/hunter/maps-estimate", {"cities": len(cities), "per_city": per_city,
+                                             "sources": max(len(sources), 1)}) or {}
     st.caption(f"Оценка: до ${est.get('estimate_usd', '?')} · дневной лимит Apify ${est.get('daily_budget_usd', '?')}. "
-               "Сети (3+ филиала) и уже найденные пропускаются; в очередь — с сайтом и только с телефоном.")
-    if st.button(f"Найти — до ${est.get('estimate_usd', '?')}", key="maps_go", disabled=not (niche and cities)):
-        resp = _api_post("/hunter/maps-jobs", {"niche": niche, "cities": cities, "per_city": per_city})
+               "Сети (3+ филиала у 2ГИС) и уже найденные (в том числе в другом справочнике — по сайту) пропускаются.")
+    if st.button(f"Найти — до ${est.get('estimate_usd', '?')}", key="maps_go",
+                 disabled=not (niche and cities and sources)):
+        resp = _api_post("/hunter/maps-jobs", {"niche": niche, "cities": cities, "per_city": per_city,
+                                               "sources": sources, "country": country, "only_site": only_site})
         if resp and resp.get("job_id"):
             st.success("Ищу. Результат — во вкладке «🧭 Разборы», раздел «Очередь».")
         else:
@@ -1323,7 +1335,8 @@ def render_hunter_maps() -> None:
         s = j.get("stats") or {}
         st.markdown(
             f"**Последний поиск:** {j['params'].get('niche')} · {', '.join(j['params'].get('cities', []))} · "
-            f"{j['status']}\n\nНайдено {s.get('found', 0)} · в очередь с сайтом **{s.get('queued_site', 0)}**, "
+            f"{j['status']} · {', '.join(labels.get(x, x) for x in j['params'].get('sources', ['2gis']))}"
+            f"\n\nНайдено {s.get('found', 0)} · в очередь с сайтом **{s.get('queued_site', 0)}**, "
             f"только телефон {s.get('queued_phone', 0)} · сети {s.get('chain', 0)} · уже были {s.get('duplicates', 0)} · "
             f"потрачено ${s.get('apify_charged_usd', 0)}")
         for e in s.get("errors", []):

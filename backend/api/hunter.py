@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -212,6 +212,9 @@ class MapsRunIn(BaseModel):
     niche: str = Field(min_length=3, max_length=120)
     cities: list[str] = Field(min_length=1, max_length=10)
     per_city: int = Field(default=30, ge=10, le=200)  # 03.11: 4 города × 30 ≈ $0.92 — в дневной лимит $1
+    sources: list[Literal["2gis", "yandex"]] = Field(default=["2gis"], min_length=1)
+    country: Literal["ru", "kz", "kg", "uz", "by", "am", "az", "ge", "tj"] = "ru"
+    only_site: bool = True
 
 
 class MapsRunOut(BaseModel):
@@ -220,10 +223,10 @@ class MapsRunOut(BaseModel):
 
 
 @router.get("/maps-estimate")
-def maps_estimate(cities: int = 1, per_city: int = 50) -> dict[str, float]:
+def maps_estimate(cities: int = 1, per_city: int = 50, sources: int = 1) -> dict[str, float]:
     """Верхняя оценка стоимости прогона — панель показывает её до кнопки."""
     from backend.sources.apify_2gis_search import estimate_usd
-    return {"estimate_usd": estimate_usd(cities, per_city),
+    return {"estimate_usd": round(estimate_usd(cities, per_city) * sources, 2),
             "daily_budget_usd": settings.apify_daily_budget_usd}
 
 
@@ -246,9 +249,13 @@ def run_maps(payload: MapsRunIn, background_tasks: BackgroundTasks,
     cities = [c.strip() for c in payload.cities if c.strip()]
     job = HunterJob(id=uuid.uuid4(), status="running",
                     params={"mode": "maps", "niche": payload.niche.strip(), "cities": cities,
-                            "per_city": payload.per_city}, stats={"mode": "maps"})
+                            "per_city": payload.per_city, "sources": list(payload.sources),
+                            "country": payload.country, "only_site": payload.only_site},
+                    stats={"mode": "maps"})
     db.add(job)
     db.commit()
     background_tasks.add_task(run_maps_job, job_id=job.id, niche=payload.niche.strip(),
-                              cities=cities, per_city=payload.per_city)
-    return MapsRunOut(job_id=job.id, estimate_usd=estimate_usd(len(cities), payload.per_city))
+                              cities=cities, per_city=payload.per_city, sources=tuple(payload.sources),
+                              country=payload.country, only_site=payload.only_site)
+    return MapsRunOut(job_id=job.id,
+                      estimate_usd=round(estimate_usd(len(cities), payload.per_city) * len(payload.sources), 2))
