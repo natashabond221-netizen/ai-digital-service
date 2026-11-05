@@ -1477,12 +1477,32 @@ def render_prospects() -> None:
                 st.success("Выбор сохранён — письмо и КП появятся в этой карточке.")
             letters = it.get("letters") or {}
             if letters:
-                st.markdown("---\n### ✉️ Письмо — готово, ждёт вашей отправки")
-                for v in letters.get("variants", []):
-                    mark = " · рекомендую" if v.get("approach") == letters.get("recommended") else ""
-                    st.markdown(f"**Вариант {v.get('approach')}{mark}** — тема: «{v.get('subject')}»")
-                    st.text_area("Текст", v.get("body", ""), height=260,
-                                 key=f"pl_{it['id']}_{v.get('approach')}")
+                sent = letters.get("sent")
+                if sent:
+                    st.success(f"✉️ Отправлено {sent['at'][:16].replace('T', ' ')} UTC на {sent['to']} · "
+                               f"вариант {sent['approach']} · «{sent['subject']}». Ответ заказчика придёт в Telegram.")
+                else:
+                    st.markdown("---\n### ✉️ Письмо — готово, ждёт вашей отправки")
+                for v in [] if sent else letters.get("variants", []):
+                    code = v.get("approach")
+                    mark = " · рекомендую" if code == letters.get("recommended") else ""
+                    st.markdown(f"**Вариант {code}{mark}**")
+                    subj = st.text_input("Тема", v.get("subject", ""), key=f"ps_{it['id']}_{code}")
+                    text = st.text_area("Текст — можно поправить перед отправкой", v.get("body", ""),
+                                        height=260, key=f"pl_{it['id']}_{code}")
+                    if not it.get("email"):
+                        st.caption("Почты в карточке нет — отправить можно только руками (форма, мессенджер).")
+                        continue
+                    ok = st.checkbox(f"Проверил текст, отправить на {it['email']}", key=f"pok_{it['id']}_{code}")
+                    if st.button(f"📨 Отправить вариант {code}", key=f"psend_{it['id']}_{code}", disabled=not ok):
+                        try:
+                            _api_post(f"/leads/prospects/{it['id']}/send",
+                                      {"approach": code, "subject": subj, "body": text}, timeout=60.0)
+                            st.success("Отправлено. Ответ заказчика придёт в Telegram.")
+                        except httpx.HTTPStatusError as exc:
+                            detail = exc.response.json().get("detail", exc.response.text)
+                            reasons = {"already_sent": "уже отправлено", "no_email": "в карточке нет почты"}
+                            st.error(f"Не отправлено: {reasons.get(detail, detail)}")
                 if letters.get("kp_html"):
                     # Не встраиваем: HTML с текстами из чужих сайтов исполнялся бы
                     # с доступом к панели. Скачанный файл открывается отдельно.

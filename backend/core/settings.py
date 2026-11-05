@@ -249,6 +249,9 @@ class Settings(BaseSettings):
     email_from: str = "noreply@example.com"
     email_from_name: str = "AI Digital Service"
     email_reply_to: str | None = None
+    # 03.11.2026 решение Михаила: холодные письма по разборам — с основного домена,
+    # не больше 10 в день (репутация домена), каждое — по кнопке.
+    prospect_daily_send_limit: int = 10
     # IMAP для Replies-агента — ящик a.inbox@, куда падают ответы клиентов.
     imap_host: str = "imap.mail.ru"
     imap_port: int = 993
