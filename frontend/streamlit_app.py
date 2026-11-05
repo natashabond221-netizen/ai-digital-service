@@ -1481,6 +1481,9 @@ def render_prospects() -> None:
                 if sent:
                     st.success(f"✉️ Отправлено {sent['at'][:16].replace('T', ' ')} UTC на {sent['to']} · "
                                f"вариант {sent['approach']} · «{sent['subject']}». Ответ заказчика придёт в Telegram.")
+                    if it.get("track"):
+                        st.markdown(f"**{it['track']}** · время МСК; «открыто ≈» — примерно: "
+                                    "почтовики грузят картинки сами или не грузят вовсе")
                 else:
                     st.markdown("---\n### ✉️ Письмо — готово, ждёт вашей отправки")
                 for v in [] if sent else letters.get("variants", []):

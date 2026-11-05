@@ -49,6 +49,8 @@ from loguru import logger
 
 from backend.agents.replies.runner import process_reply
 from backend.core.settings import settings
+from backend.db.session import SessionLocal
+from backend.services.prospect_tracking import mark_bounced
 
 # Параметры
 DEFAULT_INTERVAL_S = 60
@@ -132,6 +134,42 @@ def _extract_body(msg: Message) -> str:
     return ""
 
 
+# Отказ доставки: отчёт почтового сервера. Приходит отправителю (m.gorbunov@),
+# фильтр его почты пересылает такие письма сюда (решение 05.11).
+_BOUNCE_FROM = ("mailer-daemon", "postmaster")
+_BOUNCE_SUBJECT = re.compile(
+    r"undeliver|delivery status|delivery failure|returned mail|failure notice|"
+    r"mail delivery failed|не доставлен|недоставлен|ошибка доставки", re.IGNORECASE)
+
+
+def _is_bounce(msg: Message) -> bool:
+    """True — письмо похоже на отказ доставки, а не на ответ человека."""
+    sender = (msg.get("From") or "").lower()
+    return (any(m in sender for m in _BOUNCE_FROM)
+            or msg.get_content_type() == "multipart/report"
+            or bool(_BOUNCE_SUBJECT.search(_decode_mime_header(msg.get("Subject")))))
+
+
+def _raw_text(msg: Message) -> str:
+    """Все текстовые части письма, включая вложения и отчёт о доставке (там адрес получателя)."""
+    out: list[str] = []
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        payload = part.get_payload(decode=True)
+        if isinstance(payload, bytes):
+            out.append(payload.decode(part.get_content_charset() or "utf-8", errors="replace"))
+        elif isinstance(part.get_payload(), str):
+            out.append(part.get_payload())
+    return "\n".join(out)
+
+
+def mark_prospect_bounced(raw: str) -> list[str]:
+    """Ставит «не доставлено» разборам, чей адрес есть в отказе. Возвращает названия компаний."""
+    with SessionLocal() as db:
+        return mark_bounced(db, raw)
+
+
 def _parsed_date_to_iso(raw_date: str | None) -> str | None:
     if not raw_date:
         return None
@@ -156,6 +194,7 @@ class IncomingEmail:
     subject: str
     text: str
     received_at_iso: str | None
+    bounce_raw: str | None = None  # текст отказа доставки целиком; None — обычное письмо
 
 
 def _fetch_unseen(mailbox: imaplib.IMAP4_SSL, limit: int) -> list[IncomingEmail]:
@@ -202,6 +241,7 @@ def _fetch_unseen(mailbox: imaplib.IMAP4_SSL, limit: int) -> list[IncomingEmail]
             subject=_decode_mime_header(msg.get("Subject")),
             text=_extract_body(msg),
             received_at_iso=_parsed_date_to_iso(msg.get("Date")),
+            bounce_raw=_raw_text(msg) if _is_bounce(msg) else None,
         ))
 
     return results
@@ -248,6 +288,19 @@ async def tick() -> TickStats:
             logger.info("IMAP: {} новых UNSEEN-писем", stats.fetched)
 
         for em in incoming:
+            if em.bounce_raw is not None:
+                try:
+                    names = mark_prospect_bounced(em.bounce_raw)
+                except Exception:  # noqa: BLE001
+                    logger.exception("IMAP: не разобрал отказ uid={}", em.uid)
+                    names = []
+                if names:
+                    # Отказ по письму разбора — не ответ клиента, LLM его не видит.
+                    logger.info("IMAP: отказ доставки по разбору: {}", names)
+                    stats.processed += 1
+                    _mark_seen(mbox, em.uid)
+                    continue
+
             if not em.text:
                 logger.info("IMAP: письмо uid={} без текста — пропуск", em.uid)
                 stats.skipped_no_body += 1

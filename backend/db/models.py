@@ -708,6 +708,8 @@ class Prospect(Base):
     razbor_md: Mapped[str | None] = mapped_column(Text)
     choice: Mapped[dict | None] = mapped_column(JSONB)
     letters: Mapped[dict | None] = mapped_column(JSONB)
+    # Метка письма в ссылках /t/o/<token>.gif и /t/c/<token>/<n> (трекинг, 05.11).
+    track_token: Mapped[str | None] = mapped_column(String(32), unique=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -717,6 +719,25 @@ class Prospect(Base):
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Prospect {self.source}:{self.source_id} {self.name!r} {self.status.value}>"
+
+
+class ProspectEvent(Base):
+    """Что стало с письмом по разбору: sent, opened, clicked, replied, bounced.
+
+    opened — по картинке 1×1, примерно: почтовики грузят картинки сами или не грузят вовсе.
+    """
+
+    __tablename__ = "prospect_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    prospect_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("prospects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    detail: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class ChatSession(Base):

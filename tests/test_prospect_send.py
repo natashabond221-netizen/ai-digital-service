@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -14,7 +14,7 @@ import backend.api.prospects as api
 from backend.api.leads import get_db
 from backend.channels.base import SendResult, SendStatus
 from backend.core.settings import settings
-from backend.db.models import Base, Prospect, ProspectStatus
+from backend.db.models import Base, Prospect, ProspectEvent, ProspectStatus
 from backend.main import app
 from tests.conftest import register_sqlite_json_merge
 
@@ -33,11 +33,12 @@ def env(monkeypatch):
         with f() as s:
             yield s
     app.dependency_overrides[get_db] = _get_db
-    sent = []
+    sent, extra = [], []
 
     class _Channel:
-        async def send(self, recipient, subject, body, reply_to=None):
+        async def send(self, recipient, subject, body, reply_to=None, html_body=None, copy_to=None):
             sent.append((recipient.email, subject, body, reply_to))
+            extra.append({"html": html_body, "copy_to": copy_to})
             return SendResult(status=SendStatus.SENT)
     monkeypatch.setattr(api, "get_smtp_channel", lambda: _Channel())
     monkeypatch.setattr(settings, "imap_user", "a.inbox@aidigitalservice.ru")
@@ -46,7 +47,7 @@ def env(monkeypatch):
         p = Prospect(source="2gis", source_id="1", name="ЗМ", email="mr.mebel@mail.ru",
                      status=ProspectStatus.DRAFTED, razbor={}, letters=LETTERS)
         s.add(p); s.commit(); pid = str(p.id)
-    yield {"client": TestClient(app), "f": f, "pid": pid, "sent": sent}
+    yield {"client": TestClient(app), "f": f, "pid": pid, "sent": sent, "extra": extra}
     app.dependency_overrides.clear()
 
 
@@ -99,10 +100,27 @@ def test_не_больше_10_в_день(env, monkeypatch):
 
 def test_почта_не_ушла(env, monkeypatch):
     class _Bad:
-        async def send(self, recipient, subject, body, reply_to=None):
+        async def send(self, recipient, subject, body, reply_to=None, **kw):
             return SendResult(status=SendStatus.RETRY, error="smtp_not_configured")
     monkeypatch.setattr(api, "get_smtp_channel", lambda: _Bad())
     r = _send(env)
     assert r.status_code == 502 and "smtp_not_configured" in r.json()["detail"]
     with env["f"]() as s:
         assert s.get(Prospect, uuid.UUID(env["pid"])).status == ProspectStatus.DRAFTED
+
+
+def test_письмо_с_трекингом_и_копией_себе(env, monkeypatch):
+    monkeypatch.setattr(settings, "api_base_url", "https://api.x.ru")
+    r = _send(env, body="Здравствуйте! Как это выглядит у вас: https://demo.aidigitalservice.ru/portfolio/\nМихаил")
+    assert r.status_code == 200
+    ex = env["extra"][0]
+    assert ex["copy_to"] == "m.gorbunov@aidigitalservice.ru"
+    with env["f"]() as s:
+        p = s.get(Prospect, uuid.UUID(env["pid"]))
+        token = p.track_token
+        assert token and p.letters["sent"]["links"] == ["https://demo.aidigitalservice.ru/portfolio/"]
+        assert [e.kind for e in s.scalars(select(ProspectEvent))] == ["sent"]
+    assert f'href="https://api.x.ru/t/c/{token}/0"' in ex["html"]
+    assert f'src="https://api.x.ru/t/o/{token}.gif"' in ex["html"]
+    # В простом тексте — исходная ссылка: его видят клиенты без HTML.
+    assert "https://demo.aidigitalservice.ru/portfolio/" in env["sent"][0][2]

@@ -252,6 +252,8 @@ class Settings(BaseSettings):
     # 03.11.2026 решение Михаила: холодные письма по разборам — с основного домена,
     # не больше 10 в день (репутация домена), каждое — по кнопке.
     prospect_daily_send_limit: int = 10
+    # Копия каждого письма по разбору — себе, доказательство отправки (05.11).
+    prospect_copy_to: str = "m.gorbunov@aidigitalservice.ru"
     # IMAP для Replies-агента — ящик a.inbox@, куда падают ответы клиентов.
     imap_host: str = "imap.mail.ru"
     imap_port: int = 993
