@@ -143,3 +143,36 @@ def test_порт_587_идёт_через_starttls(monkeypatch):
 
     assert not ssl_smtp.called, "на 587 нельзя SMTP_SSL"
     сервер.starttls.assert_called_once()
+
+
+def test_своё_html_и_чистая_копия_себе(monkeypatch):
+    """Письмо заказчику — с пикселем; копия себе — отдельным письмом без него.
+
+    Обычная BCC — та же копия с пикселем: Михаил открыл бы свою копию,
+    и письмо засчиталось бы «открытым».
+    """
+    канал = _канал(monkeypatch)
+    сервер = MagicMock()
+    with patch("smtplib.SMTP_SSL") as smtp:
+        smtp.return_value.__enter__.return_value = сервер
+        итог = asyncio.run(канал.send(
+            ChannelRecipient(email="klient@mail.ru"), "Тема", "Смотрите https://x.ru",
+            html_body='<p>трек</p><img src="https://api/t/o/t.gif">', copy_to="me@x.ru"))
+
+    assert итог.status == SendStatus.SENT
+    (основное, _), (копия, kw) = [(c.args[0], c.kwargs) for c in сервер.send_message.call_args_list]
+    assert "t/o/t.gif" in основное.get_body(("html",)).get_content()
+    assert kw == {"to_addrs": ["me@x.ru"]} and копия["To"] == "klient@mail.ru"
+    html_копии = копия.get_body(("html",)).get_content()
+    assert "t/o/" not in html_копии and '<a href="https://x.ru">' in html_копии
+
+
+def test_сбой_копии_не_делает_письмо_неотправленным(monkeypatch):
+    """Заказчику ушло — копия упала: это всё равно «отправлено», иначе повторная кнопка = дубль."""
+    канал = _канал(monkeypatch)
+    сервер = MagicMock()
+    сервер.send_message.side_effect = [None, smtplib.SMTPException("limit")]
+    with patch("smtplib.SMTP_SSL") as smtp:
+        smtp.return_value.__enter__.return_value = сервер
+        итог = asyncio.run(канал.send(ChannelRecipient(email="k@mail.ru"), "Т", "Т", copy_to="me@x.ru"))
+    assert итог.status == SendStatus.SENT

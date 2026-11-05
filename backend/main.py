@@ -18,6 +18,7 @@ from backend.api.hunter import router as hunter_router
 from backend.api.inbound import router as inbound_router
 from backend.api.leads import router as leads_router
 from backend.api.prospects import router as prospects_router
+from backend.api.tracking import router as tracking_router
 from backend.api.payments import router as payments_router
 from backend.api.redirects import router as redirects_router
 from backend.api.screenwriter import router as screenwriter_router
@@ -107,6 +108,7 @@ app.include_router(inbound_router)
 app.include_router(admin_router)
 app.include_router(payments_router)
 app.include_router(redirects_router)
+app.include_router(tracking_router)
 app.include_router(chat_router)
 app.include_router(content_router)
 app.include_router(screenwriter_router)

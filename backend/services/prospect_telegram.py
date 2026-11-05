@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from backend.core.settings import settings
 from backend.db.models import Prospect, ProspectStatus
 from backend.db.session import SessionLocal
+from backend.services.prospect_tracking import record
 from backend.services.notify import (send_telegram_alert, send_telegram_message,
                                      studio_bot_token, telegram_client)
 
@@ -144,6 +145,7 @@ async def notify_prospect_reply(email: str | None, text: str) -> bool:
             return False
         p.status = ProspectStatus.REPLIED
         db.commit()
+        record(db, p.id, "replied")
         name = p.name
     await send_telegram_alert(f"📩 Ответ от заказчика: {name} ({email})\n\n{text[:3000]}\n\nКарточка: {PANEL_URL}")
     return True

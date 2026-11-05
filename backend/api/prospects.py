@@ -20,7 +20,8 @@ from backend.api.leads import get_db
 from backend.channels.base import ChannelRecipient, SendStatus
 from backend.channels.email_smtp import get_smtp_channel
 from backend.core.settings import settings
-from backend.db.models import Prospect, ProspectStatus
+from backend.db.models import Prospect, ProspectEvent, ProspectStatus
+from backend.services import prospect_tracking
 
 router = APIRouter(prefix="/leads/prospects", tags=["prospects"])
 
@@ -57,6 +58,7 @@ class ProspectOut(BaseModel):
     razbor_md: str | None
     choice: dict[str, Any] | None
     letters: dict[str, Any] | None
+    track: str | None = None  # «Отправлено … → 👁 Открыто ≈ … → 🔗 Перешёл …»
     updated_at: datetime | None
 
 
@@ -84,12 +86,13 @@ class LettersIn(BaseModel):
     kp_html: str | None = None
 
 
-def _out(p: Prospect) -> ProspectOut:
+def _out(p: Prospect, track: str | None = None) -> ProspectOut:
     """Строка таблицы → ответ API."""
     return ProspectOut(
         id=str(p.id), source=p.source, source_id=p.source_id, name=p.name, city=p.city,
         website=p.website, email=p.email, status=p.status.value, summary=p.summary,
-        razbor=p.razbor or {}, razbor_md=p.razbor_md, choice=p.choice, letters=p.letters, updated_at=p.updated_at,
+        razbor=p.razbor or {}, razbor_md=p.razbor_md, choice=p.choice, letters=p.letters,
+        track=track, updated_at=p.updated_at,
     )
 
 
@@ -135,11 +138,15 @@ def upsert_prospect(body: ProspectIn, background: BackgroundTasks,
 def list_prospects(
     status: ProspectStatus | None = Query(default=None), db: Session = Depends(get_db)
 ) -> dict[str, list[ProspectOut]]:
-    """Список разборов, новые сверху; фильтр по статусу."""
+    """Список разборов, новые сверху; фильтр по статусу; у отправленных — строка статуса письма."""
     q = select(Prospect).order_by(Prospect.updated_at.desc())
     if status is not None:
         q = q.where(Prospect.status == status)
-    return {"items": [_out(p) for p in db.scalars(q).all()]}
+    events: dict[uuid.UUID, list[tuple[str, datetime]]] = {}
+    for pid, kind, at in db.execute(select(ProspectEvent.prospect_id, ProspectEvent.kind, ProspectEvent.at)):
+        events.setdefault(pid, []).append((kind, at))
+    return {"items": [_out(p, prospect_tracking.status_line(events.get(p.id, [])))
+                      for p in db.scalars(q).all()]}
 
 
 @router.post("/{prospect_id}/choice", response_model=ProspectOut)
@@ -209,6 +216,8 @@ async def send_letter(prospect_id: uuid.UUID, body: SendIn, db: Session = Depend
     Почта — основной домен через SMTP (решение 03.11), Reply-To — ящик агента
     ответов: ответ заказчика придёт в Telegram. Не больше
     `prospect_daily_send_limit` писем в сутки. Без вложений: КП — после ответа.
+    Ссылки в HTML — через трекинг-редирект, в конце картинка 1×1; чистая
+    копия — себе (`prospect_copy_to`).
 
     Raises:
         HTTPException: 404 — нет разбора; 409 — нет почты или уже отправлено;
@@ -231,16 +240,22 @@ async def send_letter(prospect_id: uuid.UUID, body: SendIn, db: Session = Depend
     if sent_today >= settings.prospect_daily_send_limit:
         raise HTTPException(status_code=429, detail=f"daily_limit_{settings.prospect_daily_send_limit}")
     reply_to = settings.imap_user if settings.has_imap else None
+    token = p.track_token or prospect_tracking.new_token()
+    html, links = prospect_tracking.tracked_html(body.body, token)
     result = await get_smtp_channel().send(ChannelRecipient(name=p.name, email=p.email),
-                                           body.subject, body.body, reply_to=reply_to)
+                                           body.subject, body.body, reply_to=reply_to,
+                                           html_body=html, copy_to=settings.prospect_copy_to)
     if result.status != SendStatus.SENT:
         logger.warning("prospect письмо не ушло: {} {}", p.name, result.error)
         raise HTTPException(status_code=502, detail=f"send_failed: {result.error}")
     p.letters = {**(p.letters or {}), "sent": {
         "at": datetime.now(timezone.utc).isoformat(), "to": p.email, "approach": body.approach,
-        "subject": body.subject, "body": body.body, "reply_to": reply_to}}
+        "subject": body.subject, "body": body.body, "reply_to": reply_to, "links": links,
+        "copy_to": settings.prospect_copy_to}}
     p.status = ProspectStatus.SENT
+    p.track_token = token
     db.commit()
+    prospect_tracking.record(db, p.id, "sent")
     db.refresh(p)
     logger.info("prospect письмо отправлено: {} → {}", p.name, p.email)
     return _out(p)

@@ -25,6 +25,7 @@ import html
 import re
 import smtplib
 import ssl
+from collections.abc import Callable
 from email.headerregistry import Address
 from email.message import EmailMessage
 
@@ -42,7 +43,7 @@ _URL = re.compile(r"(https?://\S+)")
 _ХВОСТ = ".,;:!?)"
 
 
-def _в_html(текст: str) -> str:
+def _в_html(текст: str, ссылка: Callable[[str], str] | None = None) -> str:
     """Превращает простой текст письма в лёгкий HTML.
 
     Без inline-стилей и таблиц: почтовые клиенты лучше принимают простую
@@ -53,6 +54,8 @@ def _в_html(текст: str) -> str:
 
     Args:
         текст: тело письма в простом виде.
+        ссылка: куда на самом деле ведёт адрес (трекинг-редирект); текст ссылки
+            остаётся исходным.
 
     Returns:
         HTML-версия того же текста.
@@ -66,7 +69,8 @@ def _в_html(текст: str) -> str:
         while адрес and адрес[-1] in _ХВОСТ:
             хвост = адрес[-1] + хвост
             адрес = адрес[:-1]
-        куски.append(f'<a href="{адрес}">{адрес}</a>{хвост}')
+        href = ссылка(адрес) if ссылка else адрес
+        куски.append(f'<a href="{href}">{адрес}</a>{хвост}')
         конец = m.end()
     куски.append(html.escape(текст[конец:]))
 
@@ -76,7 +80,7 @@ def _в_html(текст: str) -> str:
 
 
 def _собрать(получатель: str, имя: str, тема: str, тело: str,
-             ответ_на: str | None = None) -> EmailMessage:
+             ответ_на: str | None = None, html: str | None = None) -> EmailMessage:
     """Собирает письмо: простой текст плюс HTML.
 
     Обе версии нужны: почтовики показывают ту, которую умеют, а часть
@@ -88,6 +92,7 @@ def _собрать(получатель: str, имя: str, тема: str, те�
         тема: тема письма.
         тело: текст в простом виде.
         ответ_на: Reply-To для этого письма (иначе — общий из настроек).
+        html: готовая HTML-версия (иначе — из текста).
 
     Returns:
         Готовое письмо.
@@ -100,12 +105,16 @@ def _собрать(получатель: str, имя: str, тема: str, те�
     if ответ_на or settings.email_reply_to:
         письмо["Reply-To"] = ответ_на or settings.email_reply_to
     письмо.set_content(тело)
-    письмо.add_alternative(_в_html(тело), subtype="html")
+    письмо.add_alternative(html or _в_html(тело), subtype="html")
     return письмо
 
 
-def _отправить(письмо: EmailMessage) -> None:
+def _отправить(письмо: EmailMessage, копия: EmailMessage | None = None,
+               копия_на: str | None = None) -> None:
     """Отдаёт письмо почтовому серверу. Блокирующая операция.
+
+    Копия себе уходит вторым письмом в том же соединении; её сбой только
+    пишется в лог — заказчику письмо уже ушло, повтор кнопки дал бы дубль.
 
     Порт 465 — соединение сразу зашифровано (SMTP_SSL). Порт 587 —
     обычное соединение с переходом на шифрование (STARTTLS). Перепутать
@@ -113,6 +122,8 @@ def _отправить(письмо: EmailMessage) -> None:
 
     Args:
         письмо: собранное письмо.
+        копия: письмо-копия (без трекинга) — уходит только на `копия_на`.
+        копия_на: адрес копии.
 
     Raises:
         smtplib.SMTPException: ошибки протокола и авторизации.
@@ -125,6 +136,7 @@ def _отправить(письмо: EmailMessage) -> None:
                               timeout=SMTP_TIMEOUT_S) as сервер:
             сервер.login(settings.smtp_user, settings.smtp_password)
             сервер.send_message(письмо)
+            _копия(сервер, копия, копия_на)
         return
 
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port,
@@ -132,6 +144,17 @@ def _отправить(письмо: EmailMessage) -> None:
         сервер.starttls(context=контекст)
         сервер.login(settings.smtp_user, settings.smtp_password)
         сервер.send_message(письмо)
+        _копия(сервер, копия, копия_на)
+
+
+def _копия(сервер: smtplib.SMTP, копия: EmailMessage | None, копия_на: str | None) -> None:
+    """Отправляет копию себе; сбой не пробрасывает (письмо заказчику уже ушло)."""
+    if копия is None or not копия_на:
+        return
+    try:
+        сервер.send_message(копия, to_addrs=[копия_на])
+    except (smtplib.SMTPException, OSError) as e:
+        logger.warning("smtp: копия себе не ушла: {}: {}", type(e).__name__, e)
 
 
 class EmailSmtpChannel:
@@ -144,7 +167,8 @@ class EmailSmtpChannel:
     name = "smtp"
 
     async def send(self, recipient: ChannelRecipient, subject: str,
-                   body: str, reply_to: str | None = None) -> SendResult:
+                   body: str, reply_to: str | None = None, html_body: str | None = None,
+                   copy_to: str | None = None) -> SendResult:
         """Отправляет письмо.
 
         Args:
@@ -153,6 +177,9 @@ class EmailSmtpChannel:
             body: текст письма.
             reply_to: куда отвечать на это письмо (письма по разборам — в ящик
                 агента ответов, чтобы ответ заказчика дошёл до Telegram).
+            html_body: своя HTML-версия (с трекингом); иначе — из текста.
+            copy_to: адрес копии себе. Копия — отдельное письмо без трекинга:
+                обычная BCC несла бы пиксель, и чтение копии сошло бы за «открыто».
 
         Returns:
             Исход попытки. Исключения наружу не пробрасываются: сбой
@@ -168,11 +195,12 @@ class EmailSmtpChannel:
             return SendResult(status=SendStatus.PERMANENT_FAILURE,
                               error="recipient_has_no_email")
 
-        письмо = _собрать(recipient.email, recipient.name, subject, body, reply_to)
+        письмо = _собрать(recipient.email, recipient.name, subject, body, reply_to, html_body)
+        копия = _собрать(recipient.email, recipient.name, subject, body, reply_to) if copy_to else None
         try:
             # smtplib синхронный: уводим в поток, чтобы разговор с почтовым
             # сервером не блокировал обработчик вебхука.
-            await asyncio.to_thread(_отправить, письмо)
+            await asyncio.to_thread(_отправить, письмо, копия, copy_to)
         except smtplib.SMTPAuthenticationError as e:
             # Это конфиг, а не получатель: RETRY, чтобы сбой был заметен
             # как сбой сервиса, а не как «плохой адрес».
