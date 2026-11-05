@@ -75,7 +75,8 @@ def _в_html(текст: str) -> str:
                      for а in абзацы)
 
 
-def _собрать(получатель: str, имя: str, тема: str, тело: str) -> EmailMessage:
+def _собрать(получатель: str, имя: str, тема: str, тело: str,
+             ответ_на: str | None = None) -> EmailMessage:
     """Собирает письмо: простой текст плюс HTML.
 
     Обе версии нужны: почтовики показывают ту, которую умеют, а часть
@@ -86,6 +87,7 @@ def _собрать(получатель: str, имя: str, тема: str, те�
         имя: как обращаться (идёт в заголовок «Кому»).
         тема: тема письма.
         тело: текст в простом виде.
+        ответ_на: Reply-To для этого письма (иначе — общий из настроек).
 
     Returns:
         Готовое письмо.
@@ -95,8 +97,8 @@ def _собрать(получатель: str, имя: str, тема: str, те�
     адрес, домен = settings.email_from.split("@", 1)
     письмо["From"] = Address(settings.email_from_name or "", адрес, домен)
     письмо["To"] = получатель
-    if settings.email_reply_to:
-        письмо["Reply-To"] = settings.email_reply_to
+    if ответ_на or settings.email_reply_to:
+        письмо["Reply-To"] = ответ_на or settings.email_reply_to
     письмо.set_content(тело)
     письмо.add_alternative(_в_html(тело), subtype="html")
     return письмо
@@ -142,13 +144,15 @@ class EmailSmtpChannel:
     name = "smtp"
 
     async def send(self, recipient: ChannelRecipient, subject: str,
-                   body: str) -> SendResult:
+                   body: str, reply_to: str | None = None) -> SendResult:
         """Отправляет письмо.
 
         Args:
             recipient: получатель.
             subject: тема.
             body: текст письма.
+            reply_to: куда отвечать на это письмо (письма по разборам — в ящик
+                агента ответов, чтобы ответ заказчика дошёл до Telegram).
 
         Returns:
             Исход попытки. Исключения наружу не пробрасываются: сбой
@@ -164,7 +168,7 @@ class EmailSmtpChannel:
             return SendResult(status=SendStatus.PERMANENT_FAILURE,
                               error="recipient_has_no_email")
 
-        письмо = _собрать(recipient.email, recipient.name, subject, body)
+        письмо = _собрать(recipient.email, recipient.name, subject, body, reply_to)
         try:
             # smtplib синхронный: уводим в поток, чтобы разговор с почтовым
             # сервером не блокировал обработчик вебхука.

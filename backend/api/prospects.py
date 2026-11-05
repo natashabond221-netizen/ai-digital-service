@@ -5,8 +5,9 @@
 """
 from __future__ import annotations
 
+import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -16,6 +17,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.api.leads import get_db
+from backend.channels.base import ChannelRecipient, SendStatus
+from backend.channels.email_smtp import get_smtp_channel
+from backend.core.settings import settings
 from backend.db.models import Prospect, ProspectStatus
 
 router = APIRouter(prefix="/leads/prospects", tags=["prospects"])
@@ -187,4 +191,56 @@ def put_letters(prospect_id: uuid.UUID, body: LettersIn, db: Session = Depends(g
     db.commit()
     db.refresh(p)
     logger.info("prospect письмо: {} вариантов={}", p.name, len(body.variants))
+    return _out(p)
+
+
+class SendIn(BaseModel):
+    """Что уходит заказчику: вариант письма (тему и текст можно поправить в панели)."""
+
+    approach: str = Field(max_length=8)
+    subject: str = Field(min_length=3, max_length=200)
+    body: str = Field(min_length=20)
+
+
+@router.post("/{prospect_id}/send", response_model=ProspectOut)
+async def send_letter(prospect_id: uuid.UUID, body: SendIn, db: Session = Depends(get_db)) -> ProspectOut:
+    """Отправляет первое письмо заказчику — только по кнопке Михаила в панели.
+
+    Почта — основной домен через SMTP (решение 03.11), Reply-To — ящик агента
+    ответов: ответ заказчика придёт в Telegram. Не больше
+    `prospect_daily_send_limit` писем в сутки. Без вложений: КП — после ответа.
+
+    Raises:
+        HTTPException: 404 — нет разбора; 409 — нет почты или уже отправлено;
+            422 — в тексте остался пропуск «[…]»; 429 — дневной лимит; 502 — почта не ушла.
+    """
+    p = db.get(Prospect, prospect_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="prospect_not_found")
+    if not p.email:
+        raise HTTPException(status_code=409, detail="no_email")
+    if (p.letters or {}).get("sent"):
+        raise HTTPException(status_code=409, detail="already_sent")
+    gaps = re.findall(r"\[[^\]]{1,40}\]", body.subject + "\n" + body.body)
+    if gaps:
+        raise HTTPException(status_code=422, detail=f"Заполните пропуски: {', '.join(gaps)}")
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    sent_today = sum(
+        1 for letters in db.scalars(select(Prospect.letters).where(Prospect.status == ProspectStatus.SENT))
+        if (letters or {}).get("sent", {}).get("at", "") >= since.isoformat())
+    if sent_today >= settings.prospect_daily_send_limit:
+        raise HTTPException(status_code=429, detail=f"daily_limit_{settings.prospect_daily_send_limit}")
+    reply_to = settings.imap_user if settings.has_imap else None
+    result = await get_smtp_channel().send(ChannelRecipient(name=p.name, email=p.email),
+                                           body.subject, body.body, reply_to=reply_to)
+    if result.status != SendStatus.SENT:
+        logger.warning("prospect письмо не ушло: {} {}", p.name, result.error)
+        raise HTTPException(status_code=502, detail=f"send_failed: {result.error}")
+    p.letters = {**(p.letters or {}), "sent": {
+        "at": datetime.now(timezone.utc).isoformat(), "to": p.email, "approach": body.approach,
+        "subject": body.subject, "body": body.body, "reply_to": reply_to}}
+    p.status = ProspectStatus.SENT
+    db.commit()
+    db.refresh(p)
+    logger.info("prospect письмо отправлено: {} → {}", p.name, p.email)
     return _out(p)
