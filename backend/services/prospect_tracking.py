@@ -60,6 +60,24 @@ def tracked_html(body: str, token: str) -> tuple[str, list[str]]:
     return html + "\n" + pixel, links
 
 
+def tracked_text(body: str, token: str) -> tuple[str, list[str]]:
+    """Текст для мессенджера: адреса заменены трекинг-ссылками (там нет HTML, ссылка видна целиком).
+
+    Returns:
+        Текст и список исходных адресов (номер в списке = номер в редиректе).
+    """
+    links = _links(body)
+    base = settings.api_base_url.rstrip("/")
+
+    def _sub(m: re.Match) -> str:
+        url = m.group(1)
+        tail = ""
+        while url and url[-1] in _ХВОСТ:
+            tail, url = url[-1] + tail, url[:-1]
+        return f"{base}/t/c/{token}/{links.index(url)}{tail}" if url in links else m.group(0)
+    return _URL.sub(_sub, body), links
+
+
 def record(db: Session, prospect_id: uuid.UUID, kind: str, detail: dict | None = None) -> None:
     """Пишет событие письма (sent, opened, clicked, replied, bounced)."""
     db.add(ProspectEvent(prospect_id=prospect_id, kind=kind, detail=detail,
