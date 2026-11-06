@@ -107,9 +107,11 @@ def _messenger(p: Prospect, m: MessengerIn) -> dict[str, Any]:
         digits = "7" + digits[1:]
     if len(digits) == 11:
         opens["whatsapp"] = f"https://wa.me/{digits}?text={quote(text)}"
-    for ch in ("telegram", "vk"):
-        if m.channels.get(ch, "").startswith("https://"):
-            opens[ch] = m.channels[ch]
+    tg = re.fullmatch(r"https://t\.me/([A-Za-z0-9_]{4,})/?", m.channels.get("telegram", ""))
+    if tg:  # t.me/<username>?text= — Telegram сам вставит текст в поле ввода
+        opens["telegram"] = f"https://t.me/{tg.group(1)}?text={quote(text)}"
+    if m.channels.get("vk", "").startswith("https://"):  # ВК вставлять текст не умеет
+        opens["vk"] = m.channels["vk"]
     return {"text": m.text, "text_tracked": text, "links": links, "channels": m.channels, "open": opens}
 
 
@@ -225,11 +227,14 @@ def put_letters(prospect_id: uuid.UUID, body: LettersIn, db: Session = Depends(g
     """Кладёт письмо и КП в карточку разбора; статус — drafted (ждёт «Отправить»).
 
     Raises:
-        HTTPException: 404 — нет разбора.
+        HTTPException: 404 — нет разбора; 409 — письмо уже отправлено.
     """
     p = db.get(Prospect, prospect_id)
     if p is None:
         raise HTTPException(status_code=404, detail="prospect_not_found")
+    if (p.letters or {}).get("sent"):
+        # Перезапись стёрла бы запись об отправке и ссылки трекинга.
+        raise HTTPException(status_code=409, detail="already_sent")
     p.letters = body.model_dump(exclude={"messenger"})
     if body.messenger:
         p.letters["messenger"] = _messenger(p, body.messenger)

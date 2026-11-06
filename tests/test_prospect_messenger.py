@@ -61,7 +61,10 @@ def test_текст_для_мессенджера_с_трекинг_ссылко
     wa = urlparse(m["open"]["whatsapp"])
     assert wa.netloc == "wa.me" and wa.path == "/79124881606"
     assert parse_qs(wa.query)["text"] == [m["text_tracked"]]
-    assert m["open"]["telegram"] == "https://t.me/spzeus" and m["open"]["vk"] == "https://vk.ru/zevs_59"
+    # Telegram тоже вставляет текст: t.me/<username>?text= (core.telegram.org/api/links). ВК — не умеет.
+    tg = urlparse(m["open"]["telegram"])
+    assert tg.netloc == "t.me" and tg.path == "/spzeus" and parse_qs(tg.query)["text"] == [m["text_tracked"]]
+    assert m["open"]["vk"] == "https://vk.ru/zevs_59"
 
 
 def test_ссылка_работает_ещё_до_отметки_отправки(env):
@@ -89,3 +92,11 @@ def test_неизвестный_канал_и_нет_текста(env):
     env["c"].put(f"/leads/prospects/{env['pid']}/letters", json={**LETTERS, "messenger": None})
     assert env["c"].post(f"/leads/prospects/{env['pid']}/messenger-sent",
                          json={"channel": "vk"}).status_code == 409
+
+
+def test_письма_после_отправки_не_перезаписываются(env):
+    """Повторный PUT /letters стёр бы запись об отправке и трекинг."""
+    env["c"].post(f"/leads/prospects/{env['pid']}/messenger-sent", json={"channel": "telegram"})
+    r = env["c"].put(f"/leads/prospects/{env['pid']}/letters", json=LETTERS)
+    assert r.status_code == 409 and r.json()["detail"] == "already_sent"
+    assert _item(env)["letters"]["sent"]["channel"] == "telegram"
