@@ -117,6 +117,8 @@ async def handle_callback(cb: dict) -> bool:
         p = db.get(Prospect, pid)
         if p is None:
             answer = "Разбор не найден"
+        elif (p.letters or {}).get("sent"):
+            answer = f"{p.name}: письмо уже отправлено — выбор не меняю"
         elif parts[2:] == ["skip"]:
             p.status = ProspectStatus.SKIPPED
             db.commit()

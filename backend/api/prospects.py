@@ -8,7 +8,8 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from loguru import logger
@@ -78,12 +79,38 @@ class LetterVariant(BaseModel):
     body: str
 
 
+class MessengerIn(BaseModel):
+    """Короткий текст для мессенджера и куда писать: whatsapp — номер, telegram/vk — ссылки."""
+
+    text: str = Field(min_length=20, max_length=2000)
+    channels: dict[str, str] = Field(default_factory=dict)
+
+
 class LettersIn(BaseModel):
     """Письмо (варианты по заходам) и КП, написанные скиллом по выбору Михаила."""
 
     variants: list[LetterVariant] = Field(min_length=1)
     recommended: str | None = None
     kp_html: str | None = None
+    messenger: MessengerIn | None = None
+
+_CHANNEL_NAMES = {"whatsapp": "WhatsApp", "telegram": "Telegram", "vk": "ВК"}
+
+
+def _messenger(p: Prospect, m: MessengerIn) -> dict[str, Any]:
+    """Текст с трекинг-ссылками и ссылки «открыть чат». Метка письма — та же, что у почты."""
+    p.track_token = p.track_token or prospect_tracking.new_token()
+    text, links = prospect_tracking.tracked_text(m.text, p.track_token)
+    opens: dict[str, str] = {}
+    digits = re.sub(r"\D", "", m.channels.get("whatsapp", ""))
+    if len(digits) == 11 and digits[0] == "8":
+        digits = "7" + digits[1:]
+    if len(digits) == 11:
+        opens["whatsapp"] = f"https://wa.me/{digits}?text={quote(text)}"
+    for ch in ("telegram", "vk"):
+        if m.channels.get(ch, "").startswith("https://"):
+            opens[ch] = m.channels[ch]
+    return {"text": m.text, "text_tracked": text, "links": links, "channels": m.channels, "open": opens}
 
 
 def _out(p: Prospect, track: str | None = None) -> ProspectOut:
@@ -145,8 +172,14 @@ def list_prospects(
     events: dict[uuid.UUID, list[tuple[str, datetime]]] = {}
     for pid, kind, at in db.execute(select(ProspectEvent.prospect_id, ProspectEvent.kind, ProspectEvent.at)):
         events.setdefault(pid, []).append((kind, at))
-    return {"items": [_out(p, prospect_tracking.status_line(events.get(p.id, [])))
-                      for p in db.scalars(q).all()]}
+    items = []
+    for p in db.scalars(q).all():
+        track = prospect_tracking.status_line(events.get(p.id, []))
+        channel = ((p.letters or {}).get("sent") or {}).get("channel")
+        if track and channel in _CHANNEL_NAMES:
+            track = track.replace("Отправлено", f"Отправлено в {_CHANNEL_NAMES[channel]}", 1)
+        items.append(_out(p, track))
+    return {"items": items}
 
 
 @router.post("/{prospect_id}/choice", response_model=ProspectOut)
@@ -154,11 +187,15 @@ def choose(prospect_id: uuid.UUID, body: ChoiceIn, db: Session = Depends(get_db)
     """Фиксирует выбор зацепок и захода; дальше скилл пишет письмо и КП.
 
     Raises:
-        HTTPException: 404 — нет разбора; 422 — зацепки или захода нет в разборе.
+        HTTPException: 404 — нет разбора; 409 — письмо уже отправлено;
+            422 — зацепки или захода нет в разборе.
     """
     p = db.get(Prospect, prospect_id)
     if p is None:
         raise HTTPException(status_code=404, detail="prospect_not_found")
+    if (p.letters or {}).get("sent"):
+        # Повторный выбор откатывал отправленное письмо в chosen (05.11, «Золотой мебельщик»).
+        raise HTTPException(status_code=409, detail="already_sent")
     if not apply_choice(db, p, body.hooks, body.approach, body.note):
         raise HTTPException(status_code=422, detail="unknown_hook_or_approach")
     db.refresh(p)
@@ -193,7 +230,9 @@ def put_letters(prospect_id: uuid.UUID, body: LettersIn, db: Session = Depends(g
     p = db.get(Prospect, prospect_id)
     if p is None:
         raise HTTPException(status_code=404, detail="prospect_not_found")
-    p.letters = body.model_dump()
+    p.letters = body.model_dump(exclude={"messenger"})
+    if body.messenger:
+        p.letters["messenger"] = _messenger(p, body.messenger)
     p.status = ProspectStatus.DRAFTED
     db.commit()
     db.refresh(p)
@@ -258,4 +297,40 @@ async def send_letter(prospect_id: uuid.UUID, body: SendIn, db: Session = Depend
     prospect_tracking.record(db, p.id, "sent")
     db.refresh(p)
     logger.info("prospect письмо отправлено: {} → {}", p.name, p.email)
+    return _out(p)
+
+
+class MessengerSentIn(BaseModel):
+    """Михаил отправил текст сам и отмечает канал."""
+
+    channel: Literal["whatsapp", "telegram", "vk"]
+
+
+@router.post("/{prospect_id}/messenger-sent", response_model=ProspectOut)
+def messenger_sent(prospect_id: uuid.UUID, body: MessengerSentIn, db: Session = Depends(get_db)) -> ProspectOut:
+    """Отметка «отправил в мессенджер»: статус sent, событие с каналом, ссылки — для трекинга.
+
+    Сами сообщения шлёт Михаил со своего телефона: автоматическая отправка незнакомым —
+    бан в WhatsApp, а бот Telegram первым не пишет.
+
+    Raises:
+        HTTPException: 404 — нет разбора; 409 — уже отправлено или нет текста для мессенджера.
+    """
+    p = db.get(Prospect, prospect_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="prospect_not_found")
+    letters = p.letters or {}
+    if letters.get("sent"):
+        raise HTTPException(status_code=409, detail="already_sent")
+    m = letters.get("messenger")
+    if not m:
+        raise HTTPException(status_code=409, detail="no_messenger_text")
+    p.letters = {**letters, "sent": {
+        "at": datetime.now(timezone.utc).isoformat(), "channel": body.channel,
+        "to": m["channels"].get(body.channel), "body": m["text_tracked"], "links": m["links"]}}
+    p.status = ProspectStatus.SENT
+    db.commit()
+    prospect_tracking.record(db, p.id, "sent", {"channel": body.channel})
+    db.refresh(p)
+    logger.info("prospect сообщение в {}: {}", body.channel, p.name)
     return _out(p)

@@ -1467,18 +1467,22 @@ def render_prospects() -> None:
                 st.markdown(f"Заход **{a['code']}**: {a.get('first_line', '')}")
             if it.get("choice"):
                 st.success(f"Выбрано: зацепки {it['choice']['hooks']}, заход {it['choice']['approach']}")
-            hooks = st.multiselect("Зацепки", [h["n"] for h in rz.get("hooks", [])], key=f"ph_{it['id']}")
-            codes = [a["code"] for a in rz.get("approaches", [])]
-            approach = st.radio("Заход", codes, index=codes.index(rz["recommended"])
-                                if rz.get("recommended") in codes else 0,
-                                horizontal=True, key=f"pa_{it['id']}") if codes else None
-            if st.button("Берём в работу", key=f"pc_{it['id']}", disabled=not hooks or not approach):
-                _api_post(f"/leads/prospects/{it['id']}/choice", {"hooks": hooks, "approach": approach})
-                st.success("Выбор сохранён — письмо и КП появятся в этой карточке.")
             letters = it.get("letters") or {}
+            if not letters.get("sent"):  # после отправки выбор не меняется
+                hooks = st.multiselect("Зацепки", [h["n"] for h in rz.get("hooks", [])], key=f"ph_{it['id']}")
+                codes = [a["code"] for a in rz.get("approaches", [])]
+                approach = st.radio("Заход", codes, index=codes.index(rz["recommended"])
+                                    if rz.get("recommended") in codes else 0,
+                                    horizontal=True, key=f"pa_{it['id']}") if codes else None
+                if st.button("Берём в работу", key=f"pc_{it['id']}", disabled=not hooks or not approach):
+                    _api_post(f"/leads/prospects/{it['id']}/choice", {"hooks": hooks, "approach": approach})
+                    st.success("Выбор сохранён — письмо и КП появятся в этой карточке.")
             if letters:
                 sent = letters.get("sent")
-                if sent:
+                if sent and sent.get("channel"):
+                    st.success(f"💬 Отправлено в {sent['channel']} {sent['at'][:16].replace('T', ' ')} UTC "
+                               f"({sent.get('to') or '—'}). Ответ придёт вам в мессенджер.")
+                elif sent:
                     st.success(f"✉️ Отправлено {sent['at'][:16].replace('T', ' ')} UTC на {sent['to']} · "
                                f"вариант {sent['approach']} · «{sent['subject']}». Ответ заказчика придёт в Telegram.")
                     if it.get("track"):
@@ -1494,7 +1498,7 @@ def render_prospects() -> None:
                     text = st.text_area("Текст — можно поправить перед отправкой", v.get("body", ""),
                                         height=260, key=f"pl_{it['id']}_{code}")
                     if not it.get("email"):
-                        st.caption("Почты в карточке нет — отправить можно только руками (форма, мессенджер).")
+                        st.caption("Почты в карточке нет — отправьте через мессенджер (блок ниже) или форму на сайте.")
                         continue
                     ok = st.checkbox(f"Проверил текст, отправить на {it['email']}", key=f"pok_{it['id']}_{code}")
                     if st.button(f"📨 Отправить вариант {code}", key=f"psend_{it['id']}_{code}", disabled=not ok):
@@ -1506,6 +1510,22 @@ def render_prospects() -> None:
                             detail = exc.response.json().get("detail", exc.response.text)
                             reasons = {"already_sent": "уже отправлено", "no_email": "в карточке нет почты"}
                             st.error(f"Не отправлено: {reasons.get(detail, detail)}")
+                msg = letters.get("messenger")
+                if msg and not sent:
+                    # Шлёт Михаил сам: автоотправка незнакомым — бан WhatsApp, бот Telegram первым не пишет.
+                    st.markdown("### 💬 Мессенджер — отправьте со своего телефона")
+                    st.code(msg["text_tracked"], language=None)
+                    st.caption("Ссылка в тексте — трекинговая: переход будет виден в строке статуса.")
+                    names = {"whatsapp": "WhatsApp", "telegram": "Telegram", "vk": "ВК"}
+                    for ch, url in (msg.get("open") or {}).items():
+                        c1, c2 = st.columns([1, 1])
+                        c1.link_button(f"Открыть {names[ch]}" + (" с текстом" if ch == "whatsapp" else ""), url)
+                        if c2.button(f"✅ Отправил в {names[ch]}", key=f"pm_{it['id']}_{ch}"):
+                            try:
+                                _api_post(f"/leads/prospects/{it['id']}/messenger-sent", {"channel": ch})
+                                st.success("Отмечено. Обновите страницу — появится строка статуса.")
+                            except httpx.HTTPStatusError as exc:
+                                st.error(f"Не отмечено: {exc.response.json().get('detail', exc.response.text)}")
                 if letters.get("kp_html"):
                     # Не встраиваем: HTML с текстами из чужих сайтов исполнялся бы
                     # с доступом к панели. Скачанный файл открывается отдельно.

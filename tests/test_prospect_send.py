@@ -124,3 +124,15 @@ def test_письмо_с_трекингом_и_копией_себе(env, monkey
     assert f'src="https://api.x.ru/t/o/{token}.gif"' in ex["html"]
     # В простом тексте — исходная ссылка: его видят клиенты без HTML.
     assert "https://demo.aidigitalservice.ru/portfolio/" in env["sent"][0][2]
+
+
+def test_выбор_после_отправки_не_откатывает_статус(env):
+    """Повторное «Берём в работу» у отправленного письма: статус остаётся sent (05.11 откатило ЗМ в chosen)."""
+    _send(env)
+    with env["f"]() as s:
+        p = s.get(Prospect, uuid.UUID(env["pid"]))
+        p.razbor = {"hooks": [{"n": 1}], "approaches": [{"code": "А"}]}; s.commit()
+    r = env["client"].post(f"/leads/prospects/{env['pid']}/choice", json={"hooks": [1], "approach": "А"})
+    assert r.status_code == 409 and r.json()["detail"] == "already_sent"
+    with env["f"]() as s:
+        assert s.get(Prospect, uuid.UUID(env["pid"])).status == ProspectStatus.SENT

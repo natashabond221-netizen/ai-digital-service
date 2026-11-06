@@ -118,7 +118,12 @@ argument-hint: "[сайт заказчика или ссылка на 2ГИС; �
   (адрес и пароль панели — из `.env`). Не отправилось — скажи Михаилу, md всё равно лежит.
 
 После письма и КП положи их в ту же карточку разбора — Михаил читает всё в одном месте:
-`letters.json` = `{variants: [{approach, subject, body}], recommended, kp_html: <весь kp.html>}`,
+`letters.json` = `{variants: [{approach, subject, body}], recommended, kp_html: <весь kp.html>,
+messenger: {text, channels: {whatsapp: "<номер>", telegram: "https://t.me/…", vk: "https://vk.ru/…"}}}`.
+`messenger` — всегда, когда у компании есть WhatsApp/Telegram/ВК (из `maps.py` «Соцсети» и сайта), и
+обязательно, если почты нет. Текст — по `references/writing.md`, раздел «Мессенджер». Отправляет
+Михаил сам, кнопкой «Открыть WhatsApp с текстом» в карточке: автоотправки нет и не будет
+(бан WhatsApp, бот Telegram первым не пишет, массовость — рассылка по ст. 18 ФЗ «О рекламе»).
 `python3 -I .claude/skills/b2b-kp/scripts/push_prospect.py --letters <id разбора> docs/sales/clients/<slug>/letters.json`
 (id — из ответа на отправку разбора или из GET /leads/prospects). Статус станет «drafted».
 

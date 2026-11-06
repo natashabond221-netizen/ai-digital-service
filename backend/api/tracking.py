@@ -53,7 +53,9 @@ def clicked(token: str, n: int, request: Request, background: BackgroundTasks,
         HTTPException: 404 — нет письма с такой меткой или ссылки с таким номером.
     """
     p = _by_token(db, token)
-    links = (((p.letters or {}).get("sent") or {}).get("links") or []) if p else []
+    letters = (p.letters or {}) if p else {}
+    # Ссылка из мессенджер-текста работает и до отметки «отправил».
+    links = (letters.get("sent") or {}).get("links") or (letters.get("messenger") or {}).get("links") or []
     if not 0 <= n < len(links):
         raise HTTPException(status_code=404, detail="Ссылка не найдена")
     url = links[n]
