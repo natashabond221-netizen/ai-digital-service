@@ -154,11 +154,15 @@ def choose(prospect_id: uuid.UUID, body: ChoiceIn, db: Session = Depends(get_db)
     """Фиксирует выбор зацепок и захода; дальше скилл пишет письмо и КП.
 
     Raises:
-        HTTPException: 404 — нет разбора; 422 — зацепки или захода нет в разборе.
+        HTTPException: 404 — нет разбора; 409 — письмо уже отправлено;
+            422 — зацепки или захода нет в разборе.
     """
     p = db.get(Prospect, prospect_id)
     if p is None:
         raise HTTPException(status_code=404, detail="prospect_not_found")
+    if (p.letters or {}).get("sent"):
+        # Повторный выбор откатывал отправленное письмо в chosen (05.11, «Золотой мебельщик»).
+        raise HTTPException(status_code=409, detail="already_sent")
     if not apply_choice(db, p, body.hooks, body.approach, body.note):
         raise HTTPException(status_code=422, detail="unknown_hook_or_approach")
     db.refresh(p)

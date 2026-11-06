@@ -125,3 +125,16 @@ def test_нажатие_в_служебной_группе(env, monkeypatch):
           "data": f"pr:{env['pid']}:1:А"}
     asyncio.run(pt.handle_callback(cb))
     assert _status(env)[0] == ProspectStatus.CHOSEN
+
+
+@pytest.mark.parametrize("tail", ["1:А", "skip"])
+def test_кнопки_после_отправки_статус_не_меняют(env, tail):
+    with env["factory"]() as s:
+        p = s.get(Prospect, env["pid"])
+        p.status, p.letters = ProspectStatus.SENT, {"sent": {"at": "2026-11-05T05:23:00+00:00"}}
+        s.commit()
+    cb = {"id": "c1", "data": f"pr:{env['pid']}:{tail}", "message": {"chat": {"id": int(ADMIN)}},
+          "from": {"id": int(ADMIN)}}
+    asyncio.run(pt.handle_callback(cb))
+    assert _status(env)[0] == ProspectStatus.SENT
+    assert "уже отправлено" in env["answers"][0]

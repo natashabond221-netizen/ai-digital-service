@@ -1467,15 +1467,16 @@ def render_prospects() -> None:
                 st.markdown(f"Заход **{a['code']}**: {a.get('first_line', '')}")
             if it.get("choice"):
                 st.success(f"Выбрано: зацепки {it['choice']['hooks']}, заход {it['choice']['approach']}")
-            hooks = st.multiselect("Зацепки", [h["n"] for h in rz.get("hooks", [])], key=f"ph_{it['id']}")
-            codes = [a["code"] for a in rz.get("approaches", [])]
-            approach = st.radio("Заход", codes, index=codes.index(rz["recommended"])
-                                if rz.get("recommended") in codes else 0,
-                                horizontal=True, key=f"pa_{it['id']}") if codes else None
-            if st.button("Берём в работу", key=f"pc_{it['id']}", disabled=not hooks or not approach):
-                _api_post(f"/leads/prospects/{it['id']}/choice", {"hooks": hooks, "approach": approach})
-                st.success("Выбор сохранён — письмо и КП появятся в этой карточке.")
             letters = it.get("letters") or {}
+            if not letters.get("sent"):  # после отправки выбор не меняется
+                hooks = st.multiselect("Зацепки", [h["n"] for h in rz.get("hooks", [])], key=f"ph_{it['id']}")
+                codes = [a["code"] for a in rz.get("approaches", [])]
+                approach = st.radio("Заход", codes, index=codes.index(rz["recommended"])
+                                    if rz.get("recommended") in codes else 0,
+                                    horizontal=True, key=f"pa_{it['id']}") if codes else None
+                if st.button("Берём в работу", key=f"pc_{it['id']}", disabled=not hooks or not approach):
+                    _api_post(f"/leads/prospects/{it['id']}/choice", {"hooks": hooks, "approach": approach})
+                    st.success("Выбор сохранён — письмо и КП появятся в этой карточке.")
             if letters:
                 sent = letters.get("sent")
                 if sent:
