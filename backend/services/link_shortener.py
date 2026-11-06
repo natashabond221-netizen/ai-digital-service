@@ -52,6 +52,13 @@ _BOT_UA_MARKERS: tuple[str, ...] = (
     "skype",
     "googlebot",
     "mail.ru",  # Mail.Ru link checker
+    "vkshare",    # превью ссылок ВКонтакте (06.11: проходило как клик)
+    "viber",
+    "slack",
+    "discord",
+    "embedly",
+    "iframely",
+    "headless",
 )
 
 

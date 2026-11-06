@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
@@ -23,6 +24,9 @@ from backend.services.prospect_tracking import record
 router = APIRouter(prefix="/t", tags=["tracking"], include_in_schema=False)
 
 _GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+# Мессенджер открывает ссылку сам, чтобы нарисовать превью: пока текст в поле ввода и сразу
+# после отправки. 06.11 такие «клики» шли каждые 2 минуты в ритме отправок Михаила.
+PREVIEW_WINDOW = timedelta(minutes=3)
 _NO_CACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"}
 
 
@@ -60,7 +64,15 @@ def clicked(token: str, n: int, request: Request, background: BackgroundTasks,
         raise HTTPException(status_code=404, detail="Ссылка не найдена")
     url = links[n]
     ua = request.headers.get("user-agent", "")
-    if not _is_bot_preview(ua):
+    sent_at = (letters.get("sent") or {}).get("at")
+    early = not sent_at or datetime.now(timezone.utc) - datetime.fromisoformat(sent_at) < PREVIEW_WINDOW
+    if not _is_bot_preview(ua) and early:
+        try:  # превью мессенджера: в журнал, но не «перешёл» и не в Telegram
+            record(db, p.id, "preview", {"n": n, "ua": ua[:300]})
+        except Exception as exc:  # noqa: BLE001
+            logger.error("трекинг: не записал превью {}: {!r}", token, exc)
+            db.rollback()
+    elif not _is_bot_preview(ua):
         try:
             first = not any((e.detail or {}).get("n") == n for e in db.scalars(
                 select(ProspectEvent).where(ProspectEvent.prospect_id == p.id, ProspectEvent.kind == "clicked")))

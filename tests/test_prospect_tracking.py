@@ -160,3 +160,34 @@ def test_список_разборов_несёт_строку_статуса(en
         svc.record(s, env["pid"], "sent")
     item = env["client"].get("/leads/prospects").json()["items"][0]
     assert item["track"].startswith("Отправлено ") and "👁 Открыто ≈" in item["track"]
+
+
+# --- превью мессенджеров (06.11: «клики» каждые 2 минуты в ритме отправок Михаила) ---
+
+def _set_sent(env, at):
+    with env["f"]() as s:
+        p = s.get(Prospect, env["pid"])
+        p.letters = {**p.letters, "sent": {**p.letters["sent"], "at": at}}
+        s.commit()
+
+
+def test_клик_в_первые_минуты_после_отправки_это_превью(env):
+    _set_sent(env, datetime.now(timezone.utc).isoformat())
+    r = env["client"].get("/t/c/tok123/0", headers={"user-agent": BROWSER}, follow_redirects=False)
+    assert r.status_code == 302
+    assert _kinds(env) == ["preview"] and env["alerts"] == []
+
+
+def test_клик_до_отметки_отправил_это_превью(env):
+    with env["f"]() as s:
+        p = s.get(Prospect, env["pid"])
+        p.letters = {"messenger": {"links": LINKS}}; p.status = ProspectStatus.DRAFTED
+        s.commit()
+    r = env["client"].get("/t/c/tok123/0", headers={"user-agent": BROWSER}, follow_redirects=False)
+    assert r.status_code == 302 and _kinds(env) == ["preview"] and env["alerts"] == []
+
+
+def test_превью_вк_не_считается(env):
+    env["client"].get("/t/c/tok123/0", headers={"user-agent": "vkShare; +http://vk.com/dev/Share"},
+                      follow_redirects=False)
+    assert _kinds(env) == [] and env["alerts"] == []
