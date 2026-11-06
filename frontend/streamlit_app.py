@@ -1519,7 +1519,7 @@ def render_prospects() -> None:
                     names = {"whatsapp": "WhatsApp", "telegram": "Telegram", "vk": "ВК"}
                     for ch, url in (msg.get("open") or {}).items():
                         c1, c2 = st.columns([1, 1])
-                        c1.link_button(f"Открыть {names[ch]}" + (" с текстом" if ch == "whatsapp" else ""), url)
+                        c1.link_button(f"Открыть {names[ch]}" + ("" if ch == "vk" else " с текстом"), url)
                         if c2.button(f"✅ Отправил в {names[ch]}", key=f"pm_{it['id']}_{ch}"):
                             try:
                                 _api_post(f"/leads/prospects/{it['id']}/messenger-sent", {"channel": ch})
