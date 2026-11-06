@@ -110,7 +110,10 @@ def _messenger(p: Prospect, m: MessengerIn) -> dict[str, Any]:
     tg = re.fullmatch(r"https://t\.me/([A-Za-z0-9_]{4,})/?", m.channels.get("telegram", ""))
     if tg:  # t.me/<username>?text= — Telegram сам вставит текст в поле ввода
         opens["telegram"] = f"https://t.me/{tg.group(1)}?text={quote(text)}"
-    if m.channels.get("vk", "").startswith("https://"):  # ВК вставлять текст не умеет
+    vk = re.fullmatch(r"https://(?:m\.)?vk\.(?:com|ru)/([A-Za-z0-9_.]+)/?", m.channels.get("vk", ""))
+    if vk:  # ВК вставлять текст не умеет; vk.me открывает сразу диалог с сообществом
+        opens["vk"] = f"https://vk.me/{vk.group(1)}"
+    elif m.channels.get("vk", "").startswith("https://"):
         opens["vk"] = m.channels["vk"]
     return {"text": m.text, "text_tracked": text, "links": links, "channels": m.channels, "open": opens}
 

@@ -64,7 +64,8 @@ def test_текст_для_мессенджера_с_трекинг_ссылко
     # Telegram тоже вставляет текст: t.me/<username>?text= (core.telegram.org/api/links). ВК — не умеет.
     tg = urlparse(m["open"]["telegram"])
     assert tg.netloc == "t.me" and tg.path == "/spzeus" and parse_qs(tg.query)["text"] == [m["text_tracked"]]
-    assert m["open"]["vk"] == "https://vk.ru/zevs_59"
+    # ВК текст не вставляет, но vk.me открывает сразу диалог с сообществом, а не страницу группы.
+    assert m["open"]["vk"] == "https://vk.me/zevs_59"
 
 
 def test_ссылка_работает_ещё_до_отметки_отправки(env):
