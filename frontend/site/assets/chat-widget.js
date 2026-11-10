@@ -372,6 +372,21 @@
         appendLinkified(strong, parts[i]);
         node.appendChild(strong);
       } else {
+        appendItalic(node, parts[i]);
+      }
+    }
+  }
+
+  // *курсив*: бот им выделяет призыв в конце ответа — без этого видны звёздочки.
+  function appendItalic(node, text) {
+    var parts = text.split(/\*([^*\s][^*]*?)\*/g); // нечётные индексы = содержимое *…*
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      if (i % 2 === 1) {
+        var em = document.createElement('em');
+        appendLinkified(em, parts[i]);
+        node.appendChild(em);
+      } else {
         appendLinkified(node, parts[i]);
       }
     }
