@@ -178,7 +178,7 @@ voice_in ─► transcribe ─► understand ─┬─► clarify ──► (ж�
 | `prospects_list(status, since)`                         | `GET /leads/prospects`                                           | нет                                                                            |
 | `prospect_choose(id, hooks, approach)`                  | `POST …/choice`                                                 | нет (это и есть ответ Михаила)                             |
 | `prospect_send(id, variant)`                            | `POST …/send`                                                   | **да**, ≤10/сутки уже в коде                                |
-| `queue_research(filter)` / `job_status(id)`           | новая таблица `assistant_jobs`                       | нет (из подписки)                                                    |
+| `queue_research(filter)` / `job_status(id)`           | новая таблица `assistant_jobs`                       | нет (из подписки; исполнитель изолирован, §3а)                                                    |
 | `funnel_report(period)`                                 | SQL по `prospects` + `prospect_events`                       | нет                                                                            |
 | `exchange_orders(since)` / `exchange_draft(order_id)` | см. §8                                                          | черновик — нет; «отправил» — отметка Михаила |
 | `niches_suggest()`                                      | ICP из `references/offer.md` + история разборов | нет                                                                            |
@@ -314,7 +314,7 @@ Telegram отдаёт голосовые в OGG/Opus, Whisper их приним�
 
 | Статья                                                                        | Расчёт                                                                                 | ₽/мес     |
 | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------- |
-| Диспетчер, Haiku 5.5 через ProxyAPI (30 ₽ / 150 ₽ за 1М ток.) | ~50 команд/день × ~4 тыс. ток.                                              | ≈ 250        |
+| Диспетчер, Haiku 5.5 через ProxyAPI (30 ₽ / 150 ₽ за 1М ток. — ⚠ из пересказа страницы, сверить; даже ×5 — ≈1 200 ₽) | ~50 команд/день × ~4 тыс. ток.                                              | ≈ 250        |
 | Оценка заказов бирж, Haiku                                         | ~50 заказов/день × ~2 тыс. ток.                                            | ≈ 100        |
 | Черновики откликов, Sonnet 5 (как сейчас)                 | ~3/день                                                                                  | ≈ 300        |
 | Голос, Whisper ProxyAPI                                                        | 60 мин/мес × 0.06                                                                     | ≈ 5          |
