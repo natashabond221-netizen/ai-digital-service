@@ -179,8 +179,23 @@ def build_prompt(job: dict[str, Any], data: str = "") -> str:
         f"{data or 'не собраны'}\n")
 
 
+REWRITES = 2   # сколько раз модель переписывает письмо по замечаниям проверки текста
+
+
+class CheckFailed(Exception):
+    """Панель отклонила письмо проверкой текста (422, detail.check) — модели переписать."""
+
+    def __init__(self, reasons: dict[str, list[str]]) -> None:
+        super().__init__("; ".join(f"{k}: {r}" for k, rs in reasons.items() for r in rs))
+        self.reasons = reasons
+
+
 def _push(job: dict[str, Any], api: Api) -> str | None:
-    """Отправляет результат модели в карточку задачи. None — ушло, иначе причина."""
+    """Отправляет результат модели в карточку задачи. None — ушло, иначе причина.
+
+    Raises:
+        CheckFailed: письмо не прошло проверку текста — причины для переписывания.
+    """
     path = Path(WORKDIR) / out_path(job)
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -194,8 +209,26 @@ def _push(job: dict[str, Any], api: Api) -> str | None:
         else:
             api("POST", "/runner/prospects", payload)
     except urllib.error.HTTPError as e:
-        return f"панель не приняла: {e.code} {e.read()[:300].decode('utf-8', 'replace')}"
+        raw = e.read()
+        if e.code == 422:
+            try:
+                check = json.loads(raw).get("detail", {}).get("check")
+            except (ValueError, AttributeError):
+                check = None
+            if check:
+                raise CheckFailed(check) from e
+        return f"панель не приняла: {e.code} {raw[:300].decode('utf-8', 'replace')}"
     return None
+
+
+def rewrite_prompt(job: dict[str, Any], reasons: dict[str, list[str]]) -> str:
+    """Задача переписать письмо по замечаниям проверки текста кодом."""
+    lines = "\n".join(f"- {k}: {r}" for k, rs in reasons.items() for r in rs)
+    return ("/b2b-kp Режим исполнителя очереди: человека рядом нет, вопросов не задавай, терминала "
+            "и интернета нет. Панель не приняла письмо — проверка текста нашла:\n"
+            f"{lines}\n\nПерепиши в файле {out_path(job)} только то, что названо, по "
+            "`.claude/skills/b2b-kp/references/writing.md` (разделы «Письмо», «Мессенджер», "
+            "«Вопрос о деле, а не о недосмотре»). Слово не меняй на синоним — переписывай мысль.\n")
 
 
 def run_once(*, api: Api = api, run: Run = run_claude, collect: Collect = collect_data) -> str:
@@ -215,12 +248,25 @@ def run_once(*, api: Api = api, run: Run = run_claude, collect: Collect = collec
         text = str(out.get("result") or "")
         result = {"ok": not out.get("is_error"), "cost_usd": out.get("total_cost_usd"),
                   "usage": out.get("usage"), "log": text[-20_000:]}
-        if out.get("is_error"):
-            result["error"] = ("limit: " if "limit" in text.lower() else "claude: ") + text[:300]
-        else:
-            problem = _push(job, api)
-            if problem:
-                result.update(ok=False, error=problem)
+        for attempt in range(REWRITES + 1):
+            if out.get("is_error"):
+                result.update(ok=False, error=("limit: " if "limit" in text.lower() else "claude: ")
+                              + text[:300])
+                break
+            try:
+                problem = _push(job, api)
+                if problem:
+                    result.update(ok=False, error=problem)
+                break
+            except CheckFailed as e:
+                if attempt == REWRITES:
+                    result.update(ok=False, error=f"проверка текста после {REWRITES} переписываний: {e}")
+                    break
+                logger.info("проверка текста: %s — переписываю", e)
+                out = json.loads(run(claude_cmd(), rewrite_prompt(job, e.reasons)))
+                text = str(out.get("result") or "")
+                result["cost_usd"] = (result.get("cost_usd") or 0) + (out.get("total_cost_usd") or 0)
+                result["log"] = text[-20_000:]
     except subprocess.TimeoutExpired:
         result["error"] = f"timeout claude ({CLAUDE_TIMEOUT_SEC} с)"
     except (json.JSONDecodeError, OSError) as e:

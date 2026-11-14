@@ -22,6 +22,7 @@ from backend.main import app
 from tests.conftest import register_sqlite_json_merge
 
 TOKEN = "test-runner-token"
+GOOD_BODY = "Здравствуйте! Спрашиваю, потому что вечером заявку оставить негде."
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 
@@ -207,7 +208,7 @@ def test_письма_только_в_карточку_текущей_задач
     other = _prospect(db_factory, ProspectStatus.CHOSEN, name="Чужая",
                       choice={"hooks": [1], "approach": "А"}, created_shift_min=5)
     _claim(client)
-    letters = {"variants": [{"approach": "А", "subject": "Тема", "body": "Текст письма"}],
+    letters = {"variants": [{"approach": "А", "subject": "Тема", "body": GOOD_BODY}],
                "recommended": "А", "kp_html": "<p>КП</p>"}
     assert client.put(f"/runner/prospects/{other}/letters", headers=AUTH, json=letters).status_code == 403
     r = client.put(f"/runner/prospects/{mine}/letters", headers=AUTH, json=letters)
@@ -226,7 +227,7 @@ def test_письмо_готово_сообщение_михаилу(client, db_
                     choice={"hooks": [1], "approach": "А"})
     job = _claim(client)
     client.put(f"/runner/prospects/{pid}/letters", headers=AUTH, json={
-        "variants": [{"approach": "А", "subject": "Тема", "body": "Текст письма"}],
+        "variants": [{"approach": "А", "subject": "Тема", "body": GOOD_BODY}],
         "recommended": "А", "kp_html": "<p>КП</p>"})
     r = client.post(f"/runner/jobs/{job['id']}/finish", headers=AUTH,
                     json={"ok": True, "cost_usd": 0.42, "usage": {"output_tokens": 900}})
@@ -276,3 +277,16 @@ def test_разборы_на_паузе_исполнитель_берёт_тол
     assert r.json()["job"] is None
     _prospect(db_factory, ProspectStatus.CHOSEN, name="Выбран", choice={"hooks": [1], "approach": "А"})
     assert client.post("/runner/jobs/claim?kinds=letters", headers=AUTH).json()["job"]["kind"] == "letters"
+
+
+def test_письмо_с_замечаниями_исполнителю_не_принимается(client, db_factory):
+    """Этап 1.5: проверка текста кодом — исполнитель получает причины и переписывает."""
+    pid = _prospect(db_factory, ProspectStatus.CHOSEN, choice={"hooks": [1], "approach": "А"})
+    _claim(client)
+    bad = {"variants": [{"approach": "А", "subject": "Тема", "body": "Вы видели, что у вас нет записи?!!"}],
+           "recommended": "А", "kp_html": "<p>КП</p>"}
+    r = client.put(f"/runner/prospects/{pid}/letters", headers=AUTH, json=bad)
+    assert r.status_code == 422
+    assert any("видели" in x for x in r.json()["detail"]["check"]["А"])
+    with db_factory() as s:
+        assert s.get(Prospect, pid).status == ProspectStatus.CHOSEN

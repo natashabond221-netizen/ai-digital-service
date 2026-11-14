@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import subprocess
 from pathlib import Path
@@ -186,3 +187,35 @@ def test_исполнитель_просит_только_разрешённые
     api = FakeApi(None)
     kr.run_once(api=api, run=_claude({}), collect=_collect)
     assert api.calls[0][1] == "/runner/jobs/claim?kinds=letters"
+
+
+class CheckingApi(FakeApi):
+    """Панель отклоняет письмо проверкой текста `rejects` раз подряд."""
+
+    def __init__(self, job, rejects):
+        super().__init__(job)
+        self.rejects = rejects
+
+    def __call__(self, method, path, payload=None):
+        if method == "PUT" and self.rejects:
+            self.rejects -= 1
+            self.calls.append((method, path, payload))
+            body = json.dumps({"detail": {"check": {"А": ["слово упрёка «видели»"]}}}).encode()
+            raise kr.urllib.error.HTTPError(path, 422, "Unprocessable", {}, io.BytesIO(body))
+        return super().__call__(method, path, payload)
+
+
+def test_замечания_проверки_модель_переписывает():
+    api, seen = CheckingApi(LETTERS_JOB, rejects=1), []
+    out = kr.run_once(api=api, run=_claude(OK, writes={"job": LETTERS_JOB, "data": LETTERS}, seen=seen),
+                      collect=_collect)
+    assert out == "done" and len(seen) == 2
+    assert "«видели»" in seen[1][1] and kr.out_path(LETTERS_JOB) in seen[1][1]
+    assert api.finished[0]["cost_usd"] == 0.62          # цена обоих прогонов
+
+
+def test_после_двух_переписываний_задача_падает_с_причинами():
+    api = CheckingApi(LETTERS_JOB, rejects=5)
+    out = kr.run_once(api=api, run=_claude(OK, writes={"job": LETTERS_JOB, "data": LETTERS}), collect=_collect)
+    assert out == "failed" and "видели" in api.finished[0]["error"]
+    assert sum(1 for m, p, _ in api.calls if m == "PUT") == 3

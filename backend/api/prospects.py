@@ -23,6 +23,7 @@ from backend.channels.email_smtp import get_smtp_channel
 from backend.core.settings import settings
 from backend.db.models import Prospect, ProspectEvent, ProspectStatus
 from backend.services import prospect_tracking
+from backend.services.letter_check import check_letters
 
 router = APIRouter(prefix="/leads/prospects", tags=["prospects"])
 
@@ -241,6 +242,10 @@ def put_letters(prospect_id: uuid.UUID, body: LettersIn, db: Session = Depends(g
     p.letters = body.model_dump(exclude={"messenger"})
     if body.messenger:
         p.letters["messenger"] = _messenger(p, body.messenger)
+    # Проверка текста кодом (этап 1.5): через панель не блокирует — замечания видны Михаилу.
+    found = check_letters(body.model_dump())
+    if found:
+        p.letters["check"] = found
     p.status = ProspectStatus.DRAFTED
     db.commit()
     db.refresh(p)

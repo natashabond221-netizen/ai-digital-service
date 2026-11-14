@@ -27,6 +27,7 @@ from backend.api.leads import get_db
 from backend.api.prospects import LettersIn, ProspectIn, ProspectOut, put_letters, upsert_prospect
 from backend.core.settings import settings
 from backend.db.models import AssistantJob, Prospect, ProspectStatus
+from backend.services.letter_check import check_letters
 from backend.services.notify import send_telegram_alert
 from backend.services.prospect_tracking import MSK
 
@@ -174,9 +175,14 @@ def runner_letters(prospect_id: uuid.UUID, body: LettersIn, db: Session = Depend
     """Письмо и КП от исполнителя — только в карточку текущей задачи «письмо».
 
     Raises:
-        HTTPException: 403 — карточка не из текущей задачи.
+        HTTPException: 403 — карточка не из текущей задачи; 422 — текст не прошёл
+            проверку (`detail.check`: причины по вариантам).
     """
     _running_job_for(db, prospect_id, "letters")
+    found = check_letters(body.model_dump())
+    if found:
+        # Исполнитель получает причины и переписывает (scripts/kp_runner.py, до 2 раз).
+        raise HTTPException(status_code=422, detail={"check": found})
     return put_letters(prospect_id, body, db)
 
 

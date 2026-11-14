@@ -143,3 +143,13 @@ def test_разбор_из_очереди_hunter(client, db_factory, monkeypatch
     item = client.post("/leads/prospects", json=ZM).json()
     assert item["status"] == "researched" and len(calls) == 1
     assert item["razbor"]["card"] == {"rating": 4.2} and item["razbor"]["hooks"][0]["n"] == 1
+
+
+def test_замечания_проверки_текста_видны_в_карточке(client, db_factory):
+    """Письмо через панель не блокируется — замечания сохраняются для Михаила."""
+    pid = client.post("/leads/prospects", json=ZM).json()["id"]
+    r = client.put(f"/leads/prospects/{pid}/letters", json={
+        "variants": [{"approach": "А", "subject": "Тема", "body": "Вы видели, что у вас нет записи?"}],
+        "recommended": "А", "kp_html": "<p>КП</p>"})
+    assert r.status_code == 200
+    assert any("видели" in x for x in r.json()["letters"]["check"]["А"])
