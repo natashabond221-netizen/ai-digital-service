@@ -1,0 +1,24 @@
+[Unit]
+Description=Исполнитель очереди разборов /b2b-kp (ассистент, этап 1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kp-runner
+Group=kp-runner
+WorkingDirectory=/srv/kp-runner/work
+# KP_RUNNER_TOKEN и PANEL_API_BASE; файл root:kp-runner 640.
+EnvironmentFile=/etc/kp-runner.env
+ExecStart=/usr/bin/python3 -I /srv/kp-runner/kp_runner.py
+Restart=always
+RestartSec=30
+# Вторая стена к правам файлов: чужие домашние папки (/home/vibe с .env и ssh-ключами)
+# исполнителю не видны вовсе, писать можно только в /srv/kp-runner.
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/kp-runner
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
