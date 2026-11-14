@@ -6,6 +6,8 @@
 
 Адрес и пароль панели — из окружения или из .env в корне проекта:
 PANEL_API_BASE (по умолчанию https://api.aidigitalservice.ru), PANEL_USER, PANEL_PASSWORD.
+Исполнитель очереди (пользователь kp-runner) пароля панели не знает: у него в окружении
+KP_RUNNER_TOKEN, и запись идёт через /runner — только в карточку его текущей задачи.
 Формат JSON — как POST /leads/prospects (docs/superpowers/specs/2026-10-30-prospects-inbox-design.md).
 """
 from __future__ import annotations
@@ -73,13 +75,18 @@ def push(path: str, env_file: Path = ENV_FILE, prospect_id: str | None = None) -
         prospect_id: id разбора — режим «письмо и КП».
     """
     cfg = panel_settings(env_file)
-    if not cfg.get("PANEL_USER") or not cfg.get("PANEL_PASSWORD"):
+    runner_token = os.environ.get("KP_RUNNER_TOKEN")
+    if not runner_token and (not cfg.get("PANEL_USER") or not cfg.get("PANEL_PASSWORD")):
         logger.error("нет PANEL_USER / PANEL_PASSWORD в .env — разбор не отправлен")
         return False
     with open(path, encoding="utf-8") as f:
         payload = json.load(f)
-    target = (f"/leads/prospects/{prospect_id}/letters", "PUT") if prospect_id else ("/leads/prospects", "POST")
-    req = build_request(payload, cfg["PANEL_API_BASE"], cfg["PANEL_USER"], cfg["PANEL_PASSWORD"], *target)
+    prefix = "/runner/prospects" if runner_token else "/leads/prospects"
+    target = (f"{prefix}/{prospect_id}/letters", "PUT") if prospect_id else (prefix, "POST")
+    req = build_request(payload, cfg["PANEL_API_BASE"], cfg.get("PANEL_USER", ""),
+                        cfg.get("PANEL_PASSWORD", ""), *target)
+    if runner_token:
+        req.add_header("Authorization", f"Bearer {runner_token}")
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             out = json.loads(resp.read())
