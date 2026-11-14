@@ -241,6 +241,13 @@ class Settings(BaseSettings):
     # локально фоновый цикл не нужен.
     assistant_report_enabled: bool = False
 
+    # Вход в панель app.aidigitalservice.ru страницей вместо basic auth (14.11: iPhone с VPN
+    # окно пароля не проходит). Cookie `aisdr_panel` = PANEL_COOKIE_SECRET — тот же секрет
+    # сверяет nginx (deploy/nginx/panel-login.sh). Пусто — /panel/login отвечает 503.
+    panel_login_user: str | None = None
+    panel_login_password: str | None = None
+    panel_cookie_secret: str | None = None
+
     # --- Sprint 4: email-канал и приём ответов ---
     # UniSender Go — провайдер исходящей массовой рассылки.
     # Base URL: у каждого аккаунта свой сервер (go1/go2/go3). У нас go2 —
