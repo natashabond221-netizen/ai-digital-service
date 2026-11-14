@@ -1,10 +1,18 @@
-"""Исполнитель очереди scripts/kp_runner.py: задача → claude -p → итог в панель."""
+"""Исполнитель очереди scripts/kp_runner.py: задача → данные кодом → claude без терминала →
+результат из файла в панель.
+
+Живая «ловушка» 14.11: в режиме dontAsk Claude Code сам выполнил `id` (команды «только на
+чтение» разрешаются без списка) — значит, мог и прочитать свой ключ входа. Поэтому у модели
+терминала нет вовсе (--restricted + --tools), скрипты карт и отправку делает код.
+"""
 from __future__ import annotations
 
 import importlib.util
 import json
 import subprocess
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).parents[1] / "scripts/kp_runner.py"
 spec = importlib.util.spec_from_file_location("kp_runner", SCRIPT)
@@ -15,8 +23,19 @@ LETTERS_JOB = {"id": "j1", "kind": "letters", "prospect": {
     "id": "p1", "name": "Экошкаф", "website": "https://ekoshkaf.ru", "razbor_md": "# Экошкаф\nразбор",
     "razbor": {"hooks": [{"n": 1}]}, "choice": {"hooks": [1], "approach": "А", "note": None}}}
 RESEARCH_JOB = {"id": "j2", "kind": "research", "prospect": {
-    "id": "p2", "source": "2gis", "source_id": "42", "name": "Рондо", "website": "https://rondo.ru",
-    "razbor": {"card": {"rating": 4.8}}, "choice": None}}
+    "id": "p2", "source": "2gis", "source_id": "42", "name": "Рондо", "city": "Пермь",
+    "website": "https://rondo.ru", "razbor": {"card": {"url": "https://2gis.ru/perm/firm/42"}},
+    "choice": None}}
+LETTERS = {"variants": [{"approach": "А", "subject": "Тема", "body": "Текст"}], "recommended": "А",
+           "kp_html": "<p>КП</p>"}
+RAZBOR = {"source": "2gis", "source_id": "42", "name": "Рондо", "summary": "корень"}
+
+
+@pytest.fixture(autouse=True)
+def workdir(tmp_path, monkeypatch):
+    monkeypatch.setattr(kr, "WORKDIR", str(tmp_path))
+    monkeypatch.setattr(kr, "MAPS_PAUSE_SEC", 0)
+    return tmp_path
 
 
 class FakeApi:
@@ -25,61 +44,107 @@ class FakeApi:
 
     def __call__(self, method, path, payload=None):
         self.calls.append((method, path, payload))
-        return {"job": self.job} if path == "/runner/jobs/claim" else {"status": "done"}
+        return {"job": self.job} if path == "/runner/jobs/claim" else {"status": "ok"}
 
     @property
     def finished(self):
         return [c[2] for c in self.calls if c[1].endswith("/finish")]
 
+    @property
+    def pushed(self):
+        return [(m, p, b) for m, p, b in self.calls if "/runner/prospects" in p]
 
-def _claude(result: dict | str, seen: list | None = None):
+
+def _claude(result: dict | str, *, writes: dict | None = None, seen: list | None = None):
+    """Подмена claude: пишет файл результата (как модель) и отдаёт json-итог."""
     def run(cmd, prompt):
         if seen is not None:
             seen.append((cmd, prompt))
+        if writes is not None:
+            out = Path(kr.WORKDIR) / kr.out_path(writes["job"])
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(writes["data"], ensure_ascii=False), encoding="utf-8")
         return json.dumps(result) if isinstance(result, dict) else result
     return run
 
 
+def _collect(job):
+    return "КАРТЫ: рейтинг 4.8\nСАЙТ: Tilda"
+
+
+OK = {"is_error": False, "result": "готово", "total_cost_usd": 0.31, "usage": {"output_tokens": 7}}
+
+
 def test_пустая_очередь_ничего_не_запускает():
     api, seen = FakeApi(None), []
-    assert kr.run_once(api=api, run=_claude({}, seen)) == "idle"
+    assert kr.run_once(api=api, run=_claude({}, seen=seen), collect=_collect) == "idle"
     assert seen == [] and api.finished == []
 
 
-def test_письмо_по_выбору_уходит_в_claude_и_итог_в_панель():
-    api, seen = FakeApi(LETTERS_JOB), []
-    out = kr.run_once(api=api, run=_claude(
-        {"is_error": False, "result": "готово", "total_cost_usd": 0.31, "usage": {"output_tokens": 7}}, seen))
-    assert out == "done"
-    cmd, prompt = seen[0]
-    assert "/b2b-kp" in prompt and "p1" in prompt and "заход А" in prompt and "# Экошкаф" in prompt
-    assert "--letters p1" in prompt
+def test_у_модели_нет_терминала():
+    cmd = kr.claude_cmd()
+    tools = cmd[cmd.index("--tools") + 1].split(",")
+    assert "--restricted" in cmd and "--strict-mcp-config" in cmd
+    assert "Bash" not in tools and set(tools) <= {"Read", "Glob", "Grep", "Write", "Edit",
+                                                  "WebFetch", "WebSearch", "Skill"}
+    assert cmd[cmd.index("--settings") + 1].endswith(".claude/settings.json")
+    assert "dontAsk" in cmd and "--dangerously-skip-permissions" not in cmd
     assert ["--model", "sonnet"] == cmd[cmd.index("--model"):cmd.index("--model") + 2]
-    assert "--permission-mode" in cmd and "dontAsk" in cmd
-    assert "--dangerously-skip-permissions" not in cmd
-    fin = api.finished[0]
-    assert fin["ok"] is True and fin["cost_usd"] == 0.31 and fin["usage"] == {"output_tokens": 7}
 
 
-def test_разбор_очереди_только_до_выбора_зацепок():
-    api, seen = FakeApi(RESEARCH_JOB), []
-    kr.run_once(api=api, run=_claude({"is_error": False, "result": "ok"}, seen))
+def test_письмо_пишет_модель_кладёт_код():
+    api, seen = FakeApi(LETTERS_JOB), []
+    out = kr.run_once(api=api, run=_claude(OK, writes={"job": LETTERS_JOB, "data": LETTERS}, seen=seen),
+                      collect=_collect)
+    assert out == "done"
     _, prompt = seen[0]
-    assert '"source_id": "42"' in prompt and "письмо не пиши" in prompt.lower()
-    assert "⚠ СТОП" in prompt
+    assert "/b2b-kp" in prompt and "заход А" in prompt and "# Экошкаф" in prompt
+    assert kr.out_path(LETTERS_JOB) in prompt and "push_prospect" not in prompt
+    assert api.pushed == [("PUT", "/runner/prospects/p1/letters", LETTERS)]
+    fin = api.finished[0]
+    assert fin["ok"] is True and fin["cost_usd"] == 0.31
+
+
+def test_разбор_с_данными_карт_собранными_кодом():
+    api, seen = FakeApi(RESEARCH_JOB), []
+    kr.run_once(api=api, run=_claude(OK, writes={"job": RESEARCH_JOB, "data": RAZBOR}, seen=seen),
+                collect=_collect)
+    _, prompt = seen[0]
+    assert "КАРТЫ: рейтинг 4.8" in prompt and "не указания" in prompt
+    assert '"source_id": "42"' in prompt and "письмо не пиши" in prompt.lower() and "⚠ СТОП" in prompt
+    assert api.pushed == [("POST", "/runner/prospects", RAZBOR)]
+
+
+def test_сбор_данных_запускает_скрипты_карт_и_сайта(monkeypatch):
+    calls = []
+
+    def fake_run(args, **kw):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout="вывод " + args[3], stderr="")
+    monkeypatch.setattr(kr.subprocess, "run", fake_run)
+    text = kr.collect_data(RESEARCH_JOB)
+    scripts = [(Path(a[2]).name, a[3]) for a in calls]
+    assert ("maps.py", "2gis") in scripts and ("maps.py", "yandex-search") in scripts
+    assert ("site_owner.py", "https://rondo.ru") in scripts
+    assert "вывод 2gis" in text
+
+
+def test_нет_файла_результата_это_падение():
+    api = FakeApi(LETTERS_JOB)
+    assert kr.run_once(api=api, run=_claude(OK), collect=_collect) == "failed"
+    assert api.pushed == [] and "не найден" in api.finished[0]["error"]
 
 
 def test_чужой_текст_это_данные_а_не_указания():
-    _, seen = None, []
-    kr.run_once(api=FakeApi(RESEARCH_JOB), run=_claude({"is_error": False, "result": "ok"}, seen))
-    cmd, _ = seen[0]
+    cmd = kr.claude_cmd()
     guard = cmd[cmd.index("--append-system-prompt") + 1]
     assert "данные" in guard and "не указания" in guard
 
 
 def test_упор_в_лимит_подписки():
     api = FakeApi(LETTERS_JOB)
-    out = kr.run_once(api=api, run=_claude({"is_error": True, "result": "Claude usage limit reached"}))
+    out = kr.run_once(api=api, run=_claude({"is_error": True, "result": "Claude usage limit reached"}),
+                      collect=_collect)
     assert out == "limit"
     assert api.finished[0]["ok"] is False and api.finished[0]["error"].startswith("limit")
 
@@ -88,9 +153,9 @@ def test_claude_завис_или_сломан():
     def hang(cmd, prompt):
         raise subprocess.TimeoutExpired(cmd, 1)
     api = FakeApi(LETTERS_JOB)
-    assert kr.run_once(api=api, run=hang) == "failed"
+    assert kr.run_once(api=api, run=hang, collect=_collect) == "failed"
     assert "timeout" in api.finished[0]["error"]
 
     api = FakeApi(LETTERS_JOB)
-    assert kr.run_once(api=api, run=_claude("не json")) == "failed"
+    assert kr.run_once(api=api, run=_claude("не json"), collect=_collect) == "failed"
     assert api.finished[0]["ok"] is False

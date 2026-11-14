@@ -9,10 +9,7 @@
       "Glob",
       "Grep",
       "Write(./docs/sales/clients/**)",
-      "Edit(./docs/sales/clients/**)",
-      "Bash(python3 -I .claude/skills/b2b-kp/scripts/push_prospect.py:*)",
-      "Bash(python3 -I .claude/skills/b2b-kp/scripts/maps.py:*)",
-      "Bash(python3 -I .claude/skills/b2b-kp/scripts/site_owner.py:*)"
+      "Edit(./docs/sales/clients/**)"
     ],
     "deny": [
       "Read(~/**)",
@@ -22,7 +19,8 @@
       "Read(//root/**)",
       "Agent",
       "Write(./.claude/**)",
-      "Edit(./.claude/**)"
+      "Edit(./.claude/**)",
+      "Bash"
     ]
   }
 }
