@@ -148,7 +148,12 @@ async def handle_update(update: dict) -> None:
     msg = update.get("message") or {}
     text = (msg.get("text") or "").strip()
     chat_id = (msg.get("chat") or {}).get("id")
-    if not chat_id or not text.startswith("/start"):
+    if chat_id and not text.startswith("/start"):
+        # Чат Михаила: ассистент отвечает (справка, отчёт). Клиентам — по-прежнему тишина.
+        from backend.services.assistant_bot import handle_admin_message
+        await handle_admin_message(msg)
+        return
+    if not chat_id:
         return
 
     payload = text[len("/start"):].strip()

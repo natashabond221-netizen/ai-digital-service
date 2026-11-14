@@ -55,13 +55,13 @@ def alerts(monkeypatch):
     import backend.services.prospect_telegram as pt
     sent: list[str] = []
 
-    async def _alert(text):
+    async def _alert(text, buttons=None):
         sent.append(text)
         return True
 
     async def _noop(pid):
         return None
-    monkeypatch.setattr(runner, "send_telegram_alert", _alert)
+    monkeypatch.setattr(runner, "notify_mikhail", _alert)
     monkeypatch.setattr(pt, "notify_new_prospect", _noop)
     return sent
 

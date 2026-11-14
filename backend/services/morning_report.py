@@ -105,7 +105,7 @@ async def report_loop(*, hour: int = 8) -> None:
         return
     logger.info("утренний отчёт: цикл в этом процессе")
     from backend.db.session import SessionLocal
-    from backend.services.notify import send_telegram_alert
+    from backend.services.assistant_bot import notify_mikhail
 
     while True:
         await asyncio.sleep(seconds_until(datetime.now(timezone.utc), hour=hour))
@@ -113,6 +113,6 @@ async def report_loop(*, hour: int = 8) -> None:
             yesterday = datetime.now(MSK).date() - timedelta(days=1)
             with SessionLocal() as db:
                 text = build_morning_report(db, yesterday)
-            await send_telegram_alert(text)
+            await notify_mikhail(text)
         except Exception as exc:  # noqa: BLE001 — отчёт не должен ронять цикл
             logger.warning("утренний отчёт не ушёл: {}", exc)
