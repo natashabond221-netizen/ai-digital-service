@@ -3,8 +3,6 @@
     "defaultMode": "dontAsk",
     "allow": [
       "Skill",
-      "WebFetch",
-      "WebSearch",
       "Read(./**)",
       "Glob",
       "Grep",

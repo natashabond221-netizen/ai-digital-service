@@ -126,7 +126,27 @@ def test_сбор_данных_запускает_скрипты_карт_и_с�
     scripts = [(Path(a[2]).name, a[3]) for a in calls]
     assert ("maps.py", "2gis") in scripts and ("maps.py", "yandex-search") in scripts
     assert ("site_owner.py", "https://rondo.ru") in scripts
+    assert ("site_text.py", "https://rondo.ru") in scripts
+    assert ("egrul.py", "Рондо") in scripts
     assert "вывод 2gis" in text
+
+
+def test_инн_с_сайта_ищется_в_реестре_точно(monkeypatch):
+    calls = []
+
+    def fake_run(args, **kw):
+        calls.append(args)
+        out = "ИНН на сайте: 5908022368" if args[2].endswith("site_text.py") else "ok"
+        return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
+    monkeypatch.setattr(kr.subprocess, "run", fake_run)
+    kr.collect_data(RESEARCH_JOB)
+    assert ["python3", "-I", calls[-1][2], "5908022368"] == calls[-1]
+
+
+def test_в_разборе_у_модели_нет_интернета():
+    cmd = kr.claude_cmd()
+    tools = cmd[cmd.index("--tools") + 1].split(",")
+    assert "WebFetch" not in tools and "WebSearch" not in tools
 
 
 def test_нет_файла_результата_это_падение():
