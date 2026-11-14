@@ -89,7 +89,7 @@ def test_ждать_до_восьми_по_москве(now_msk, expected_h):
 
 def test_отчёт_шлёт_только_один_процесс_из_четырёх(tmp_path):
     """У бэкенда 4 процесса uvicorn — без замка отчёт пришёл бы вчетверо."""
-    from backend.services.morning_report import acquire_single_lock
+    from backend.core.single_process import acquire_single_lock
     lock = tmp_path / "report.lock"
     first = acquire_single_lock(lock)
     assert first is not None

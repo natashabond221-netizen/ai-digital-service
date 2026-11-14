@@ -68,8 +68,14 @@ async def _start_telegram_polling() -> None:
 
     from backend.api.telegram import poll_updates
     from backend.core.settings import settings
+    from backend.core.single_process import lock_for
     if not settings.telegram_polling_enabled:
         return
+    # 4 процесса uvicorn: опрашивает только взявший замок, иначе getUpdates конфликтуют (409).
+    lock = lock_for("telegram_polling")
+    if lock is None:
+        return
+    app.state.tg_poll_lock = lock
     logger.info("telegram: запускаю long polling бота Студии")
     app.state.tg_poll_task = asyncio.create_task(poll_updates())
 
