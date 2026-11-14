@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import subprocess
 from pathlib import Path
@@ -126,7 +127,27 @@ def test_сбор_данных_запускает_скрипты_карт_и_с�
     scripts = [(Path(a[2]).name, a[3]) for a in calls]
     assert ("maps.py", "2gis") in scripts and ("maps.py", "yandex-search") in scripts
     assert ("site_owner.py", "https://rondo.ru") in scripts
+    assert ("site_text.py", "https://rondo.ru") in scripts
+    assert ("egrul.py", "Рондо") in scripts
     assert "вывод 2gis" in text
+
+
+def test_инн_с_сайта_ищется_в_реестре_точно(monkeypatch):
+    calls = []
+
+    def fake_run(args, **kw):
+        calls.append(args)
+        out = "ИНН на сайте: 5908022368" if args[2].endswith("site_text.py") else "ok"
+        return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
+    monkeypatch.setattr(kr.subprocess, "run", fake_run)
+    kr.collect_data(RESEARCH_JOB)
+    assert ["python3", "-I", calls[-1][2], "5908022368"] == calls[-1]
+
+
+def test_в_разборе_у_модели_нет_интернета():
+    cmd = kr.claude_cmd()
+    tools = cmd[cmd.index("--tools") + 1].split(",")
+    assert "WebFetch" not in tools and "WebSearch" not in tools
 
 
 def test_нет_файла_результата_это_падение():
@@ -166,3 +187,35 @@ def test_исполнитель_просит_только_разрешённые
     api = FakeApi(None)
     kr.run_once(api=api, run=_claude({}), collect=_collect)
     assert api.calls[0][1] == "/runner/jobs/claim?kinds=letters"
+
+
+class CheckingApi(FakeApi):
+    """Панель отклоняет письмо проверкой текста `rejects` раз подряд."""
+
+    def __init__(self, job, rejects):
+        super().__init__(job)
+        self.rejects = rejects
+
+    def __call__(self, method, path, payload=None):
+        if method == "PUT" and self.rejects:
+            self.rejects -= 1
+            self.calls.append((method, path, payload))
+            body = json.dumps({"detail": {"check": {"А": ["слово упрёка «видели»"]}}}).encode()
+            raise kr.urllib.error.HTTPError(path, 422, "Unprocessable", {}, io.BytesIO(body))
+        return super().__call__(method, path, payload)
+
+
+def test_замечания_проверки_модель_переписывает():
+    api, seen = CheckingApi(LETTERS_JOB, rejects=1), []
+    out = kr.run_once(api=api, run=_claude(OK, writes={"job": LETTERS_JOB, "data": LETTERS}, seen=seen),
+                      collect=_collect)
+    assert out == "done" and len(seen) == 2
+    assert "«видели»" in seen[1][1] and kr.out_path(LETTERS_JOB) in seen[1][1]
+    assert api.finished[0]["cost_usd"] == 0.62          # цена обоих прогонов
+
+
+def test_после_двух_переписываний_задача_падает_с_причинами():
+    api = CheckingApi(LETTERS_JOB, rejects=5)
+    out = kr.run_once(api=api, run=_claude(OK, writes={"job": LETTERS_JOB, "data": LETTERS}), collect=_collect)
+    assert out == "failed" and "видели" in api.finished[0]["error"]
+    assert sum(1 for m, p, _ in api.calls if m == "PUT") == 3

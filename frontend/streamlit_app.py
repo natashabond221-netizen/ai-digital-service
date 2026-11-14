@@ -1494,6 +1494,8 @@ def render_prospects() -> None:
                     code = v.get("approach")
                     mark = " · рекомендую" if code == letters.get("recommended") else ""
                     st.markdown(f"**Вариант {code}{mark}**")
+                    for reason in (letters.get("check") or {}).get(code, []):
+                        st.warning(f"Проверка текста: {reason}")
                     subj = st.text_input("Тема", v.get("subject", ""), key=f"ps_{it['id']}_{code}")
                     text = st.text_area("Текст — можно поправить перед отправкой", v.get("body", ""),
                                         height=260, key=f"pl_{it['id']}_{code}")
@@ -1512,10 +1514,13 @@ def render_prospects() -> None:
                             st.error(f"Не отправлено: {reasons.get(detail, detail)}")
                 msg = letters.get("messenger")
                 if msg and not sent:
+                    for reason in (letters.get("check") or {}).get("мессенджер", []):
+                        st.warning(f"Проверка текста сообщения: {reason}")
                     # Шлёт Михаил сам: автоотправка незнакомым — бан WhatsApp, бот Telegram первым не пишет.
                     st.markdown("### 💬 Мессенджер — отправьте со своего телефона")
                     st.code(msg["text_tracked"], language=None)
-                    st.caption("Ссылка в тексте — трекинговая: переход будет виден в строке статуса.")
+                    if "http" in msg["text_tracked"]:
+                        st.caption("Ссылка в тексте — трекинговая: переход будет виден в строке статуса.")
                     names = {"whatsapp": "WhatsApp", "telegram": "Telegram", "vk": "ВК"}
                     for ch, url in (msg.get("open") or {}).items():
                         c1, c2 = st.columns([1, 1])

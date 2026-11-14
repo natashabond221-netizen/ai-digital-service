@@ -1,0 +1,67 @@
+"""Проверка текста письма кодом (этап 1.5, п. 2): что не так — по причине на строку."""
+from __future__ import annotations
+
+from backend.services.letter_check import check_letters
+
+GOOD_BODY = (
+    "Алексей Борисович, здравствуйте!\n\n"
+    "Это письмо для руководителя «Рондо». Если решения принимаете не вы — перешлите, пожалуйста.\n\n"
+    "Меня зовут Михаил, компания AI Digital Service — помогаем принимать обращения без потерь.\n\n"
+    "Вы больше 20 лет на рынке, а 14 октября снизили сроки на раскрой. Вопрос: заявок стало больше?\n\n"
+    "Спрашиваю, потому что вечером заказ можно оставить только формой обратного звонка.\n\n"
+    "Как это выглядит у вас — можно попробовать самому: https://aidigitalservice.ru\n\n"
+    "С уважением, Михаил\nAI Digital Service\n8 (919) 499-70-07 · aidigitalservice.ru"
+)
+GOOD_MSG = ("Здравствуйте! Меня зовут Михаил, компания AI Digital Service.\n\n"
+            "Пишу Алексею Борисовичу или тому, кто у вас отвечает за заявки.\n\n"
+            "Подскажите, заказы на раскрой у вас сейчас больше от частных мастеров или от мебельных цехов? "
+            "Мы настраиваем помощника, который отвечает в мессенджерах за минуту и передаёт заявку менеджеру. "
+            "Если интересно — расскажу коротко, как это устроено у похожих компаний.\n\n"
+            "Если неактуально — просто скажите, больше не напишу.")
+
+
+def _letters(body=GOOD_BODY, subject="«Рондо»: вопрос про вечерние заявки", msg=GOOD_MSG):
+    return {"variants": [{"approach": "А", "subject": subject, "body": body}],
+            "messenger": {"text": msg}}
+
+
+def test_хорошее_письмо_и_сообщение_проходят():
+    assert check_letters(_letters()) == {}
+
+
+def test_длина():
+    out = check_letters(_letters(body=GOOD_BODY + "\nещё" * 400, msg="Здравствуйте! Короткое."))
+    assert any("длина" in r for r in out["А"])
+    assert any("длина" in r for r in out["мессенджер"])
+
+
+def test_слова_упрёка_и_проверки():
+    body = GOOD_BODY.replace("Вопрос: заявок стало больше?",
+                             "Вы видели, что у вас нет онлайн-записи? Как у вас сейчас клиенты записываются?")
+    reasons = check_letters(_letters(body=body))["А"]
+    assert any("«видели»" in r for r in reasons)
+    assert any("«у вас нет»" in r for r in reasons)
+    assert any("как у вас сейчас" in r for r in reasons)
+
+
+def test_ссылки_письмо_одна_мессенджер_ни_одной():
+    body = GOOD_BODY.replace("https://aidigitalservice.ru", "https://aidigitalservice.ru и https://demo.aidigitalservice.ru")
+    msg = GOOD_MSG.replace("как это устроено", "как это устроено: https://aidigitalservice.ru")
+    out = check_letters(_letters(body=body, msg=msg))
+    assert any("ссыл" in r for r in out["А"])
+    assert any("ссыл" in r for r in out["мессенджер"])
+
+
+def test_деньги_восклицания_потому_что_пропуски():
+    body = (GOOD_BODY.replace("Спрашиваю, потому что", "Пилот стоит 60 тыс. руб., а")
+            .replace("Вопрос: заявок стало больше?", "Вопрос: заявок стало больше?! Отлично!")
+            + "\n[телефон]")
+    reasons = " ".join(check_letters(_letters(body=body))["А"])
+    assert "сумма" in reasons and "восклицательн" in reasons and "потому что" in reasons and "[телефон]" in reasons
+
+
+def test_тема_и_реклама_в_начале():
+    body = GOOD_BODY.replace("Алексей Борисович, здравствуйте!", "Предлагаем скидку на помощника!")
+    out = check_letters(_letters(body=body, subject="Предлагаю автоматизацию — выгодно " + "x" * 80))
+    reasons = " ".join(out["А"])
+    assert "тема" in reasons and "реклам" in reasons

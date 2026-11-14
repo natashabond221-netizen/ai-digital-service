@@ -1,0 +1,103 @@
+"""Проверка текста первого письма и сообщения в мессенджер кодом (ассистент, этап 1.5, п. 2).
+
+Ловит слова, а не тон: тон по-прежнему читает Михаил перед «Отправить». Правила — наши
+(`.claude/skills/b2b-kp/references/writing.md`), по идее Outreach Agent (их проверка была под
+WhatsApp, длины и ссылки у нас свои):
+- письмо до 1 800 знаков с подписью; одна https-ссылка — на демо (решение 05.11);
+- мессенджер 250–650 знаков и БЕЗ ссылок — урок Telegram 10.11 (ограничение за холодные
+  сообщения со ссылкой);
+- без сумм денег, не больше одного «!», в письме есть «потому что», нет пропусков «[…]»;
+- в начале нет рекламы; нет слов упрёка и проверки — вопрос о недосмотре владелец читает
+  как наезд (урок пилота Outreach Agent, writing.md).
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+EMAIL_MAX = 1800
+MSG_MIN, MSG_MAX = 250, 650
+SUBJECT_MAX = 80
+REPROACH = ("видели", "смотрели", "замечали", "бывает, что", "у вас нет", "нет ни ", "не открылся",
+            "не открывается", "загрузк", "секунд", "забыли", "жалуют", "жалоб", "отзыв")
+REPROACH_RE = re.compile(r"как у вас (?:сейчас|клиент|гост)", re.I)
+AD_WORDS = ("предлагаю", "предлагаем", "мы делаем", "я делаю", "скидк", "акци", "выгодн")
+MONEY = re.compile(r"\d[\d\s]*(?:[.,]\d+)?\s?(?:тыс|млн|руб|₽|р\.)|\b\d+\s?к\b", re.I)
+URL = re.compile(r"https?://\S+", re.I)
+DOMAIN = re.compile(r"\b[\w-]+\.(?:ru|рф|com|net|org|io|me|su)\b", re.I)
+PLACEHOLDER = re.compile(r"\[[^\]\n]{1,80}\]")
+
+
+def _opening(text: str) -> str:
+    """Первые две непустые строки — то, что видно в уведомлении."""
+    return " ".join([ln for ln in text.splitlines() if ln.strip()][:2]).lower()
+
+
+def check_text(text: str, *, kind: str) -> list[str]:
+    """Причины, по которым текст надо переписать; пусто — проходит.
+
+    Args:
+        text: Текст письма или сообщения.
+        kind: "email" или "messenger".
+    """
+    low = text.lower()
+    out: list[str] = []
+    n = len(text)
+    if kind == "email" and n > EMAIL_MAX:
+        out.append(f"длина {n} знаков, письмо — до {EMAIL_MAX} с подписью")
+    if kind == "messenger" and not MSG_MIN <= n <= MSG_MAX:
+        out.append(f"длина {n} знаков, сообщение — от {MSG_MIN} до {MSG_MAX}")
+    links = URL.findall(text)
+    if kind == "email" and len(links) > 1:
+        out.append(f"ссылок {len(links)}: в письме только одна — на демо")
+    if kind == "messenger" and (links or DOMAIN.search(text)):
+        out.append("в первом сообщении мессенджера ссылка или адрес сайта — убрать (урок 10.11)")
+    if MONEY.search(text):
+        out.append(f"сумма денег: «{MONEY.search(text).group(0).strip()}» — цену не называть")
+    if text.count("!") > 1:
+        out.append(f"восклицательных знаков {text.count('!')}, допустим один")
+    if kind == "email" and "потому что" not in low:
+        out.append("нет «потому что» — связь вопроса с его деньгами")
+    for ph in PLACEHOLDER.findall(text):
+        out.append(f"пропуск {ph} — заполнить или убрать")
+    if any(w in _opening(text) for w in AD_WORDS):
+        out.append("начало читается как реклама — первым идёт обращение и вопрос о его деле")
+    for w in REPROACH:
+        if w in low:
+            out.append(f"слово упрёка или проверки «{w.strip()}» — переписать мысль: вопрос о его "
+                       "бизнесе, а не о его недосмотре")
+    if REPROACH_RE.search(text):
+        out.append(f"вопрос-проверка «{REPROACH_RE.search(text).group(0).lower()}…» — спросить прямо о его деле")
+    return out
+
+
+def check_subject(subject: str) -> list[str]:
+    """Тема: до 80 знаков, без рекламы, цен и ссылок."""
+    out = []
+    if not subject.strip() or len(subject) > SUBJECT_MAX:
+        out.append(f"тема {len(subject)} знаков, нужно от 1 до {SUBJECT_MAX}")
+    if any(w in subject.lower() for w in AD_WORDS) or MONEY.search(subject) or URL.search(subject):
+        out.append("тема читается как реклама или с ценой/ссылкой")
+    return out
+
+
+def check_letters(letters: dict[str, Any]) -> dict[str, list[str]]:
+    """Проверка всех вариантов письма и сообщения в мессенджер.
+
+    Args:
+        letters: {variants: [{approach, subject, body}], messenger: {text}}.
+
+    Returns:
+        {код варианта | "мессенджер": [причины]} — только с замечаниями; пусто — всё проходит.
+    """
+    found: dict[str, list[str]] = {}
+    for v in letters.get("variants") or []:
+        reasons = check_subject(v.get("subject") or "") + check_text(v.get("body") or "", kind="email")
+        if reasons:
+            found[str(v.get("approach") or "?")] = reasons
+    msg = (letters.get("messenger") or {}).get("text")
+    if msg:
+        reasons = check_text(msg, kind="messenger")
+        if reasons:
+            found["мессенджер"] = reasons
+    return found

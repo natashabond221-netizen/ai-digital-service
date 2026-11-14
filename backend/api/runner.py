@@ -27,7 +27,8 @@ from backend.api.leads import get_db
 from backend.api.prospects import LettersIn, ProspectIn, ProspectOut, put_letters, upsert_prospect
 from backend.core.settings import settings
 from backend.db.models import AssistantJob, Prospect, ProspectStatus
-from backend.services.notify import send_telegram_alert
+from backend.services.letter_check import check_letters
+from backend.services.assistant_bot import notify_mikhail
 from backend.services.prospect_tracking import MSK
 
 router = APIRouter(prefix="/runner", tags=["runner"])
@@ -174,9 +175,14 @@ def runner_letters(prospect_id: uuid.UUID, body: LettersIn, db: Session = Depend
     """Письмо и КП от исполнителя — только в карточку текущей задачи «письмо».
 
     Raises:
-        HTTPException: 403 — карточка не из текущей задачи.
+        HTTPException: 403 — карточка не из текущей задачи; 422 — текст не прошёл
+            проверку (`detail.check`: причины по вариантам).
     """
     _running_job_for(db, prospect_id, "letters")
+    found = check_letters(body.model_dump())
+    if found:
+        # Исполнитель получает причины и переписывает (scripts/kp_runner.py, до 2 раз).
+        raise HTTPException(status_code=422, detail={"check": found})
     return put_letters(prospect_id, body, db)
 
 
@@ -225,10 +231,10 @@ def finish(job_id: uuid.UUID, body: FinishIn, background: BackgroundTasks,
     db.commit()
     name = p.name if p else "?"
     if ok and job.kind == "letters":
-        background.add_task(send_telegram_alert,
+        background.add_task(notify_mikhail,
                             f"✍️ Письмо готово: {name}. Проверьте и отправьте в карточке: {PANEL_URL}")
     elif not ok and not (previous and previous.status == "failed" and previous.error == job.error):
-        background.add_task(send_telegram_alert,
+        background.add_task(notify_mikhail,
                             f"⚠️ Исполнитель не справился: {name} ({job.kind}) — {job.error}")
     logger.info("runner: задача {} {} — {}", job.id, job.status, job.error or "ок")
     return {"status": job.status}
