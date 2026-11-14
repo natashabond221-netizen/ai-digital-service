@@ -18,6 +18,7 @@ from backend.api.hunter import router as hunter_router
 from backend.api.inbound import router as inbound_router
 from backend.api.leads import router as leads_router
 from backend.api.prospects import router as prospects_router
+from backend.api.runner import router as runner_router
 from backend.api.tracking import router as tracking_router
 from backend.api.payments import router as payments_router
 from backend.api.redirects import router as redirects_router
@@ -73,6 +74,20 @@ async def _start_telegram_polling() -> None:
     app.state.tg_poll_task = asyncio.create_task(poll_updates())
 
 
+@app.on_event("startup")
+async def _start_morning_report() -> None:
+    """Утренний отчёт ассистента в 08:00 МСК (флаг ASSISTANT_REPORT_ENABLED, по умолчанию выкл).
+
+    Как и polling, включать только в одном процессе бэкенда — иначе отчёт придёт дважды.
+    """
+    import asyncio
+
+    from backend.core.settings import settings
+    from backend.services.morning_report import report_loop
+    if settings.assistant_report_enabled:
+        app.state.report_task = asyncio.create_task(report_loop())
+
+
 @app.on_event("shutdown")
 async def _stop_telegram_polling() -> None:
     """Гасит опрос при остановке, чтобы не висел лишний коннект."""
@@ -101,6 +116,7 @@ app.add_middleware(
 
 app.include_router(hunter_router)
 app.include_router(prospects_router)  # до leads_router: /leads/prospects раньше /leads/{inn}
+app.include_router(runner_router)  # исполнитель очереди: только Bearer KP_RUNNER_TOKEN
 app.include_router(leads_router)
 app.include_router(sow_router)
 app.include_router(webhooks_router)
