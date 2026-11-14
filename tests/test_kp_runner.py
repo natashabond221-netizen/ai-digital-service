@@ -44,7 +44,7 @@ class FakeApi:
 
     def __call__(self, method, path, payload=None):
         self.calls.append((method, path, payload))
-        return {"job": self.job} if path == "/runner/jobs/claim" else {"status": "ok"}
+        return {"job": self.job} if path.startswith("/runner/jobs/claim") else {"status": "ok"}
 
     @property
     def finished(self):
@@ -159,3 +159,10 @@ def test_claude_завис_или_сломан():
     api = FakeApi(LETTERS_JOB)
     assert kr.run_once(api=api, run=_claude("не json"), collect=_collect) == "failed"
     assert api.finished[0]["ok"] is False
+
+
+def test_исполнитель_просит_только_разрешённые_виды(monkeypatch):
+    monkeypatch.setattr(kr, "KINDS", "letters")
+    api = FakeApi(None)
+    kr.run_once(api=api, run=_claude({}), collect=_collect)
+    assert api.calls[0][1] == "/runner/jobs/claim?kinds=letters"

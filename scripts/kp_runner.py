@@ -15,7 +15,7 @@ claude запускается в `--restricted` с явным списком и�
 
 Окружение: PANEL_API_BASE (https://api.aidigitalservice.ru), KP_RUNNER_TOKEN,
 KP_WORKDIR (/srv/kp-runner/work), KP_POLL_SEC (120), KP_LIMIT_PAUSE_SEC (1800),
-KP_CLAUDE_TIMEOUT_SEC (2700). Только стандартная библиотека.
+KP_CLAUDE_TIMEOUT_SEC (2700), KP_KINDS (letters,research). Только стандартная библиотека.
 """
 from __future__ import annotations
 
@@ -38,6 +38,9 @@ WORKDIR = os.environ.get("KP_WORKDIR", "/srv/kp-runner/work")
 POLL_SEC = int(os.environ.get("KP_POLL_SEC", "120"))
 LIMIT_PAUSE_SEC = int(os.environ.get("KP_LIMIT_PAUSE_SEC", "1800"))
 CLAUDE_TIMEOUT_SEC = int(os.environ.get("KP_CLAUDE_TIMEOUT_SEC", "2700"))
+# Какие задачи брать: letters — письма по кнопкам Михаила, research — разборы очереди Hunter.
+# Пауза разборов (решение 14.11): KP_KINDS=letters в /etc/kp-runner.env.
+KINDS = os.environ.get("KP_KINDS", "letters,research")
 MAPS_PAUSE_SEC = 4          # между запросами к картам (maps.py: «не чаще раза в несколько секунд»)
 DATA_LIMIT = 12_000         # символов вывода одного скрипта в задаче
 TOOLS = "Read,Glob,Grep,Write,Edit,WebFetch,WebSearch,Skill"   # без Bash — см. докстринг
@@ -188,7 +191,7 @@ def run_once(*, api: Api = api, run: Run = run_claude, collect: Collect = collec
     Returns:
         idle — задач нет; done; failed; limit — кончился лимит подписки.
     """
-    job = api("POST", "/runner/jobs/claim").get("job")
+    job = api("POST", f"/runner/jobs/claim?kinds={KINDS}").get("job")
     if not job:
         return "idle"
     logger.info("задача %s: %s — %s", job["id"], job["kind"], job["prospect"]["name"])

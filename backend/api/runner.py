@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -79,17 +79,24 @@ def _expire_stale(db: Session, now: datetime) -> None:
     db.commit()
 
 
-def _pick(db: Session, now: datetime) -> tuple[str, Prospect] | None:
-    """Следующая работа: письмо по выбору, иначе разбор очереди в пределах лимита."""
+def _pick(db: Session, now: datetime, kinds: set[str]) -> tuple[str, Prospect] | None:
+    """Следующая работа: письмо по выбору, иначе разбор очереди в пределах лимита.
+
+    Args:
+        kinds: какие виды задач исполнитель сейчас берёт (letters, research).
+    """
     fails = {(pid, kind): n for pid, kind, n in db.execute(
         select(AssistantJob.prospect_id, AssistantJob.kind, func.count())
         .where(AssistantJob.status == "failed")
         .group_by(AssistantJob.prospect_id, AssistantJob.kind))}
 
-    for p in db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.CHOSEN)
-                        .order_by(Prospect.updated_at)).all():
-        if fails.get((p.id, "letters"), 0) < MAX_FAILS:
-            return "letters", p
+    if "letters" in kinds:
+        for p in db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.CHOSEN)
+                            .order_by(Prospect.updated_at)).all():
+            if fails.get((p.id, "letters"), 0) < MAX_FAILS:
+                return "letters", p
+    if "research" not in kinds:
+        return None
 
     day_start = now.astimezone(MSK).replace(hour=0, minute=0, second=0, microsecond=0)
     done_today = sum(1 for at in db.scalars(select(AssistantJob.started_at)
@@ -106,8 +113,12 @@ def _pick(db: Session, now: datetime) -> tuple[str, Prospect] | None:
 
 
 @router.post("/jobs/claim", dependencies=[Depends(require_runner)])
-def claim(db: Session = Depends(get_db)) -> dict[str, Any]:
+def claim(kinds: str = Query(default="letters,research"),
+          db: Session = Depends(get_db)) -> dict[str, Any]:
     """Отдаёт следующую задачу или `{"job": null}`; по одной за раз.
+
+    `kinds=letters` — разборы очереди на паузе (решение Михаила 14.11: в очереди старые
+    карточки, которые он не отбирал), письма по его кнопкам идут как обычно.
 
     Returns:
         `{"job": {...}}` — вид задачи и карточка целиком, или `{"job": None}`.
@@ -116,7 +127,7 @@ def claim(db: Session = Depends(get_db)) -> dict[str, Any]:
     _expire_stale(db, now)
     if db.scalars(select(AssistantJob).where(AssistantJob.status == "running")).first():
         return {"job": None}
-    picked = _pick(db, now)
+    picked = _pick(db, now, set(kinds.split(",")))
     if picked is None:
         return {"job": None}
     kind, p = picked
