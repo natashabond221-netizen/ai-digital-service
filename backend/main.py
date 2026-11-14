@@ -74,6 +74,20 @@ async def _start_telegram_polling() -> None:
     app.state.tg_poll_task = asyncio.create_task(poll_updates())
 
 
+@app.on_event("startup")
+async def _start_morning_report() -> None:
+    """Утренний отчёт ассистента в 08:00 МСК (флаг ASSISTANT_REPORT_ENABLED, по умолчанию выкл).
+
+    Как и polling, включать только в одном процессе бэкенда — иначе отчёт придёт дважды.
+    """
+    import asyncio
+
+    from backend.core.settings import settings
+    from backend.services.morning_report import report_loop
+    if settings.assistant_report_enabled:
+        app.state.report_task = asyncio.create_task(report_loop())
+
+
 @app.on_event("shutdown")
 async def _stop_telegram_polling() -> None:
     """Гасит опрос при остановке, чтобы не висел лишний коннект."""
