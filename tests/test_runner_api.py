@@ -267,3 +267,12 @@ def test_повторно_завершить_нельзя(client, db_factory):
     client.post(f"/runner/jobs/{job['id']}/finish", headers=AUTH, json={"ok": False, "error": "x"})
     r = client.post(f"/runner/jobs/{job['id']}/finish", headers=AUTH, json={"ok": False, "error": "x"})
     assert r.status_code == 409
+
+
+def test_разборы_на_паузе_исполнитель_берёт_только_письма(client, db_factory):
+    """Решение Михаила 14.11: разборы очереди — пауза, письма по кнопкам работают."""
+    _prospect(db_factory, ProspectStatus.QUEUED, name="Очередь")
+    r = client.post("/runner/jobs/claim?kinds=letters", headers=AUTH)
+    assert r.json()["job"] is None
+    _prospect(db_factory, ProspectStatus.CHOSEN, name="Выбран", choice={"hooks": [1], "approach": "А"})
+    assert client.post("/runner/jobs/claim?kinds=letters", headers=AUTH).json()["job"]["kind"] == "letters"
