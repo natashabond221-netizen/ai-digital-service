@@ -85,3 +85,14 @@ def test_пустой_день_тоже_отчёт(db):
 ])
 def test_ждать_до_восьми_по_москве(now_msk, expected_h):
     assert seconds_until(now_msk.astimezone(timezone.utc), hour=8) == expected_h * 3600
+
+
+def test_отчёт_шлёт_только_один_процесс_из_четырёх(tmp_path):
+    """У бэкенда 4 процесса uvicorn — без замка отчёт пришёл бы вчетверо."""
+    from backend.services.morning_report import acquire_single_lock
+    lock = tmp_path / "report.lock"
+    first = acquire_single_lock(lock)
+    assert first is not None
+    assert acquire_single_lock(lock) is None      # остальные процессы — без цикла
+    first.close()                                 # процесс умер — замок свободен
+    assert acquire_single_lock(lock) is not None

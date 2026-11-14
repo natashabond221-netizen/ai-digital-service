@@ -7,7 +7,10 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
+from typing import IO
 
 from loguru import logger
 from sqlalchemy import func, select
@@ -17,6 +20,7 @@ from backend.db.models import AssistantJob, Prospect, ProspectEvent, ProspectSta
 from backend.services.prospect_tracking import MSK
 
 PANEL_URL = "https://app.aidigitalservice.ru/"
+LOCK_FILE = Path("/tmp/assistant_morning_report.lock")
 
 
 def _utc(at: datetime) -> datetime:
@@ -94,8 +98,32 @@ def seconds_until(now: datetime, *, hour: int) -> float:
     return (target - local).total_seconds()
 
 
+def acquire_single_lock(path: Path) -> IO | None:
+    """Замок «отчёт шлёт один процесс»: у бэкенда 4 процесса uvicorn в одном контейнере.
+
+    Замок держится, пока открыт файл (до конца процесса); умер процесс — замок свободен.
+
+    Returns:
+        Открытый файл замка или None, если его уже держит другой процесс.
+    """
+    f = open(path, "a")  # noqa: SIM115 — держим открытым всю жизнь процесса
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
 async def report_loop(*, hour: int = 8) -> None:
-    """Каждый день в `hour`:00 МСК шлёт отчёт за вчера. Сбой одного дня цикл не роняет."""
+    """Каждый день в `hour`:00 МСК шлёт отчёт за вчера. Сбой одного дня цикл не роняет.
+
+    Цикл живёт только в процессе, взявшем замок; остальные выходят сразу.
+    """
+    lock = acquire_single_lock(LOCK_FILE)
+    if lock is None:
+        return
+    logger.info("утренний отчёт: цикл в этом процессе")
     from backend.db.session import SessionLocal
     from backend.services.notify import send_telegram_alert
 
