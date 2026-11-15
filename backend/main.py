@@ -19,6 +19,7 @@ from backend.api.inbound import router as inbound_router
 from backend.api.leads import router as leads_router
 from backend.api.prospects import router as prospects_router
 from backend.api.runner import router as runner_router
+from backend.api.panel_login import router as panel_login_router
 from backend.api.tracking import router as tracking_router
 from backend.api.payments import router as payments_router
 from backend.api.redirects import router as redirects_router
@@ -123,6 +124,7 @@ app.add_middleware(
 app.include_router(hunter_router)
 app.include_router(prospects_router)  # до leads_router: /leads/prospects раньше /leads/{inn}
 app.include_router(runner_router)  # исполнитель очереди: только Bearer KP_RUNNER_TOKEN
+app.include_router(panel_login_router)  # вход в панель app.* страницей (nginx пускает по cookie)
 app.include_router(leads_router)
 app.include_router(sow_router)
 app.include_router(webhooks_router)
