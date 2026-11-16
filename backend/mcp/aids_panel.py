@@ -51,10 +51,36 @@ async def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     return json.loads(text) if text else {}
 
 
+def maps_summary(stats: dict[str, Any], status: str) -> str:
+    """Итог прогона Hunter одним сообщением Михаилу (Hunter сам об окончании не сообщает)."""
+    if status != "done":
+        return "Поиск по картам упал — подробности в панели, вкладка Hunter."
+    errors = "\n".join(stats.get("errors") or [])
+    return (f"Поиск по картам закончен: найдено {stats.get('found', 0)}, в очередь с сайтом "
+            f"{stats.get('queued_site', 0)}, только телефон {stats.get('queued_phone', 0)}, "
+            f"уже были {stats.get('duplicates', 0)}; потрачено ${stats.get('apify_charged_usd', 0):.2f}.\n"
+            "Скажите «разбери 3» или отметьте карточки в панели." + (f"\n{errors}" if errors else ""))
+
+
+def _run_and_report(**kwargs: Any) -> None:
+    """Прогон Hunter, затем итог Михаилу в Telegram."""
+    import asyncio
+
+    from backend.agents.hunter.maps_runner import run_maps_job
+    from backend.services.assistant_bot import notify_mikhail
+    run_maps_job(**kwargs)
+    with session_module.SessionLocal() as db:
+        job = db.get(HunterJob, kwargs["job_id"])
+        text = maps_summary(job.stats or {}, job.status) if job else "Поиск по картам: задача пропала."
+    try:
+        asyncio.run(notify_mikhail(text))
+    except Exception as exc:  # noqa: BLE001 — Telegram недоступен: итог всё равно в панели
+        logger.warning("aids-panel: итог поиска не отправлен: {}", exc)
+
+
 def _start_maps(**kwargs: Any) -> None:
     """Запускает прогон Hunter в отдельном потоке (внутри у него свой asyncio.run)."""
-    from backend.agents.hunter.maps_runner import run_maps_job
-    threading.Thread(target=run_maps_job, kwargs=kwargs, daemon=True, name="assistant-maps").start()
+    threading.Thread(target=_run_and_report, kwargs=kwargs, daemon=True, name="assistant-maps").start()
 
 
 @server.tool()

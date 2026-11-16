@@ -1,0 +1,140 @@
+"""Граф ассистента, этап 2: понять → план → утверждение → выполнить → ответ.
+
+Спека 2026-11-13 §3. Модель только раскладывает фразу в JSON; план, цену и нужно ли
+подтверждение считает код. Платный поиск — только после «утверждаю».
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from backend.agents.assistant import graph
+from backend.core.settings import settings
+from backend.db.models import AssistantStep, AssistantTask, Base, Prospect, ProspectStatus
+from backend.mcp import aids_panel
+from tests.conftest import register_sqlite_json_merge
+
+
+class FakeRouter:
+    def __init__(self, answer):
+        self.answer, self.prompts = answer, []
+
+    async def acomplete(self, prompt, **kw):
+        self.prompts.append(prompt)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer if isinstance(self.answer, str) else json.dumps(self.answer, ensure_ascii=False)
+
+
+@pytest.fixture()
+def factory(monkeypatch):
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    register_sqlite_json_merge(engine)
+    Base.metadata.create_all(engine)
+    f = sessionmaker(bind=engine, autoflush=False)
+    import backend.db.session as session_module
+    monkeypatch.setattr(session_module, "SessionLocal", f)
+    monkeypatch.setattr(settings, "apify_token", "t")
+    return f
+
+
+@pytest.fixture()
+def started(monkeypatch):
+    calls: list[dict] = []
+    monkeypatch.setattr(aids_panel, "_start_maps", lambda **k: calls.append(k))
+    return calls
+
+
+FIND = {"intent": "find_companies", "reasoning": "поиск на картах",
+        "params": {"niche": "мебель на заказ", "cities": ["Казань"], "count": 10, "only_site": True}}
+
+
+def run(text, answer):
+    return asyncio.run(graph.handle_text(text, router=FakeRouter(answer)))
+
+
+def _task(f, tid):
+    with f() as s:
+        t = s.get(AssistantTask, uuid.UUID(tid))
+        steps = [x.node for x in s.scalars(select(AssistantStep).where(AssistantStep.task_id == t.id)
+                                           .order_by(AssistantStep.n))]
+        return t, steps
+
+
+def test_поиск_ждёт_утверждения_и_ничего_не_тратит(factory, started):
+    out = run("найди 10 мебельных в Казани с сайтом", FIND)
+    t, steps = _task(factory, out["task_id"])
+    assert out["approval"] and t.status == "waiting_approval" and started == []
+    assert out["reply"].startswith("Понял: найти «мебель на заказ»") and "Казань" in out["reply"] and "$" in out["reply"]
+    assert steps == ["understand", "plan", "gate"]
+    assert t.plan[0]["tool"] == "maps_search" and t.plan[0]["args"]["per_city"] == 10
+
+
+def test_утверждаю_запускает_поиск_один_раз(factory, started):
+    tid = run("найди", FIND)["task_id"]
+    out = asyncio.run(graph.approve(tid))
+    assert "Запустил поиск" in out["reply"] and len(started) == 1
+    t, steps = _task(factory, tid)
+    assert t.status == "done" and steps[-2:] == ["execute", "report_out"]
+    again = asyncio.run(graph.approve(tid))
+    assert "уже" in again["reply"] and len(started) == 1
+
+
+def test_устаревший_план_не_утверждается(factory, started):
+    tid = run("найди", FIND)["task_id"]
+    with factory() as s:
+        s.get(AssistantTask, uuid.UUID(tid)).created_at = datetime.now(timezone.utc) - timedelta(minutes=31)
+        s.commit()
+    assert "устарел" in asyncio.run(graph.approve(tid))["reply"] and started == []
+
+
+def test_отмена(factory, started):
+    tid = run("найди", FIND)["task_id"]
+    assert "Отменил" in graph.cancel(tid)
+    assert "уже" in asyncio.run(graph.approve(tid))["reply"] and started == []
+
+
+def test_отчёт_без_утверждения(factory):
+    out = run("что за неделю", {"intent": "report", "params": {"days": 7}})
+    t, steps = _task(factory, out["task_id"])
+    assert not out["approval"] and t.status == "done" and "7 дн" in out["reply"]
+    assert steps == ["understand", "plan", "gate", "execute", "report_out"]
+
+
+def test_разбери_отмечает_очередь(factory):
+    with factory() as s:
+        s.add(Prospect(source="2gis", source_id="1", name="Рондо", city="Казань",
+                       status=ProspectStatus.QUEUED, website="https://r.ru", razbor={}))
+        s.commit()
+    out = run("разбери 3 из Казани", {"intent": "research", "params": {"count": 3, "city": "Казань"}})
+    assert "Рондо" in out["reply"] and not out["approval"]
+
+
+def test_непонятное_один_вопрос(factory):
+    out = run("ну это", {"intent": "unknown", "question": "Что сделать: найти компании или отчёт?"})
+    t, _ = _task(factory, out["task_id"])
+    assert t.status == "clarifying" and out["reply"].endswith("найти компании или отчёт?")
+
+
+def test_поиск_без_города_код_переспрашивает(factory, started):
+    out = run("найди мебельных", {"intent": "find_companies", "params": {"niche": "мебель"}})
+    assert "город" in out["reply"].lower() and not out["approval"] and started == []
+
+
+@pytest.mark.parametrize("answer", ["не json", RuntimeError("модели недоступны")])
+def test_сбой_модели_не_роняет(factory, answer):
+    out = run("найди", answer)
+    t, steps = _task(factory, out["task_id"])
+    assert t.status == "failed" and "не понял" in out["reply"].lower() and steps == ["understand"]
+
+
+def test_вопрос_модели_к_понятной_команде_не_переспрашивает(factory, started):
+    out = run("найди", {**FIND, "question": "Точно Казань?"})
+    assert out["approval"] and started == []

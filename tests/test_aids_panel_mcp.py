@@ -139,3 +139,11 @@ def test_список_разборов(factory):
     _p(factory, "Очередь")
     r = call("prospects_list", {"status": "drafted"})
     assert [x["name"] for x in r["items"]] == ["Рондо"]
+
+
+def test_итог_поиска_михаилу():
+    text = aids_panel.maps_summary({"found": 12, "queued_site": 8, "queued_phone": 3, "duplicates": 1,
+                                    "apify_charged_usd": 0.31, "errors": ["Пермь (2gis): дневной бюджет Apify"]},
+                                   "done")
+    assert "найдено 12" in text and "с сайтом 8" in text and "$0.31" in text and "дневной бюджет" in text
+    assert "упал" in aids_panel.maps_summary({}, "failed")
