@@ -105,6 +105,9 @@ def _pick(db: Session, now: datetime, kinds: set[str]) -> tuple[str, Prospect | 
     if "letters" in kinds:
         for p in db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.CHOSEN)
                             .order_by(Prospect.updated_at)).all():
+            # 16.11 «644 Авто»: выбор повторили после отправки — писать нечего (сервер ответил бы 409).
+            if (p.letters or {}).get("sent"):
+                continue
             if fails.get((p.id, "letters"), 0) < MAX_FAILS:
                 return "letters", p
     # Дожим (этап 3) и анализ ниш (16.11) — задачи уже стоят в очереди.
