@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": [
+      "WebSearch",
+      "WebFetch",
+      "Read(./.claude/skills/b2b-kp/references/**)",
+      "Write(./docs/sales/clients/_out/**)"
+    ],
+    "deny": [
+      "Read(./docs/**)",
+      "Read(./.claude/settings*)",
+      "Read(~/**)",
+      "Read(//proc/**)",
+      "Read(//etc/**)",
+      "Read(//home/**)",
+      "Read(//root/**)",
+      "Read(//srv/**)",
+      "Agent",
+      "Bash",
+      "Skill",
+      "Edit",
+      "Write(./.claude/**)"
+    ]
+  }
+}

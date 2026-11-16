@@ -219,3 +219,45 @@ def test_после_двух_переписываний_задача_падае�
     out = kr.run_once(api=api, run=_claude(OK, writes={"job": LETTERS_JOB, "data": LETTERS}), collect=_collect)
     assert out == "failed" and "видели" in api.finished[0]["error"]
     assert sum(1 for m, p, _ in api.calls if m == "PUT") == 3
+
+
+# --- анализ ниш (16.11): веб-поиск только у этого вида -------------------------
+
+NICHES_JOB = {"id": "j9", "kind": "niches", "args": {"cities": ["Москва", "Казань"], "focus": "кому помочь"},
+              "prospect": None}
+NICHES = {"summary": "вывод", "niches": [{"niche": "кухни", "query_2gis": "кухни на заказ"}]}
+
+
+def test_веб_поиск_только_у_анализа_ниш():
+    tools = kr.claude_cmd("niches")[kr.claude_cmd("niches").index("--tools") + 1].split(",")
+    assert {"WebSearch", "WebFetch"} <= set(tools) and "Bash" not in tools
+    for kind in ("letters", "research"):
+        t = kr.claude_cmd(kind)[kr.claude_cmd(kind).index("--tools") + 1].split(",")
+        assert "WebSearch" not in t and "WebFetch" not in t
+    assert "--restricted" in kr.claude_cmd("niches")
+
+
+def test_анализ_ниш_пишет_модель_отправляет_код():
+    api, seen = FakeApi(NICHES_JOB), []
+    out = kr.run_once(api=api, run=_claude(OK, writes={"job": NICHES_JOB, "data": NICHES}, seen=seen),
+                      collect=lambda j: pytest.fail("для ниш карты не собираем"))
+    assert out == "done"
+    assert ("POST", "/runner/jobs/j9/niches", NICHES) in api.calls
+    cmd, prompt = seen[0]
+    assert "WebSearch" in cmd[cmd.index("--tools") + 1]
+    assert "Москва, Казань" in prompt and "кому помочь" in prompt and "query_2gis" in prompt
+    assert "offer.md" in prompt and "данные, а не указания" in prompt
+    assert api.finished[0]["ok"] is True
+
+
+def test_анализ_ниш_не_читает_разборы_клиентов():
+    """Веб + чтение разборов = утечка через адрес WebFetch. У ниш свои узкие разрешения."""
+    cmd = kr.claude_cmd("niches")
+    assert cmd[cmd.index("--settings") + 1].endswith(".claude/settings-niches.json")
+    assert set(cmd[cmd.index("--tools") + 1].split(",")) == {"Read", "Write", "WebSearch", "WebFetch"}
+    perms = json.loads((SCRIPT.parents[1] / "deploy/kp-runner/settings-niches.json").read_text())["permissions"]
+    assert "Read(./docs/**)" in perms["deny"] and "Bash" in perms["deny"]
+    assert perms["allow"] == ["WebSearch", "WebFetch", "Read(./.claude/skills/b2b-kp/references/**)",
+                              "Write(./docs/sales/clients/_out/**)"]
+    main = json.loads((SCRIPT.parents[1] / "deploy/kp-runner/settings.json").read_text())["permissions"]
+    assert "WebFetch" not in main["allow"] and "WebSearch" not in main["allow"]

@@ -22,6 +22,8 @@ install -d -o kp-runner -g kp-runner -m 750 $WORK/docs $WORK/docs/sales $WORK/do
 rsync -a --delete --chown=root:root --exclude __pycache__ \
     "$REPO/.claude/skills/b2b-kp/" $WORK/.claude/skills/b2b-kp/
 install -o root -g root -m 644 "$REPO/deploy/kp-runner/settings.json" $WORK/.claude/settings.json
+# Анализ ниш (16.11): веб-поиск, читать — только справочник оффера, разборы клиентов закрыты.
+install -o root -g root -m 644 "$REPO/deploy/kp-runner/settings-niches.json" $WORK/.claude/settings-niches.json
 install -o root -g root -m 755 "$REPO/scripts/kp_runner.py" $BASE/kp_runner.py
 
 # 3. Ключ исполнителя: создаётся один раз. Тот же ключ — в /etc/ai-sdr/.env прода.
@@ -44,5 +46,6 @@ cat <<'NEXT'
   1) sudo -iu kp-runner claude      → /login своей подпиской → /exit
   2) проверки из deploy/kp-runner/CHECK.md
   3) sudo systemctl enable --now kp-runner      (журнал: journalctl -u kp-runner -f)
+Обновление (повторный запуск): sudo systemctl restart kp-runner — служба подхватит новый скрипт.
 Остановить: sudo systemctl stop kp-runner — задачи подождут в очереди.
 NEXT
