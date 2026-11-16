@@ -185,3 +185,40 @@ def prospects_list(status: str | None = None, limit: int = 20) -> dict[str, list
         items = [{"id": str(p.id), "name": p.name, "city": p.city, "status": p.status.value,
                   "website": p.website} for p in db.scalars(q)]
     return {"items": items}
+
+
+@server.tool()
+def niche_research(cities: list[str], focus: str | None = None) -> dict[str, str]:
+    """Анализ ниш (спрос, кому можем помочь) — задача исполнителю по подписке, 10–20 минут.
+
+    Исполнитель ищет в открытых источниках (веб-поиск только у этого вида задач), итог
+    придёт Михаилу списком с кнопками «🔎 ниша». Одна такая задача за раз.
+    """
+    with session_module.SessionLocal() as db:
+        busy = db.scalars(select(AssistantJob).where(AssistantJob.kind == "niches",
+                                                     AssistantJob.status.in_(("queued", "running")))).first()
+        if busy is not None:
+            raise ValueError("анализ ниш уже идёт — пришлю, когда закончится")
+        job = AssistantJob(kind="niches", status="queued",
+                           args={"cities": [c.strip() for c in cities if c.strip()][:5],
+                                 "focus": (focus or "").strip()[:300] or None})
+        db.add(job)
+        db.commit()
+        return {"job_id": str(job.id)}
+
+
+@server.tool()
+def data_snapshot() -> dict[str, Any]:
+    """Свежий срез для ответа на вопрос: очередь, воронка за 7 дней, ждущие выбора, готовые
+    письма, последний анализ ниш. Только чтение."""
+    with session_module.SessionLocal() as db:
+        waiting = [{"name": p.name, "city": p.city, "summary": (p.summary or "")[:200]}
+                   for p in db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.RESEARCHED)
+                                       .order_by(Prospect.updated_at.desc()).limit(10))]
+        drafted = [p.name for p in db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.DRAFTED)
+                                              .order_by(Prospect.updated_at.desc()).limit(10))]
+        last = db.scalars(select(AssistantJob).where(AssistantJob.kind == "niches", AssistantJob.status == "done")
+                          .order_by(AssistantJob.started_at.desc())).first()
+        last_niches = {"args": last.args, "result": last.result} if last else None
+    return {"queue": queue_status(), "funnel": funnel_report(7), "waiting_choice": waiting,
+            "drafted": drafted, "last_niches": last_niches}
