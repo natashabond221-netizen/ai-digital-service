@@ -151,5 +151,7 @@ async def notify_prospect_reply(email: str | None, text: str) -> bool:
         db.commit()
         record(db, p.id, "replied")
         name = p.name
-    await send_telegram_alert(f"📩 Ответ от заказчика: {name} ({email})\n\n{text[:3000]}\n\nКарточка: {PANEL_URL}")
+    # 16.11: ботом Студии в чат Михаила, как всё остальное ассистента (было — бот алертов).
+    from backend.services.assistant_bot import notify_mikhail
+    await notify_mikhail(f"📩 Ответ от заказчика: {name} ({email})\n\n{text[:3000]}\n\nКарточка: {PANEL_URL}")
     return True

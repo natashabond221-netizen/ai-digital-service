@@ -101,10 +101,17 @@ def test_чужие_кнопки_не_наши(env):
     assert asyncio.run(pt.handle_callback({"id": "c", "from": {"id": 111}, "data": "clip:1"})) is False
 
 
-def test_ответ_заказчика_приходит_в_telegram(env):
+def test_ответ_заказчика_приходит_в_telegram(env, monkeypatch):
+    """16.11: ботом Студии в чат Михаила (как всё ассистента), а не ботом алертов."""
+    import backend.services.assistant_bot as bot
+    got = []
+
+    async def _notify(text, buttons=None):
+        got.append(text)
+    monkeypatch.setattr(bot, "notify_mikhail", _notify)
     assert asyncio.run(pt.notify_prospect_reply("mr.mebel@MAIL.ru", "Да, интересно, звоните")) is True
     assert _status(env)[0] == ProspectStatus.REPLIED
-    assert "Золотой мебельщик" in env["alerts"][0] and "Да, интересно" in env["alerts"][0]
+    assert "Золотой мебельщик" in got[0] and "Да, интересно" in got[0] and not env["alerts"]
     assert asyncio.run(pt.notify_prospect_reply("other@mail.ru", "x")) is False
 
 
