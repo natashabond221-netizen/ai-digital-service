@@ -813,6 +813,33 @@ class AssistantStep(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class ExchangeOrder(Base):
+    """Заказ с биржи (FL.ru, Kwork), подошедший под наши фильтры — этап 3 ассистента.
+
+    Перенос `~/fl-watch` (16.11): заказы приходят Михаилу ботом Студии с оценкой Haiku
+    «брать / пропустить»; черновик отклика — по его кнопке. На биржу ничего не отправляется.
+    """
+
+    __tablename__ = "exchange_orders"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)   # номер FL или «kw<номер>»
+    platform: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    link: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    category: Mapped[str | None] = mapped_column(String(200))
+    label: Mapped[str | None] = mapped_column(String(32))     # Вакансия / Конкурс / Kwork
+    budget: Mapped[str | None] = mapped_column(String(80))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    notified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    verdict: Mapped[str | None] = mapped_column(String(8))   # take | skip
+    verdict_reason: Mapped[str | None] = mapped_column(Text)
+    draft: Mapped[str | None] = mapped_column(Text)
+    hints: Mapped[str | None] = mapped_column(Text)
+    draft_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class ChatSession(Base):
     """Сессия диалога с AI-Консультантом."""
 

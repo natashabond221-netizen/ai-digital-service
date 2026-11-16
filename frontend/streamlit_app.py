@@ -1434,6 +1434,35 @@ st.title("AI Digital Service — Inbox")
 
 render_health_warning()
 
+FOLLOWUP_REASONS = {"opened": "открыл письмо и молчит", "silent": "не открыл письмо"}
+
+
+def _render_followup(it: dict, fu: dict) -> None:
+    """Дожим (этап 3): черновик второго письма — правка и отправка кнопкой Михаила."""
+    if fu.get("sent"):
+        st.success(f"✉️ Дожим отправлен {fu['sent']['at'][:16].replace('T', ' ')} UTC · «{fu['sent']['subject']}»")
+        return
+    if not fu:
+        return
+    why = FOLLOWUP_REASONS.get(fu.get("reason"), "")
+    if not fu.get("draft"):
+        st.info(f"Дожим: {why} — исполнитель пишет второе письмо, придёт в Telegram.")
+        return
+    st.markdown(f"---\n### ✉️ Дожим — {why}. Уйдёт ответом в ту же ветку.")
+    subj = st.text_input("Тема (уйдёт как «Re: первая тема»)", fu["draft"]["subject"], key=f"fs_{it['id']}")
+    text = st.text_area("Текст — можно поправить", fu["draft"]["body"], height=220, key=f"fb_{it['id']}")
+    ok = st.checkbox(f"Проверил текст, отправить на {it['email']}", key=f"fok_{it['id']}")
+    if st.button("📨 Отправить дожим", key=f"fsend_{it['id']}", disabled=not ok):
+        try:
+            _api_post(f"/leads/prospects/{it['id']}/send-followup", {"subject": subj, "body": text}, timeout=60.0)
+            st.success("Дожим отправлен. Ответ заказчика придёт в Telegram.")
+        except httpx.HTTPStatusError as exc:
+            detail = exc.response.json().get("detail", exc.response.text)
+            reasons = {"followup_already_sent": "дожим уже отправлен", "no_followup_draft": "нет черновика",
+                       "no_first_email": "первое письмо ушло не почтой"}
+            st.error(f"Не отправлено: {reasons.get(detail, detail)}")
+
+
 def render_prospects() -> None:
     """Разборы заказчиков от скилла /b2b-kp: резюме, зацепки, выбор захода."""
     st.subheader("Разборы заказчиков")
@@ -1497,6 +1526,7 @@ def render_prospects() -> None:
                     if it.get("track"):
                         st.markdown(f"**{it['track']}** · время МСК; «открыто ≈» — примерно: "
                                     "почтовики грузят картинки сами или не грузят вовсе")
+                    _render_followup(it, letters.get("followup") or {})
                 else:
                     st.markdown("---\n### ✉️ Письмо — готово, ждёт вашей отправки")
                 for v in [] if sent else letters.get("variants", []):

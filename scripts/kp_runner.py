@@ -184,10 +184,36 @@ def niches_prompt(job: dict[str, Any]) -> str:
         "Справочник (наш, вставлен кодом):\n" + "\n\n".join(refs) + "\n")
 
 
+FOLLOWUP_WHY = {"opened": "открыл первое письмо (или перешёл по ссылке) и молчит больше 3 дней",
+                "silent": "не открыл первое письмо за 5 дней — скорее всего, не увидел"}
+
+
+def followup_prompt(job: dict[str, Any]) -> str:
+    """Дожим (этап 3): второе короткое письмо той же компании по разбору и первому письму."""
+    p, fu, out = job["prospect"], job.get("followup") or {}, out_path(job)
+    first = fu.get("first") or {}
+    return (
+        "/b2b-kp Режим исполнителя очереди: человека рядом нет, вопросов не задавай, терминала и "
+        "интернета нет. Напиши ВТОРОЕ письмо (дожим) компании «" + p["name"] + "»: заказчик "
+        f"{FOLLOWUP_WHY.get(fu.get('reason'), 'не ответил')}.\n"
+        "Правила — `.claude/skills/b2b-kp/references/writing.md` (письмо; «вопрос о деле, а не о "
+        "недосмотре»), плюс для дожима: короче первого (до 700 знаков); не упрекай («вы не ответили», "
+        "«не прочитали»); одна новая польза или факт из разбора, которого не было в первом письме; "
+        "один простой вопрос в конце; без цены; не больше одной ссылки. Письмо уйдёт ответом в ту же "
+        "ветку — тему можно оставить короткой.\n"
+        f"Итог — JSON {{\"subject\": \"…\", \"body\": \"…\"}} — запиши в файл {out}. Мак не открывай, "
+        "в панель не отправляй — это сделает код.\n\n"
+        f"Первое письмо — тема: {first.get('subject') or ''}\n{first.get('body') or ''}\n\n"
+        f"Разбор (razbor.md):\n{p.get('razbor_md') or ''}\n\n"
+        f"Разбор (json):\n{json.dumps(p.get('razbor') or {}, ensure_ascii=False)}\n")
+
+
 def build_prompt(job: dict[str, Any], data: str = "") -> str:
     """Задача для скилла /b2b-kp по виду: разбор очереди или письмо по выбору."""
     if job["kind"] == "niches":
         return niches_prompt(job)
+    if job["kind"] == "followup":
+        return followup_prompt(job)
     p = job["prospect"]
     out = out_path(job)
     head = ("/b2b-kp Режим исполнителя очереди: человека рядом нет, вопросов не задавай. "
@@ -291,6 +317,8 @@ def _push(job: dict[str, Any], api: Api, answer: str = "") -> str | None:
             api("POST", f"/runner/jobs/{job['id']}/niches", payload)
         elif job["kind"] == "letters":
             api("PUT", f"/runner/prospects/{job['prospect']['id']}/letters", payload)
+        elif job["kind"] == "followup":
+            api("PUT", f"/runner/prospects/{job['prospect']['id']}/followup", payload)
         else:
             api("POST", "/runner/prospects", payload)
     except urllib.error.HTTPError as e:

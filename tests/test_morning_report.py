@@ -96,3 +96,9 @@ def test_отчёт_шлёт_только_один_процесс_из_четы�
     assert acquire_single_lock(lock) is None      # остальные процессы — без цикла
     first.close()                                 # процесс умер — замок свободен
     assert acquire_single_lock(lock) is not None
+
+
+def test_дожим_в_отчёте(db):
+    text = build_morning_report(db, DAY, followups=["Рондо", "Геоника"])
+    assert "Дожим: пишу второе письмо — Рондо, Геоника" in text
+    assert "Дожим" not in build_morning_report(db, DAY)
