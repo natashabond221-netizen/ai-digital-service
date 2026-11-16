@@ -38,7 +38,7 @@ def build_summary(p: Prospect) -> tuple[str, list[list[dict]]]:
     rz = p.razbor or {}
     from backend.api.prospects import numbered_hooks
     hooks = [{**h, "n": n} for n, h in numbered_hooks(rz)][:3]
-    codes = [a.get("code") for a in rz.get("approaches", []) if a.get("code")]
+    codes = [a.get("code") for a in rz.get("approaches", []) if a.get("code")] or ["А"]   # без заходов — «А»
     if rz.get("recommended") in codes:
         codes.remove(rz["recommended"])
         codes.insert(0, rz["recommended"])
@@ -151,5 +151,7 @@ async def notify_prospect_reply(email: str | None, text: str) -> bool:
         db.commit()
         record(db, p.id, "replied")
         name = p.name
-    await send_telegram_alert(f"📩 Ответ от заказчика: {name} ({email})\n\n{text[:3000]}\n\nКарточка: {PANEL_URL}")
+    # 16.11: ботом Студии в чат Михаила, как всё остальное ассистента (было — бот алертов).
+    from backend.services.assistant_bot import notify_mikhail
+    await notify_mikhail(f"📩 Ответ от заказчика: {name} ({email})\n\n{text[:3000]}\n\nКарточка: {PANEL_URL}")
     return True
