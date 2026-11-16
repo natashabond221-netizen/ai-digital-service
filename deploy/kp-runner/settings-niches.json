@@ -4,22 +4,16 @@
     "allow": [
       "WebSearch",
       "WebFetch",
-      "Read(./.claude/skills/b2b-kp/references/**)",
       "Write(./docs/sales/clients/_out/**)"
     ],
     "deny": [
-      "Read(./docs/**)",
-      "Read(./.claude/settings*)",
-      "Read(~/**)",
-      "Read(//proc/**)",
-      "Read(//etc/**)",
-      "Read(//home/**)",
-      "Read(//root/**)",
-      "Read(//srv/**)",
+      "Read",
+      "Glob",
+      "Grep",
+      "Edit",
+      "Skill",
       "Agent",
       "Bash",
-      "Skill",
-      "Edit",
       "Write(./.claude/**)"
     ]
   }
