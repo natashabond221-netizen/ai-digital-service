@@ -153,3 +153,26 @@ def test_замечания_проверки_текста_видны_в_карт
         "recommended": "А", "kp_html": "<p>КП</p>"})
     assert r.status_code == 200
     assert any("видели" in x for x in r.json()["letters"]["check"]["А"])
+
+
+def _queued(db_factory, website="https://zm.ru/") -> str:
+    with db_factory() as s:
+        p = Prospect(source="2gis", source_id="q1", name="Очередь", status=ProspectStatus.QUEUED,
+                     website=website, razbor={"card": {"rating": 4.2}})
+        s.add(p)
+        s.commit()
+        return str(p.id)
+
+
+def test_кнопка_разобрать_помечает_карточку_очереди(client, db_factory):
+    """16.11: Михаил сам отбирает карточки Hunter для разбора, исполнитель берёт только их."""
+    pid = _queued(db_factory)
+    r = client.post(f"/leads/prospects/{pid}/research")
+    assert r.status_code == 200 and r.json()["razbor"]["research_requested_at"]
+    assert r.json()["razbor"]["card"] == {"rating": 4.2}
+
+
+def test_разобрать_можно_только_очередь_с_сайтом(client, db_factory):
+    assert client.post(f"/leads/prospects/{_queued(db_factory, website=None)}/research").status_code == 422
+    pid = client.post("/leads/prospects", json=ZM).json()["id"]
+    assert client.post(f"/leads/prospects/{pid}/research").status_code == 409

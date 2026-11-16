@@ -188,6 +188,30 @@ def list_prospects(
     return {"items": items}
 
 
+@router.post("/{prospect_id}/research", response_model=ProspectOut)
+def request_research(prospect_id: uuid.UUID, db: Session = Depends(get_db)) -> ProspectOut:
+    """Кнопка «Разобрать»: Михаил отобрал карточку очереди Hunter — исполнитель возьмёт её.
+
+    16.11: автоматический разбор очереди на паузе (в ней много карточек, которые Михаил не
+    отбирал); отмеченные идут и на паузе. Пометка — `razbor.research_requested_at`.
+
+    Raises:
+        HTTPException: 404 — нет карточки; 409 — не в очереди; 422 — нет сайта.
+    """
+    p = db.get(Prospect, prospect_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="prospect_not_found")
+    if p.status != ProspectStatus.QUEUED:
+        raise HTTPException(status_code=409, detail="not_queued")
+    if not p.website:
+        raise HTTPException(status_code=422, detail="no_website")
+    p.razbor = {**(p.razbor or {}), "research_requested_at": datetime.now(timezone.utc).isoformat()}
+    db.commit()
+    db.refresh(p)
+    logger.info("prospect: разобрать по кнопке — {}", p.name)
+    return _out(p)
+
+
 @router.post("/{prospect_id}/choice", response_model=ProspectOut)
 def choose(prospect_id: uuid.UUID, body: ChoiceIn, db: Session = Depends(get_db)) -> ProspectOut:
     """Фиксирует выбор зацепок и захода; дальше скилл пишет письмо и КП.
