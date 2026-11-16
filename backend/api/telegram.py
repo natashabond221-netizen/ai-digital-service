@@ -139,6 +139,11 @@ async def handle_update(update: dict) -> None:
     Args:
         update: тело апдейта Telegram.
     """
+    if (update.get("callback_query") or {}).get("data", "").startswith("asst:"):
+        # Кнопки утверждения плана ассистента (этап 2).
+        from backend.services.assistant_bot import handle_assistant_callback
+        await handle_assistant_callback(update["callback_query"])
+        return
     if update.get("callback_query"):
         # Кнопки разборов заказчиков (prospects) — Михаилу в Telegram.
         from backend.services.prospect_telegram import handle_callback

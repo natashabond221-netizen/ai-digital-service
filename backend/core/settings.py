@@ -240,6 +240,9 @@ class Settings(BaseSettings):
     # Утренний отчёт в Telegram в 08:00 МСК. Выключен по умолчанию: в тестах и
     # локально фоновый цикл не нужен.
     assistant_report_enabled: bool = False
+    # Этап 2: команды голосом и текстом в чате Михаила → граф ассистента. Выключено —
+    # бот отвечает как на этапе 1 (справка, «отчёт»). Откат = выключить.
+    assistant_enabled: bool = False
 
     # Вход в панель app.aidigitalservice.ru страницей вместо basic auth (14.11: iPhone с VPN
     # окно пароля не проходит). Cookie `aisdr_panel` = PANEL_COOKIE_SECRET — тот же секрет

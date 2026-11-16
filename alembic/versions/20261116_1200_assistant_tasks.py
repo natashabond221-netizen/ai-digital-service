@@ -27,7 +27,6 @@ def upgrade() -> None:
         sa.Column("intent", sa.String(32)),
         sa.Column("params", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
         sa.Column("plan", postgresql.JSONB()),
-        sa.Column("plan_message_id", sa.BigInteger()),
         sa.Column("status", sa.String(20), nullable=False, server_default="new"),
         sa.Column("reply", sa.Text()),
         sa.Column("cost_usd", sa.Float()),

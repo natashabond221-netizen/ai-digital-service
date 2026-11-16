@@ -770,8 +770,8 @@ class AssistantTask(Base):
     """Команда Михаила ассистенту (голос или текст в админ-чате бота), этап 2.
 
     status: new → clarifying | waiting_approval → running → done | failed | cancelled.
-    plan — шаги с ценой; plan_message_id — сообщение с планом: «утверждаю» засчитывается
-    только кнопкой под ним или ответом (reply) на него. Спека 2026-11-13 §3, §5.
+    plan — шаги с ценой. «Утверждаю» засчитывается только кнопкой под сообщением плана или
+    ответом (reply) на него — сообщение несёт метку «задача <8 знаков id>». Спека 2026-11-13 §3, §5.
     """
 
     __tablename__ = "assistant_tasks"
@@ -784,7 +784,6 @@ class AssistantTask(Base):
     intent: Mapped[str | None] = mapped_column(String(32))
     params: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     plan: Mapped[list | None] = mapped_column(JSONB)
-    plan_message_id: Mapped[int | None] = mapped_column(BigInteger)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="new", index=True)
     reply: Mapped[str | None] = mapped_column(Text)
     cost_usd: Mapped[float | None] = mapped_column(Float)

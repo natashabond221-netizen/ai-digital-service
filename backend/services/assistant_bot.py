@@ -8,14 +8,24 @@
 """
 from __future__ import annotations
 
+import asyncio
+import re
+import shutil
+import tempfile
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from loguru import logger
+from sqlalchemy import select
 
+import backend.db.session as session_module
+from backend.agents.assistant import graph
 from backend.core.settings import settings
+from backend.db.models import AssistantTask
 from backend.db.session import SessionLocal
 from backend.services.morning_report import build_morning_report
-from backend.services.notify import send_telegram_alert, send_telegram_message, studio_bot_token
+from backend.services.notify import send_telegram_alert, send_telegram_message, studio_bot_token, telegram_client
+from backend.services.prospect_telegram import _answer_callback
 from backend.services.prospect_tracking import MSK
 
 PANEL_URL = "https://app.aidigitalservice.ru/"
@@ -31,6 +41,22 @@ HELP = (
     "(⋯ → «Открыть в браузере»).\n\n"
     "Задачи голосом и текстом («найди 30 мебельных в Казани…») — следующий этап, пока не умею."
 )
+
+
+# Этап 2 (ASSISTANT_ENABLED): команды голосом и текстом → граф backend/agents/assistant.
+HELP_V2 = (
+    "Я ассистент продаж. Скажите голосом или напишите:\n"
+    "• «найди 10 мебельных в Казани с сайтом» — посчитаю цену поиска и спрошу «утверждаю»;\n"
+    "• «разбери 3 из Казани» — отмечу карточки очереди, разборы придут сюда с кнопками;\n"
+    "• «отчёт за неделю» — письма и карточки за период;\n"
+    "• «что в очереди» — что ждёт и чем занят исполнитель.\n\n"
+    "Платное запускаю только после «✅ Утверждаю» под планом (или ответьте на план словом "
+    "«утверждаю»). Письма отправляете вы, кнопкой в панели: " + PANEL_URL
+)
+HELP_WORDS = ("умеешь", "помощь", "справк", "/help")
+APPROVE_RE = re.compile(r"^\s*(утверждаю|утвердить|одобряю)\b")
+TASK_TAG = re.compile(r"задача ([0-9a-f]{8})")
+VOICE_MAX_S = 180
 
 
 def admin_chat() -> str:
@@ -60,6 +86,9 @@ async def handle_admin_message(msg: dict) -> bool:
     chat = str((msg.get("chat") or {}).get("id") or "")
     if not chat or chat != admin_chat():
         return False
+    if settings.assistant_enabled:
+        await _assistant_message(chat, msg)
+        return True
     text = (msg.get("text") or "").strip().lower()
     if msg.get("voice") or msg.get("audio"):
         answer = "Голосовые пока не понимаю — это следующий этап. Сейчас могу так:\n\n" + HELP
@@ -75,3 +104,111 @@ async def handle_admin_message(msg: dict) -> bool:
         answer = HELP
     await send_telegram_message(chat, answer)
     return True
+
+
+def find_waiting_task(tag: str) -> str | None:
+    """Задача, ждущая утверждения, по метке «задача <8 знаков id>» из сообщения плана."""
+    with session_module.SessionLocal() as db:
+        for t in db.scalars(select(AssistantTask).where(AssistantTask.status == "waiting_approval")):
+            if str(t.id).startswith(tag):
+                return str(t.id)
+    return None
+
+
+async def transcribe_voice(file_id: str) -> str | None:
+    """Голосовое из Telegram → текст. Файл удаляется сразу после распознавания.
+
+    Returns:
+        Распознанный текст или None (сеть, ffmpeg, распознавание — подробности в журнале).
+    """
+    from backend.agents.content.factory.stt_client import transcribe
+    from backend.api.studio import _to_mp3
+    token, base = studio_bot_token(), settings.telegram_base_url.rstrip("/")
+    tmp = Path(tempfile.mkdtemp(prefix="assistant-voice-"))
+    try:
+        async with telegram_client(60.0) as client:
+            r = await client.get(f"{base}/bot{token}/getFile", params={"file_id": file_id})
+            r.raise_for_status()
+            f = await client.get(f"{base}/file/bot{token}/{r.json()['result']['file_path']}")
+            f.raise_for_status()
+        src = tmp / "voice.ogg"
+        src.write_bytes(f.content)
+        mp3 = await asyncio.to_thread(_to_mp3, src)
+        text = await asyncio.to_thread(transcribe, str(mp3))
+        return (text or "").strip() or None
+    except Exception as exc:  # noqa: BLE001 — «не расслышал» лучше, чем молчание
+        logger.warning("ассистент: голосовое не распознано: {}", exc)
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _approval_buttons(task_id: str) -> list[list[dict]]:
+    return [[{"text": "✅ Утверждаю", "callback_data": f"asst:ok:{task_id}"},
+             {"text": "✖️ Отмена", "callback_data": f"asst:no:{task_id}"}]]
+
+
+async def _assistant_message(chat: str, msg: dict) -> None:
+    """Команда Михаила (этап 2): голос → текст → граф; «утверждаю» — только ответом на план."""
+    text, heard = (msg.get("text") or "").strip(), None
+    voice = msg.get("voice") or msg.get("audio")
+    if voice:
+        if (voice.get("duration") or 0) > VOICE_MAX_S:
+            await send_telegram_message(chat, "Голосовое длинное (больше 3 минут) — скажите короче или напишите.")
+            return
+        heard = await transcribe_voice(voice["file_id"])
+        if not heard:
+            await send_telegram_message(chat, "Не расслышал — повторите или напишите текстом.")
+            return
+        text = heard
+    prefix = f"🎙 «{heard}»\n" if heard else ""
+    low = text.lower()
+    try:
+        if APPROVE_RE.match(low):
+            m = TASK_TAG.search((msg.get("reply_to_message") or {}).get("text") or "")
+            task_id = find_waiting_task(m.group(1)) if m else None
+            if task_id is None:
+                await send_telegram_message(chat, prefix + "Чтобы утвердить, ответьте «утверждаю» на сообщение "
+                                                  "с планом или нажмите кнопку под ним.")
+                return
+            out = await graph.approve(task_id)
+            await send_telegram_message(chat, prefix + out["reply"])
+            return
+        if not text or any(w in low for w in HELP_WORDS):
+            await send_telegram_message(chat, HELP_V2)
+            return
+        out = await graph.handle_text(text, source="voice" if heard else "text")
+    except Exception as exc:  # noqa: BLE001 — Михаил должен получить ответ
+        logger.exception("ассистент: команда упала: {}", exc)
+        await send_telegram_message(chat, prefix + "Не получилось — ошибка у меня, посмотрю журнал.")
+        return
+    reply, buttons = prefix + out["reply"], None
+    if out["approval"]:
+        reply += f"\n(задача {out['task_id'][:8]})"
+        buttons = _approval_buttons(out["task_id"])
+    await send_telegram_message(chat, reply, buttons=buttons)
+
+
+async def handle_assistant_callback(cb: dict) -> None:
+    """Кнопки «✅ Утверждаю» / «✖️ Отмена» под планом. Только из чата Михаила."""
+    from_id = str((cb.get("from") or {}).get("id") or "")
+    msg_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "")
+    admin = admin_chat()
+    if not admin or admin not in (from_id, msg_chat):
+        logger.warning("ассистент: кнопка не из чата Михаила ({})", from_id)
+        await _answer_callback(cb.get("id", ""), "Нет доступа")
+        return
+    parts = (cb.get("data") or "").split(":")
+    if len(parts) != 3 or parts[1] not in ("ok", "no"):
+        await _answer_callback(cb.get("id", ""), "Кнопка устарела")
+        return
+    if parts[1] == "no":
+        await _answer_callback(cb.get("id", ""), graph.cancel(parts[2]))
+        return
+    await _answer_callback(cb.get("id", ""), "Запускаю")
+    try:
+        out = await graph.approve(parts[2])
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("ассистент: утверждение упало: {}", exc)
+        out = {"reply": "Не получилось — ошибка у меня, посмотрю журнал."}
+    await send_telegram_message(admin, out["reply"])
