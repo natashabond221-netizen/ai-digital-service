@@ -70,7 +70,7 @@ async def understand(state: AssistantState, router: Any) -> AssistantState:
     """Модель раскладывает фразу в намерение и поля; сбой — честное «не понял»."""
     started = time.monotonic()
     try:
-        raw = await router.acomplete(prompt=state["raw_text"], task_type="fast", system_prompt=SYSTEM,
+        raw = await router.acomplete(prompt=state["raw_text"], task_type="assistant", system_prompt=SYSTEM,
                                      temperature=0, max_tokens=400, raise_on_exhausted=True,
                                      metadata={"task": "assistant_understand"})
         data = _parse(raw)

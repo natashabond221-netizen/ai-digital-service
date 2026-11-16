@@ -111,6 +111,11 @@ def _build_chains() -> dict[str, list[str]]:
         ],
     }
 
+    # Ассистент Михаила (16.11): понимание команды → JSON. OpenRouter-маршрут ProxyAPI отдаёт
+    # 403 моделям Google/Anthropic — Haiku через нативный маршрут, запасной deepseek.
+    chains["assistant"] = (["anthropic-native/claude-haiku-5-5"] if settings.anthropic_native_base_url else []) + [
+        "openrouter/deepseek/deepseek-chat"]
+
     if settings.has_yandex:
         # Приоритет YandexGPT для безопасной работы с РФ-данными (152-ФЗ).
         chains["fast"].insert(0, "yandex/yandexgpt-lite")

@@ -150,28 +150,31 @@ def test_чужой_чат_граф_не_зовёт(g):
     assert g["text"] == []
 
 
-def test_скачивание_и_распознавание_файл_удаляется(monkeypatch):
+def test_скачивание_и_распознавание_через_proxyapi(monkeypatch):
+    """16.11: OpenRouter с прода — 403, голос идёт в Whisper ProxyAPI (ключ ProxyAPI, Bearer)."""
     import httpx
+    monkeypatch.setattr(settings, "openrouter_api_key", "proxy-key")
     seen: dict = {}
 
-    def handler(req: httpx.Request) -> httpx.Response:
+    def tg(req: httpx.Request) -> httpx.Response:
         if req.url.path.endswith("/getFile"):
             assert req.url.params["file_id"] == "f1"
             return httpx.Response(200, json={"ok": True, "result": {"file_path": "voice/file_7.oga"}})
         assert req.url.path == "/file/botstudio-token/voice/file_7.oga"
         return httpx.Response(200, content=b"OGG")
 
-    monkeypatch.setattr(assistant_bot, "telegram_client",
-                        lambda t: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    def proxy(req: httpx.Request) -> httpx.Response:
+        seen["url"], seen["auth"], seen["body"] = str(req.url), req.headers["authorization"], req.read()
+        return httpx.Response(200, json={"text": " найди мебельных "})
 
-    def fake_mp3(src):
-        seen["src"] = src
-        assert src.read_bytes() == b"OGG"
-        return src.with_suffix(".mp3")
-    monkeypatch.setattr("backend.api.studio._to_mp3", fake_mp3)
-    monkeypatch.setattr("backend.agents.content.factory.stt_client.transcribe", lambda p: " найди мебельных ")
+    monkeypatch.setattr(assistant_bot, "telegram_client",
+                        lambda t: httpx.AsyncClient(transport=httpx.MockTransport(tg)))
+    monkeypatch.setattr(assistant_bot, "_http", lambda t: httpx.AsyncClient(transport=httpx.MockTransport(proxy)))
     assert asyncio.run(assistant_bot.transcribe_voice("f1")) == "найди мебельных"
-    assert not seen["src"].parent.exists()
+    assert seen["url"] == "https://api.proxyapi.ru/openai/v1/audio/transcriptions"
+    assert seen["auth"] == "Bearer proxy-key"
+    assert b'name="model"' in seen["body"] and b"whisper-1" in seen["body"] and b"OGG" in seen["body"]
+    assert b'filename="voice.ogg"' in seen["body"]
 
 
 def test_сбой_скачивания_это_не_расслышал(monkeypatch):
