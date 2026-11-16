@@ -110,6 +110,7 @@ def test_у_исполнителя_только_очередь_и_своя_ка�
         ("POST", "/runner/jobs/claim"),
         ("POST", "/runner/jobs/{job_id}/finish"),
         ("POST", "/runner/jobs/{job_id}/niches"),   # 16.11: итог анализа ниш, только в свою задачу
+        ("PUT", "/runner/prospects/{prospect_id}/followup"),   # этап 3: дожим, только в свою карточку
         ("POST", "/runner/prospects"),
         ("PUT", "/runner/prospects/{prospect_id}/letters"),
     }

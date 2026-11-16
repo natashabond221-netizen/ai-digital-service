@@ -49,7 +49,10 @@ HELP_V2 = (
     "• «что в очереди» — что ждёт и чем занят исполнитель;\n"
     "• «проанализируй ниши в Москве, Казани и Нижнем» — исполнитель поищет спрос в открытых "
     "источниках (10–20 мин), пришлю ниши с кнопками «🔎 найти»;\n"
-    "• или просто спросите: «что за ниши в очереди?», «кому написать первым?» — отвечу по нашим данным.\n\n"
+    "• или просто спросите: «что за ниши в очереди?», «что на биржах?», «кому написать первым?» — "
+    "отвечу по нашим данным.\n"
+    "Сам присылаю: заказы бирж с оценкой «брать / пропустить» (кнопка «✍️ Отклик»), дожимы — второе "
+    "письмо тем, кто открыл и молчит.\n\n"
     "Платное запускаю только после «✅ Утверждаю» под планом (или ответьте на план словом "
     "«утверждаю»). Письма отправляете вы, кнопкой в панели: " + PANEL_URL
 )
@@ -243,7 +246,8 @@ async def handle_assistant_callback(cb: dict) -> None:
 
 
 async def _niche_button(cb: dict, chat: str, job_id: str, index: int) -> None:
-    """Кнопка «🔎 ниша» из анализа: план поиска в 2ГИС с ценой — запуск только после «утверждаю»."""
+    """Кнопка «🔎 ниша» из анализа: план поиска в 2ГИС с ценой и разбором 3 найденных — запуск
+    только после «утверждаю»."""
     try:
         found = niche_from_job(job_id, index)
     except ValueError:
@@ -254,10 +258,34 @@ async def _niche_button(cb: dict, chat: str, job_id: str, index: int) -> None:
     query, cities = found
     await _answer_callback(cb.get("id", ""), "Считаю цену поиска")
     try:
+        # 16.11 Михаил: «разбор по нише» — найти и сразу отдать 3 новые карточки на разбор.
         out = await graph.handle_intent("find_companies", {"niche": query, "cities": cities, "count": 30,
-                                                           "only_site": True}, raw_text=f"кнопка ниши: {query}")
+                                                           "only_site": True, "research_after": 3},
+                                        raw_text=f"кнопка ниши: {query}")
     except Exception as exc:  # noqa: BLE001
         logger.exception("ассистент: кнопка ниши упала: {}", exc)
         await send_telegram_message(chat, "Не получилось — ошибка у меня, посмотрю журнал.")
         return
     await _send_plan(chat, out)
+
+
+async def handle_exchange_callback(cb: dict) -> None:
+    """«✍️ Отклик» под заказом биржи: черновик Sonnet (платный вызов — по кнопке Михаила)."""
+    from_id = str((cb.get("from") or {}).get("id") or "")
+    msg_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "")
+    admin = admin_chat()
+    if not admin or admin not in (from_id, msg_chat):
+        logger.warning("биржи: кнопка не из чата Михаила ({})", from_id)
+        await _answer_callback(cb.get("id", ""), "Нет доступа")
+        return
+    parts = (cb.get("data") or "").split(":", 2)
+    if len(parts) != 3 or parts[1] != "d" or not parts[2]:
+        await _answer_callback(cb.get("id", ""), "Кнопка устарела")
+        return
+    from backend.services.exchange_watch import make_draft
+    await _answer_callback(cb.get("id", ""), "Пишу отклик, 15–30 секунд…")
+    try:
+        await make_draft(parts[2], chat=admin)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("биржи: отклик упал: {}", exc)
+        await send_telegram_message(admin, "Не получилось — ошибка у меня, посмотрю журнал.")

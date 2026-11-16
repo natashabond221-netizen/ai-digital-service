@@ -1,0 +1,209 @@
+"""Биржи на сервере сайта (этап 3, перенос ~/fl-watch 16.11): фильтры — без изменений логики,
+оценка Haiku ≤30 в сутки, отклик — по кнопке Михаила. На биржу ничего не отправляется.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from backend.core.settings import settings
+from backend.db.models import Base, ExchangeOrder
+from backend.services import exchange_watch as ew
+
+
+def item(t, d=""):
+    return {"title": t, "description": d}
+
+
+# --- фильтры (тесты ~/fl-watch/test_fl_watch.py) -------------------------------------
+
+def test_only_for_all():
+    assert not ew.is_match(item("AI агент"), None)
+    assert ew.is_match(item("AI агент (для всех)"), None)
+
+
+def test_keywords_short_word_whole_only():
+    assert ew.has_keyword("Создание рекламного ИИ-видео", ("ии", "видео"))
+    assert not ew.has_keyword("Расширить фон 1 фото, комиссии", ("ии",))
+
+
+def test_keyword_prefix():
+    assert ew.is_match(item("Монтаж (для всех)", "нужен ролик"), ("ролик",))
+    assert not ew.is_match(item("SEO-анализ конкурентов (для всех)"), ("бот", "лендинг"))
+
+
+def test_order_id():
+    assert ew.order_id_of("https://www.fl.ru/projects/5355552/nujen-bot.html") == "5355552"
+
+
+def test_vacancy_matches_by_keywords_without_for_all():
+    assert ew.is_free_match(item("Разработчик чат-ботов на n8n"))
+    assert not ew.is_free_match(item("Менеджер по продажам", "ведение CRM, сайт"))
+    assert not ew.is_free_match(item("Партнёр по привлечению клиентов: боты, AI"))
+    assert ew.is_free_match(item("Монтажёр рилсов для ресторанов"))
+
+
+def test_kwork_page_parsed():
+    page = ("<script>window.stateData=" + json.dumps({"wants": [{
+        "id": 3273085, "name": "Чат-бот в MAX", "description": "Нужен бот &laquo;Юна&raquo;",
+        "priceLimit": "15000.00", "possiblePriceLimit": 45000, "kwork_count": 20,
+        "date_active": "2026-11-12 20:26:07"}]}) + ";</script>").encode()
+    it = ew.parse_kwork(page)[0]
+    assert it["link"] == "https://kwork.ru/projects/3273085" and it["description"] == "Нужен бот «Юна»"
+    assert it["budget_max"] == 45000 and it["offers"] == 20
+    assert ew.order_id_of(it["link"]) == "kw3273085"
+
+
+# --- проход: новые заказы в базу, оценка, сообщение ---------------------------------
+
+NOW = datetime.now(timezone.utc)
+
+
+def _rss(*items):
+    body = "".join(
+        f"<item><guid>{g}</guid><title>{t}</title><link>https://www.fl.ru/projects/{g}/x.html</link>"
+        f"<description>{d}</description><category>AI</category>"
+        f"<pubDate>{(NOW - timedelta(hours=h)).strftime('%a, %d %b %Y %H:%M:%S +0000')}</pubDate></item>"
+        for g, t, d, h in items)
+    return f"<rss><channel>{body}</channel></rss>".encode()
+
+
+@pytest.fixture()
+def f(monkeypatch):
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    import backend.db.session as session_module
+    monkeypatch.setattr(session_module, "SessionLocal", factory)
+    return factory
+
+
+class Router:
+    def __init__(self, answer):
+        self.answer, self.calls = answer, []
+
+    async def acomplete(self, prompt, **kw):
+        self.calls.append((prompt, kw))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.fixture()
+def sent(monkeypatch):
+    out = []
+
+    async def _notify(text, buttons=None):
+        out.append((text, buttons))
+    import backend.services.assistant_bot as bot
+    monkeypatch.setattr(bot, "notify_mikhail", _notify)
+    return out
+
+
+def _fetch(feeds):
+    async def fetch(url):
+        for key, body in feeds.items():
+            if key in url:
+                return body
+        return b"<rss><channel></channel></rss>" if "fl.ru" in url else b""
+    return fetch
+
+
+def test_новый_заказ_оценён_и_прислан_один_раз(f, sent):
+    feed = _rss(("111", "AI агент (для всех)", "Нужен бот для заявок", 1),
+                ("222", "Логотип", "нарисовать, без пометки «для всех»", 1),
+                ("333", "Старый AI (для всех)", "давно", 60))
+    router = Router('{"verdict": "take", "why": "наша услуга: приём заявок"}')
+    n = asyncio.run(ew.run_once(fetch=_fetch({"category=31": feed}), router=router))
+    assert n == 1
+    text, buttons = sent[0]
+    assert "🟢 Брать — наша услуга: приём заявок" in text and "AI агент" in text
+    assert buttons[0][0]["callback_data"] == "ex:d:111" and buttons[0][1]["url"].endswith("/111/x.html")
+    with f() as s:
+        o = s.get(ExchangeOrder, "111")
+        assert o.verdict == "take" and o.notified and o.platform == "FL.ru"
+        assert s.scalars(select(ExchangeOrder)).all() == [o]
+    assert asyncio.run(ew.run_once(fetch=_fetch({"category=31": feed}), router=router)) == 0
+    assert len(sent) == 1 and len(router.calls) == 1
+
+
+def test_оценка_не_больше_лимита_в_сутки(f, sent, monkeypatch):
+    monkeypatch.setattr(settings, "exchange_score_daily_limit", 1)
+    feed = _rss(("1", "AI раз (для всех)", "", 1), ("2", "AI два (для всех)", "", 1))
+    router = Router('{"verdict": "skip", "why": "не наш профиль"}')
+    asyncio.run(ew.run_once(fetch=_fetch({"category=31": feed}), router=router))
+    assert len(router.calls) == 1 and len(sent) == 2
+    assert sum("⚪ Пропустить" in t for t, _ in sent) == 1 and sum("без оценки" in t for t, _ in sent) == 1
+
+
+def test_оценка_упала_заказ_всё_равно_приходит(f, sent):
+    feed = _rss(("1", "AI (для всех)", "", 1))
+    asyncio.run(ew.run_once(fetch=_fetch({"category=31": feed}), router=Router(RuntimeError("нет сети"))))
+    assert len(sent) == 1 and "без оценки" in sent[0][0]
+
+
+def test_биржа_недоступна_проход_не_падает(f, sent):
+    async def broken(url):
+        raise OSError("timeout")
+    assert asyncio.run(ew.run_once(fetch=broken, router=Router("{}"))) == 0
+
+
+# --- отклик по кнопке ------------------------------------------------------------------
+
+def test_отклик_по_кнопке_текст_блоком_и_подсказки(f, monkeypatch):
+    with f() as s:
+        s.add(ExchangeOrder(id="111", platform="FL.ru", title="AI агент", link="https://www.fl.ru/projects/111/x.html",
+                            description="Нужен бот", category="AI", notified=True))
+        s.commit()
+    msgs = []
+
+    async def _send(chat, text, *, buttons=None, parse_mode=None):
+        msgs.append((text, buttons, parse_mode))
+        return True
+    monkeypatch.setattr(ew, "send_telegram_message", _send)
+
+    async def page(url):
+        return '<div id="projectp111" class="x">Полный текст <br/>заказа</div>'.encode()
+    router = Router(f"Отклик <без> шаблонов.\n{ew.SPLIT}\nПриложить: Сайт студии\nСрок: 10")
+    asyncio.run(ew.make_draft("111", chat="777", router=router, fetch=page))
+    draft, buttons, mode = msgs[0]
+    assert mode == "HTML" and draft.startswith("<pre>") and "Отклик &lt;без&gt; шаблонов." in draft
+    assert buttons[0][0]["url"] == "https://www.fl.ru/projects/111/x.html"
+    assert msgs[1][0].startswith("📎 Приложить")
+    prompt, kw = router.calls[0]
+    assert "Полный текст \nзаказа" in prompt and "Кто откликается" in kw["system_prompt"]
+    with f() as s:
+        o = s.get(ExchangeOrder, "111")
+        assert o.draft.startswith("Отклик") and "Срок: 10" in o.hints and o.draft_at
+
+
+def test_кнопка_отклика_только_из_чата_михаила(monkeypatch):
+    import backend.services.assistant_bot as bot
+    calls = []
+
+    async def _draft(oid, *, chat, **kw):
+        calls.append((oid, chat))
+    monkeypatch.setattr(ew, "make_draft", _draft)
+
+    async def _ans(cid, text):
+        return None
+    monkeypatch.setattr(bot, "_answer_callback", _ans)
+    monkeypatch.setattr(settings, "alerts_telegram_chat_id", "777")
+    from backend.api.telegram import handle_update
+    asyncio.run(handle_update({"callback_query": {"id": "c", "data": "ex:d:111", "from": {"id": 555},
+                                                  "message": {"chat": {"id": 555}}}}))
+    assert calls == []
+    asyncio.run(handle_update({"callback_query": {"id": "c", "data": "ex:d:111", "from": {"id": 777},
+                                                  "message": {"chat": {"id": 777}}}}))
+    assert calls == [("111", "777")]
+
+
+def test_цикл_выключен_флагом(monkeypatch):
+    monkeypatch.setattr(settings, "exchange_watch_enabled", False)
+    asyncio.run(asyncio.wait_for(ew.watch_loop(), 1))   # сразу возвращается

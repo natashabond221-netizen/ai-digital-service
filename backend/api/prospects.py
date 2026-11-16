@@ -285,6 +285,17 @@ class SendIn(BaseModel):
     body: str = Field(min_length=20)
 
 
+def _sent_today(db: Session) -> int:
+    """Писем за последние сутки — первых и дожимов (лимит общий, этап 3)."""
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    n = 0
+    for letters in db.scalars(select(Prospect.letters).where(Prospect.letters.is_not(None))):
+        letters = letters or {}
+        n += (letters.get("sent") or {}).get("at", "") >= since
+        n += ((letters.get("followup") or {}).get("sent") or {}).get("at", "") >= since
+    return n
+
+
 @router.post("/{prospect_id}/send", response_model=ProspectOut)
 async def send_letter(prospect_id: uuid.UUID, body: SendIn, db: Session = Depends(get_db)) -> ProspectOut:
     """Отправляет первое письмо заказчику — только по кнопке Михаила в панели.
@@ -309,11 +320,7 @@ async def send_letter(prospect_id: uuid.UUID, body: SendIn, db: Session = Depend
     gaps = re.findall(r"\[[^\]]{1,40}\]", body.subject + "\n" + body.body)
     if gaps:
         raise HTTPException(status_code=422, detail=f"Заполните пропуски: {', '.join(gaps)}")
-    since = datetime.now(timezone.utc) - timedelta(hours=24)
-    sent_today = sum(
-        1 for letters in db.scalars(select(Prospect.letters).where(Prospect.status == ProspectStatus.SENT))
-        if (letters or {}).get("sent", {}).get("at", "") >= since.isoformat())
-    if sent_today >= settings.prospect_daily_send_limit:
+    if _sent_today(db) >= settings.prospect_daily_send_limit:
         raise HTTPException(status_code=429, detail=f"daily_limit_{settings.prospect_daily_send_limit}")
     reply_to = settings.imap_user if settings.has_imap else None
     token = p.track_token or prospect_tracking.new_token()
@@ -334,6 +341,60 @@ async def send_letter(prospect_id: uuid.UUID, body: SendIn, db: Session = Depend
     prospect_tracking.record(db, p.id, "sent")
     db.refresh(p)
     logger.info("prospect письмо отправлено: {} → {}", p.name, p.email)
+    return _out(p)
+
+
+class FollowupSendIn(BaseModel):
+    """Дожим, который уходит (тему и текст можно поправить в панели)."""
+
+    subject: str = Field(min_length=3, max_length=200)
+    body: str = Field(min_length=20)
+
+
+@router.post("/{prospect_id}/send-followup", response_model=ProspectOut)
+async def send_followup(prospect_id: uuid.UUID, body: FollowupSendIn, db: Session = Depends(get_db)) -> ProspectOut:
+    """Отправляет дожим — второе письмо — только по кнопке Михаила в панели (этап 3).
+
+    Тема «Re: <первая тема>» — письмо ложится в ту же ветку у заказчика. Тот же трекинг,
+    общий дневной лимит с первыми письмами, одно второе письмо на компанию.
+
+    Raises:
+        HTTPException: 404 — нет разбора; 409 — нет первого письма, нет черновика дожима или
+            дожим уже ушёл; 422 — пропуск «[…]»; 429 — дневной лимит; 502 — почта не ушла.
+    """
+    p = db.get(Prospect, prospect_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="prospect_not_found")
+    first = (p.letters or {}).get("sent") or {}
+    fu = (p.letters or {}).get("followup") or {}
+    if not first.get("to") or first.get("channel"):
+        raise HTTPException(status_code=409, detail="no_first_email")
+    if fu.get("sent"):
+        raise HTTPException(status_code=409, detail="followup_already_sent")
+    if not fu.get("draft"):
+        raise HTTPException(status_code=409, detail="no_followup_draft")
+    gaps = re.findall(r"\[[^\]]{1,40}\]", body.subject + "\n" + body.body)
+    if gaps:
+        raise HTTPException(status_code=422, detail=f"Заполните пропуски: {', '.join(gaps)}")
+    if _sent_today(db) >= settings.prospect_daily_send_limit:
+        raise HTTPException(status_code=429, detail=f"daily_limit_{settings.prospect_daily_send_limit}")
+    subject = f"Re: {first.get('subject') or body.subject}"
+    reply_to = settings.imap_user if settings.has_imap else None
+    token = p.track_token or prospect_tracking.new_token()
+    html, links = prospect_tracking.tracked_html(body.body, token)
+    result = await get_smtp_channel().send(ChannelRecipient(name=p.name, email=first["to"]), subject, body.body,
+                                           reply_to=reply_to, html_body=html, copy_to=settings.prospect_copy_to)
+    if result.status != SendStatus.SENT:
+        logger.warning("prospect дожим не ушёл: {} {}", p.name, result.error)
+        raise HTTPException(status_code=502, detail=f"send_failed: {result.error}")
+    p.letters = {**p.letters, "followup": {**fu, "sent": {
+        "at": datetime.now(timezone.utc).isoformat(), "to": first["to"], "subject": subject,
+        "body": body.body, "links": links}}}
+    p.track_token = token
+    db.commit()
+    prospect_tracking.record(db, p.id, "followup")
+    db.refresh(p)
+    logger.info("prospect дожим отправлен: {} → {}", p.name, first["to"])
     return _out(p)
 
 

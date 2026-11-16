@@ -243,3 +243,13 @@ def test_анализ_ниш_сколько_ниш(factory):
     call("niche_research", {"cities": ["Москва"], "count": 2})
     with factory() as s:
         assert s.scalars(select(AssistantJob)).one().args["count"] == 2
+
+
+def test_срез_с_заказами_бирж(factory):
+    from backend.db.models import ExchangeOrder
+    with factory() as s:
+        s.add(ExchangeOrder(id="1", platform="FL.ru", title="AI бот", link="https://fl.ru/projects/1",
+                            description="", verdict="take", verdict_reason="наше"))
+        s.commit()
+    r = call("data_snapshot")
+    assert r["exchange_orders"][0]["title"] == "AI бот" and r["exchange_orders"][0]["verdict"] == "take"

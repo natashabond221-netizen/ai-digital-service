@@ -1,0 +1,358 @@
+"""Биржи FL.ru и Kwork → Михаилу в Telegram с оценкой «брать / пропустить» (этап 3 ассистента).
+
+Перенос `~/fl-watch` (fl_watch.py + fl_bot.py) на сервер сайта 16.11, решение Михаила: один бот,
+заказы в базе, оценка Haiku автоматически (не больше `exchange_score_daily_limit` в сутки),
+черновик отклика — только по его кнопке. Фильтры перенесены без изменений логики.
+
+На биржу ничего не отправляется (спека 2026-11-13 §8): отклик Михаил вставляет сам — текст
+приходит блоком кода (касание копирует его), рядом кнопка «Открыть заказ». Kwork читается без
+входа — правила Kwork это запрещают, риск принят Михаилом 13.11.
+"""
+from __future__ import annotations
+
+import asyncio
+import email.utils
+import html
+import json
+import re
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+import httpx
+from loguru import logger
+from sqlalchemy import func, select
+
+import backend.db.session as session_module
+from backend.core.settings import settings
+from backend.db.models import ExchangeOrder
+from backend.services.notify import send_telegram_message
+
+RSS_URL = "https://www.fl.ru/rss/all.xml?category={}"
+FOR_ALL = "(для всех)"
+# Раздел → ключевые слова (None — берём все заказы «для всех» из раздела).
+CATEGORIES: dict[int, tuple[str, ...] | None] = {
+    31: None,  # AI — искусственный интеллект
+    41: ("ии", "ai", "бот", "n8n", "нейросет", "gpt", "chatgpt", "агент", "crm", "интеграц", "парс"),  # Автоматизация
+    34: None,  # Мессенджеры (боты)
+    11: ("видео", "ролик", "монтаж", "клип", "рилс", "reels", "песн", "нейросет", "ии", "ai"),  # Аудио/Видео/Фото
+    39: ("видео", "ролик", "рилс", "reels", "моушн", "нейросет", "ии", "ai"),  # Анимация
+    2: ("бот", "чат", "ии", "ai", "нейросет", "консультант", "заявк", "лендинг", "автоматиз", "n8n"),  # Сайты
+    5: ("бот", "ии", "ai", "нейросет", "gpt", "llm", "n8n", "агент", "crm", "amocrm", "битрикс",
+        "интеграц", "парс", "автоматиз", "telegram", "телеграм"),  # Программирование
+    3: ("сайт", "лендинг", "нейросет", "презентац", "инфографик", "карточк"),  # Дизайн
+}
+# Вакансии и конкурсы: отклик бесплатный и без лимита; пометки «для всех» нет — фильтр по словам.
+FREE_KEYWORDS = ("ии", "ai", "нейросет", "gpt", "llm", "n8n", "бот", "агент", "автоматиз", "crm",
+                 "amocrm", "битрикс", "интеграц", "парс", "лендинг", "сайт", "видео", "ролик",
+                 "монтаж", "рилс", "reels", "клип", "моушн", "telegram", "телеграм")
+FREE_STOP = ("менеджер по продаж", "партнёр по", "партнер по", "агент по", "менеджер по поиску", "hr",
+             "копирайт", "рерайт", "корректор", "транскриб", "оператор", "диктор", "% с продаж")
+FREE_FEEDS: dict[str, str] = {
+    "https://www.fl.ru/rss/all.xml?kind=4": "Вакансия",
+    "https://www.fl.ru/rss/all.xml?kind=2": "Конкурс",
+}
+KWORK_URL = "https://kwork.ru/projects?c={}"
+KWORK_MIN_BUDGET = 3000
+KWORK_CATS: dict[int, tuple[str, ...] | None] = {
+    41: None,  # Скрипты, боты и mini apps
+    37: ("бот", "чат", "ии", "ai", "нейросет", "консультант", "заявк", "лендинг", "автоматиз", "crm"),
+    39: ("ии", "ai", "бот", "нейросет", "telegram", "телеграм", "mini app"),
+    300: None,  # ИИ-генерация видео
+    23: ("песн", "клип", "нейросет", "ии", "ai", "suno", "трек"),
+    76: ("ии", "ai", "нейросет", "рилс", "reels", "клип", "анимац"),
+}
+MAX_AGE = timedelta(hours=48)   # старше — не присылаем никогда (вместо «первого запуска» fl-watch)
+INTERVAL_S = 600
+ABOUT = Path(__file__).resolve().parents[1] / "config" / "exchange_about.md"
+SPLIT = "=====ПОДСКАЗКИ====="
+
+Fetch = Callable[[str], Awaitable[bytes]]
+
+
+# --- фильтры (из fl_watch.py без изменений логики) -------------------------------------------
+
+def has_keyword(text: str, keywords: tuple[str, ...]) -> bool:
+    """Есть ли слово из списка; короткие («ии», «ai») — только отдельным словом."""
+    words = "".join(ch if ch.isalnum() else " " for ch in text.lower()).split()
+    for kw in keywords:
+        if len(kw) <= 3:
+            if kw in words:
+                return True
+        elif any(w.startswith(kw) for w in words):
+            return True
+    return False
+
+
+def parse_feed(xml_bytes: bytes) -> list[dict[str, Any]]:
+    """RSS FL.ru → заказы: guid, title, link, description, category, published."""
+    items = []
+    for it in ET.fromstring(xml_bytes).iter("item"):
+        items.append({
+            "guid": it.findtext("guid") or it.findtext("link") or "",
+            "title": (it.findtext("title") or "").strip(),
+            "link": it.findtext("link") or "",
+            "description": (it.findtext("description") or "").strip(),
+            "category": it.findtext("category") or "",
+            "published": email.utils.parsedate_to_datetime(it.findtext("pubDate")),
+        })
+    return items
+
+
+def parse_kwork(page: bytes) -> list[dict[str, Any]]:
+    """Проекты со страницы Kwork (JSON в window.stateData) — как parse_feed, плюс бюджет и отклики."""
+    s = page.decode("utf-8", "replace")
+    i = s.find("window.stateData=")
+    if i < 0:
+        return []
+    data, _ = json.JSONDecoder().raw_decode(s[i + len("window.stateData="):])
+    out = []
+    for w in data.get("wants") or []:
+        out.append({
+            "guid": f"kwork:{w['id']}",
+            "title": html.unescape(str(w.get("name", ""))),
+            "link": f"https://kwork.ru/projects/{w['id']}",
+            "description": html.unescape(str(w.get("description", ""))).replace("\r", ""),
+            "category": "Kwork",
+            "published": datetime.strptime(w["date_active"], "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone(timedelta(hours=3))),
+            "budget": float(w.get("priceLimit") or 0),
+            "budget_max": float(w.get("possiblePriceLimit") or 0),
+            "offers": int(w.get("kwork_count") or 0),
+            "label": "Kwork",
+        })
+    return out
+
+
+def is_match(item: dict[str, Any], keywords: tuple[str, ...] | None) -> bool:
+    """«Для всех» и (если заданы) наши слова."""
+    title = str(item["title"])
+    if FOR_ALL not in title:
+        return False
+    return keywords is None or has_keyword(f"{title} {item['description']}", keywords)
+
+
+def is_free_match(item: dict[str, Any]) -> bool:
+    """Вакансия или конкурс по нашей теме — по заголовку (в описаниях вакансий слова есть у всех)."""
+    title = str(item["title"]).lower()
+    if any(bad in title for bad in FREE_STOP):
+        return False
+    return has_keyword(title, FREE_KEYWORDS)
+
+
+def order_id_of(link: str) -> str:
+    """Номер заказа: FL — из /projects/<номер>/, Kwork — «kw<номер>»."""
+    if "kwork.ru" in link:
+        return "kw" + link.rstrip("/").rsplit("/", 1)[-1]
+    m = re.search(r"/projects/(\d+)", link)
+    return m.group(1) if m else link[-40:]
+
+
+# --- проход --------------------------------------------------------------------------------
+
+async def http_fetch(url: str) -> bytes:
+    """GET с браузерным User-Agent."""
+    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "Mozilla/5.0"}, follow_redirects=True) as c:
+        r = await c.get(url)
+        r.raise_for_status()
+        return r.content
+
+
+async def collect(fetch: Fetch) -> list[dict[str, Any]]:
+    """Подходящие заказы со всех лент; лента недоступна — пропускаем, следующий проход догонит."""
+    found: list[dict[str, Any]] = []
+    for cat, kw in CATEGORIES.items():
+        try:
+            found += [it for it in parse_feed(await fetch(RSS_URL.format(cat))) if is_match(it, kw)]
+        except Exception as exc:  # noqa: BLE001 — сеть/FL
+            logger.warning("биржи: раздел FL {} не прочитан: {}", cat, exc)
+    for cat, kw in KWORK_CATS.items():
+        try:
+            for it in parse_kwork(await fetch(KWORK_URL.format(cat))):
+                if (it["budget_max"] or it["budget"]) >= KWORK_MIN_BUDGET and (
+                        kw is None or has_keyword(f"{it['title']} {it['description']}", kw)):
+                    found.append(it)
+        except Exception as exc:  # noqa: BLE001 — Kwork недоступен или сменил вёрстку
+            logger.warning("биржи: Kwork {} не прочитан: {}", cat, exc)
+    for url, label in FREE_FEEDS.items():
+        try:
+            for it in parse_feed(await fetch(url)):
+                if is_free_match(it):
+                    found.append({**it, "label": label})
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("биржи: лента {} не прочитана: {}", label, exc)
+    return found
+
+
+SCORE_SYSTEM = """Ты помогаешь фрилансеру решить, откликаться ли на заказ с биржи. Кто он и что делает — ниже.
+Брать: задача из его услуг, реально сделать честно, нет красных флагов (работа за отзыв, «тестовое
+бесплатно», мутная схема, бюджет явно не стоит работы). Ответ — только JSON:
+{"verdict": "take" или "skip", "why": "одна короткая фраза, почему"}
+
+Кто он:
+"""
+
+
+async def score(order: ExchangeOrder, router: Any) -> tuple[str, str]:
+    """Оценка Haiku «брать / пропустить». Raises — при сбое модели или мусоре вместо JSON."""
+    prompt = (f"Площадка: {order.platform}\nЗаказ: {order.title}\nРаздел: {order.category or ''}\n"
+              f"Бюджет: {order.budget or 'не указан'}\n\n{order.description[:3000]}")
+    raw = await router.acomplete(prompt=prompt, task_type="assistant", temperature=0, max_tokens=200,
+                                 system_prompt=SCORE_SYSTEM + ABOUT.read_text(encoding="utf-8"),
+                                 raise_on_exhausted=True, metadata={"task": "exchange_score"})
+    m = re.search(r"\{.*\}", raw, re.S)
+    data = json.loads(m.group(0) if m else raw)
+    verdict = "take" if data.get("verdict") == "take" else "skip"
+    return verdict, str(data.get("why") or "")[:300]
+
+
+def message(order: ExchangeOrder) -> tuple[str, list[list[dict]]]:
+    """Сообщение Михаилу о заказе: вердикт, заказ, кнопки «Отклик» и «Открыть»."""
+    if order.verdict == "take":
+        head = f"🟢 Брать — {order.verdict_reason}"
+    elif order.verdict == "skip":
+        head = f"⚪ Пропустить — {order.verdict_reason}"
+    else:
+        head = "🔵 Заказ без оценки"
+    title = html.unescape(order.title).replace(FOR_ALL, "").strip()
+    tag = f"[{order.label}" + (f" · бюджет {order.budget}" if order.budget else "") + "] " if order.label else ""
+    desc = order.description if len(order.description) <= 600 else order.description[:600].rsplit(" ", 1)[0] + "…"
+    text = f"{head}\n\n{tag}{title}\n{order.category or ''}\n\n{desc}"
+    buttons = [[{"text": "✍️ Отклик", "callback_data": f"ex:d:{order.id}"},
+                {"text": "🌐 Открыть заказ", "url": order.link}]]
+    return text, buttons
+
+
+def _today_scored(db: Any) -> int:
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    return sum(1 for at, v in db.execute(select(ExchangeOrder.seen_at, ExchangeOrder.verdict))
+               if v and (at if at.tzinfo else at.replace(tzinfo=timezone.utc)) >= since)
+
+
+async def run_once(fetch: Fetch = http_fetch, router: Any = None) -> int:
+    """Один проход: новые заказы → база → оценка (в пределах лимита) → Михаилу. Возвращает число новых."""
+    from backend.services.assistant_bot import notify_mikhail
+    if router is None:
+        from backend.core.llm_router import LLMRouter
+        router = LLMRouter()
+    now = datetime.now(timezone.utc)
+    fresh = [it for it in await collect(fetch) if now - it["published"] <= MAX_AGE]
+    sent = 0
+    for it in sorted(fresh, key=lambda x: x["published"]):
+        oid = order_id_of(str(it["link"]))
+        with session_module.SessionLocal() as db:
+            if db.get(ExchangeOrder, oid) is not None:
+                continue
+            kwork = it.get("label") == "Kwork"
+            order = ExchangeOrder(
+                id=oid, platform="Kwork" if kwork else "FL.ru", title=str(it["title"]), link=str(it["link"]),
+                description=str(it["description"]), category=str(it["category"]), label=it.get("label"),
+                budget=f"до {int(it['budget_max'] or it['budget'])} ₽" if kwork else None,
+                published_at=it["published"], notified=False)
+            db.add(order)
+            db.commit()
+            if _today_scored(db) < settings.exchange_score_daily_limit:
+                try:
+                    order.verdict, order.verdict_reason = await score(order, router)
+                except Exception as exc:  # noqa: BLE001 — без оценки, но заказ придёт
+                    logger.warning("биржи: оценка {} не вышла: {}", oid, exc)
+                db.commit()
+            text, buttons = message(order)
+            await notify_mikhail(text, buttons)
+            order.notified = True
+            db.commit()
+            sent += 1
+    logger.info("биржи: новых заказов {}", sent)
+    return sent
+
+
+# --- отклик по кнопке (из fl_bot.py) ---------------------------------------------------------
+
+DRAFT_SYSTEM = """Ты пишешь отклик на заказ на бирже {platform} от имени исполнителя. Сведения об исполнителе ниже — используй только их, ничего не выдумывай (ни проектов, ни цифр, ни опыта, которого там нет).
+
+Правила биржи и здравого смысла (если биржа Kwork — оплата и сделка идут через Kwork, FL и его Безопасную сделку не упоминай):
+- Никаких шаблонных фраз («Здравствуйте, готов выполнить ваш заказ», «имею большой опыт»). Первая фраза — сразу про задачу заказчика.
+- Если в заказе есть вопросы или просьбы «в отклике укажите…» — ответь на каждый, в том же порядке, коротко.
+- Покажи, что понял задачу: как именно сделаешь (2–4 конкретных шага или решения), где подводные камни.
+- 1–2 конкретных уточняющих вопроса по делу, не «обсудим детали».
+- Сошлись на 1–2 наших работы, если они правда близки по смыслу. Называй их честно: концепт — это концепт/демо, а не проект для заказчика; не приписывай работам того, чего в описании нет.
+- НЕ пиши в тексте цену, контакты, ссылки на мессенджеры, телефон. Не проси предоплату. Можно упомянуть Безопасную сделку.
+- Если задача явно не наша или мы не можем её сделать честно — так и скажи в подсказках, а отклик всё равно дай короткий.
+- Обращение на «вы», по-человечески, без канцелярита и эмодзи. Длина 700–1800 знаков.
+
+Формат ответа строго:
+<текст отклика, готовый к вставке>
+=====ПОДСКАЗКИ=====
+Приложить: <до 3 работ из списка портфолио, по названию>
+Срок: <дней, реалистично>
+Цена для поля «Стоимость»: <ориентир в рублях или «оставить пустым» с причиной>
+Риски: <1 строка: что насторожило в заказе, или «нет»>
+
+Сведения об исполнителе:
+"""
+
+
+async def order_text(order: ExchangeOrder, fetch: Fetch) -> tuple[str, str]:
+    """Полный текст и бюджет со страницы FL (без входа); Kwork — уже из биржи."""
+    if order.platform == "Kwork":
+        return order.description, order.budget or ""
+    try:
+        page = (await fetch(order.link)).decode("utf-8", "replace")
+    except Exception as exc:  # noqa: BLE001 — пишем по описанию из RSS
+        logger.warning("биржи: страница заказа {} не открылась: {}", order.id, exc)
+        return order.description, ""
+    m = re.search(r'id="projectp\d+"[^>]*>(.*?)</div>', page, re.S)
+    text = order.description
+    if m:
+        raw = re.sub(r"<br\s*/?>", "\n", m.group(1))
+        text = html.unescape(re.sub(r"<[^>]+>", "", raw)).replace("\xa0", " ").strip() or order.description
+    b = re.search(r"<!-- Бюджет -->.*?Бюджет:\s*(.*?)</div>", page, re.S)
+    budget = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", b.group(1))).strip()[:80] if b else ""
+    return text, html.unescape(budget)
+
+
+async def make_draft(order_id: str, *, chat: str, router: Any = None, fetch: Fetch = http_fetch) -> None:
+    """Черновик отклика (Sonnet) по кнопке Михаила: текст блоком кода + подсказки + «Открыть заказ»."""
+    if router is None:
+        from backend.core.llm_router import LLMRouter
+        router = LLMRouter()
+    with session_module.SessionLocal() as db:
+        order = db.get(ExchangeOrder, order_id)
+        if order is None:
+            await send_telegram_message(chat, "Не нашёл этот заказ — он старше базы бота.")
+            return
+        text, budget = await order_text(order, fetch)
+        prompt = (f"Заказ: {order.title}\nРаздел: {order.category or ''}\n"
+                  f"Бюджет заказчика: {budget or order.budget or 'не указан'}\n\nТекст заказа:\n{text}")
+        try:
+            answer = await router.acomplete(
+                prompt=prompt, task_type="architect", max_tokens=2000, raise_on_exhausted=True,
+                system_prompt=DRAFT_SYSTEM.replace("{platform}", order.platform) + ABOUT.read_text(encoding="utf-8"),
+                metadata={"task": "exchange_draft"})
+        except Exception as exc:  # noqa: BLE001 — сообщаем, бот не падает
+            logger.warning("биржи: отклик {} не написан: {}", order_id, exc)
+            await send_telegram_message(chat, f"Не получилось написать отклик: {exc}"[:500])
+            return
+        draft, _, hints = answer.partition(SPLIT)
+        order.draft, order.hints, order.draft_at = draft.strip(), hints.strip(), datetime.now(timezone.utc)
+        db.commit()
+        link = order.link
+    await send_telegram_message(chat, f"<pre>{html.escape(draft.strip())}</pre>", parse_mode="HTML",
+                                buttons=[[{"text": "🌐 Открыть заказ и вставить", "url": link}]])
+    if hints.strip():
+        await send_telegram_message(chat, "📎 " + hints.strip())
+
+
+async def watch_loop() -> None:
+    """Раз в 10 минут проход по биржам. Только в процессе с замком и при включённом флаге."""
+    from backend.core.single_process import lock_for
+    if not settings.exchange_watch_enabled or lock_for("exchange_watch") is None:
+        return
+    logger.info("биржи: цикл в этом процессе")
+    while True:
+        try:
+            await run_once()
+        except Exception as exc:  # noqa: BLE001 — сбой прохода не роняет цикл
+            logger.warning("биржи: проход упал: {}", exc)
+        await asyncio.sleep(INTERVAL_S)

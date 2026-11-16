@@ -49,6 +49,7 @@ async def send_telegram_message(
     chat_id: str | int, message: str,
     *, buttons: list[list[dict]] | None = None,
     token: str | None = None,
+    parse_mode: str | None = None,
 ) -> bool:
     """Шлёт сообщение в КОНКРЕТНЫЙ чат. False если не настроен/упал.
 
@@ -63,6 +64,7 @@ async def send_telegram_message(
         buttons: необязательная клавиатура — список рядов кнопок вида
             `{"text": ..., "url": ...}`.
         token: бот, от имени которого пишем. По умолчанию — бот Студии.
+        parse_mode: «HTML» — разметка (блок <pre> копируется касанием); по умолчанию — текст.
 
     Returns:
         True если Telegram принял сообщение.
@@ -83,6 +85,8 @@ async def send_telegram_message(
     }
     if buttons:
         payload["reply_markup"] = {"inline_keyboard": buttons}
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
     try:
         async with telegram_client(10.0) as client:
             r = await client.post(url, json=payload)

@@ -27,7 +27,7 @@ from backend.api.leads import get_db
 from backend.api.prospects import LettersIn, ProspectIn, ProspectOut, put_letters, upsert_prospect
 from backend.core.settings import settings
 from backend.db.models import AssistantJob, Prospect, ProspectStatus
-from backend.services.letter_check import check_letters
+from backend.services.letter_check import check_letters, check_subject, check_text
 from backend.services.assistant_bot import notify_mikhail
 from backend.services.prospect_tracking import MSK
 
@@ -61,6 +61,15 @@ def _job_out(job: AssistantJob, p: Prospect | None) -> dict[str, Any]:
     """Задача для исполнителя: всё, что нужно скиллу, без похода в панель."""
     if p is None:   # анализ ниш — без карточки
         return {"id": str(job.id), "kind": job.kind, "args": job.args or {}, "prospect": None}
+    out = _with_prospect(job, p)
+    if job.kind == "followup":
+        sent = (p.letters or {}).get("sent") or {}
+        out["followup"] = {"reason": (job.args or {}).get("reason"),
+                           "first": {"subject": sent.get("subject"), "body": sent.get("body")}}
+    return out
+
+
+def _with_prospect(job: AssistantJob, p: Prospect) -> dict[str, Any]:
     return {
         "id": str(job.id), "kind": job.kind,
         "prospect": {
@@ -98,11 +107,12 @@ def _pick(db: Session, now: datetime, kinds: set[str]) -> tuple[str, Prospect | 
                             .order_by(Prospect.updated_at)).all():
             if fails.get((p.id, "letters"), 0) < MAX_FAILS:
                 return "letters", p
-    # Анализ ниш по команде Михаила (16.11) — задача уже стоит в очереди, без карточки.
-    niches = db.scalars(select(AssistantJob).where(AssistantJob.kind == "niches", AssistantJob.status == "queued")
-                        .order_by(AssistantJob.started_at)).first()
-    if niches is not None:
-        return "niches", niches
+    # Дожим (этап 3) и анализ ниш (16.11) — задачи уже стоят в очереди.
+    for kind in ("followup", "niches"):
+        queued = db.scalars(select(AssistantJob).where(AssistantJob.kind == kind, AssistantJob.status == "queued")
+                            .order_by(AssistantJob.started_at)).first()
+        if queued is not None:
+            return kind, queued
     # Отмеченные Михаилом кнопкой «Разобрать» (16.11) — и на паузе, и сверх дневного лимита.
     queued = db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.QUEUED,
                                                Prospect.website.is_not(None))).all()
@@ -148,7 +158,8 @@ def claim(kinds: str = Query(default="letters,research"),
         return {"job": None}
     kind, item = picked
     if isinstance(item, AssistantJob):
-        job, p = item, None
+        job = item
+        p = db.get(Prospect, job.prospect_id) if job.prospect_id else None
         job.status, job.started_at = "running", now
     else:
         job, p = AssistantJob(kind=kind, prospect_id=item.id, status="running", started_at=now), item
@@ -217,7 +228,32 @@ class FinishIn(BaseModel):
 
 _EXPECTED = {"letters": ProspectStatus.DRAFTED, "research": ProspectStatus.RESEARCHED}
 _NOT_SAVED = {"letters": "письмо не положено в карточку", "research": "разбор не положен в карточку",
-              "niches": "анализ ниш не положен"}
+              "niches": "анализ ниш не положен", "followup": "дожим не положен в карточку"}
+
+
+class FollowupIn(BaseModel):
+    """Второе письмо (дожим) от исполнителя."""
+
+    subject: str = Field(min_length=3, max_length=200)
+    body: str = Field(min_length=20, max_length=4000)
+
+
+@router.put("/prospects/{prospect_id}/followup", dependencies=[Depends(require_runner)])
+def runner_followup(prospect_id: uuid.UUID, body: FollowupIn, db: Session = Depends(get_db)) -> dict[str, str]:
+    """Дожим от исполнителя — только в карточку текущей задачи «дожим»; проверка текста кодом.
+
+    Raises:
+        HTTPException: 403 — не текущая задача; 422 — `detail.check` с причинами.
+    """
+    _running_job_for(db, prospect_id, "followup")
+    found = check_subject(body.subject) + check_text(body.body, kind="email")
+    if found:
+        raise HTTPException(status_code=422, detail={"check": {"дожим": found}})
+    p = db.get(Prospect, prospect_id)
+    fu = (p.letters or {}).get("followup") or {}
+    p.letters = {**(p.letters or {}), "followup": {**fu, "draft": body.model_dump()}}
+    db.commit()
+    return {"status": "ok"}
 
 
 class NicheIn(BaseModel):
@@ -265,7 +301,8 @@ def niches_message(job: AssistantJob) -> tuple[str, list[list[dict]]]:
         if n.get("sources"):
             lines.append("   Источники: " + ", ".join(n["sources"]))
         buttons.append([{"text": f"🔎 {i + 1}. {n['niche']}"[:60], "callback_data": f"asst:nf:{job.id}:{i}"}])
-    lines.append("\nКнопка — план поиска в 2ГИС по этим городам с ценой; запущу только после «утверждаю».")
+    lines.append("\nКнопка — план поиска в 2ГИС по этим городам с ценой и разбором 3 найденных; "
+                 "запущу только после «утверждаю».")
     return "\n".join(lines)[:4000], buttons
 
 
@@ -291,6 +328,9 @@ def finish(job_id: uuid.UUID, body: FinishIn, background: BackgroundTasks,
     if job.kind == "niches":
         if ok and not job.result:
             ok, error = False, _NOT_SAVED["niches"]
+    elif job.kind == "followup":
+        if ok and not ((p.letters or {}).get("followup") or {}).get("draft"):
+            ok, error = False, _NOT_SAVED["followup"]
     elif ok and (p is None or p.status != _EXPECTED[job.kind]):
         ok, error = False, _NOT_SAVED[job.kind]
     previous = db.scalars(select(AssistantJob).where(AssistantJob.finished_at.is_not(None))
@@ -302,7 +342,14 @@ def finish(job_id: uuid.UUID, body: FinishIn, background: BackgroundTasks,
     job.log = (body.log or "")[-LOG_LIMIT:] or None
     db.commit()
     name = p.name if p else ("анализ ниш" if job.kind == "niches" else "?")
-    if ok and job.kind == "niches":
+    if ok and job.kind == "followup":
+        from backend.services.followup import REASONS
+        fu = p.letters["followup"]
+        background.add_task(notify_mikhail,
+                            f"✉️ Дожим готов: {name} — {REASONS.get(fu.get('reason'), '')}.\n\n"
+                            f"Тема: {fu['draft']['subject']}\n\n{fu['draft']['body']}\n\n"
+                            f"Отправить — кнопкой в карточке: {PANEL_URL}")
+    elif ok and job.kind == "niches":
         text, buttons = niches_message(job)
         background.add_task(notify_mikhail, text, buttons)
     elif ok and job.kind == "letters":

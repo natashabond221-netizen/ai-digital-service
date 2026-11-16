@@ -25,12 +25,13 @@ def _utc(at: datetime) -> datetime:
     return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
-def build_morning_report(db: Session, day: date) -> str:
+def build_morning_report(db: Session, day: date, followups: list[str] | None = None) -> str:
     """Текст отчёта за сутки `day` по Москве плюс то, что ждёт Михаила сейчас.
 
     Args:
         db: Сессия БД.
         day: Отчётные сутки (обычно вчера по МСК).
+        followups: кому этим утром поставлен дожим (этап 3).
 
     Returns:
         Текст для Telegram.
@@ -76,8 +77,10 @@ def build_morning_report(db: Session, day: date) -> str:
         f"Выбрать зацепки: {count(ProspectStatus.RESEARCHED)} · "
         f"Отправить письмо: {count(ProspectStatus.DRAFTED)}",
         f"В очереди с сайтом: {count(ProspectStatus.QUEUED, Prospect.website.is_not(None))}",
-        PANEL_URL,
     ]
+    if followups:
+        lines.append(f"Дожим: пишу второе письмо — {', '.join(followups)}; пришлю на проверку.")
+    lines.append(PANEL_URL)
     return "\n".join(lines)
 
 
@@ -111,8 +114,10 @@ async def report_loop(*, hour: int = 8) -> None:
         await asyncio.sleep(seconds_until(datetime.now(timezone.utc), hour=hour))
         try:
             yesterday = datetime.now(MSK).date() - timedelta(days=1)
+            from backend.services.followup import queue_followups
             with SessionLocal() as db:
-                text = build_morning_report(db, yesterday)
+                names = queue_followups(db, datetime.now(timezone.utc))
+                text = build_morning_report(db, yesterday, followups=names)
             await notify_mikhail(text)
         except Exception as exc:  # noqa: BLE001 — отчёт не должен ронять цикл
             logger.warning("утренний отчёт не ушёл: {}", exc)

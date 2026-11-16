@@ -291,3 +291,22 @@ def test_длинные_поля_ниш_обрезает_код_а_не_пане
 
 def test_сколько_ниш_в_задаче():
     assert "Найди веб-поиском 2 " in kr.niches_prompt({**NICHES_JOB, "args": {"cities": ["Москва"], "count": 2}})
+
+
+# --- дожим (этап 3): без интернета, как письма -------------------------------------
+
+FOLLOWUP_JOB = {"id": "j7", "kind": "followup", "prospect": {**LETTERS_JOB["prospect"], "id": "p7"},
+                "followup": {"reason": "opened", "first": {"subject": "Заявки после 18:00", "body": "Первое письмо."}}}
+FOLLOWUP = {"subject": "Вечерние заявки", "body": "Здравствуйте! Коротко ещё раз."}
+
+
+def test_дожим_пишет_модель_кладёт_код():
+    api, seen = FakeApi(FOLLOWUP_JOB), []
+    out = kr.run_once(api=api, run=_claude(OK, writes={"job": FOLLOWUP_JOB, "data": FOLLOWUP}, seen=seen),
+                      collect=lambda j: pytest.fail("для дожима карты не собираем"))
+    assert out == "done"
+    assert ("PUT", "/runner/prospects/p7/followup", FOLLOWUP) in api.calls
+    cmd, prompt = seen[0]
+    tools = cmd[cmd.index("--tools") + 1]
+    assert "WebSearch" not in tools and "WebFetch" not in tools
+    assert "Первое письмо." in prompt and "открыл" in prompt and "Заявки после 18:00" in prompt
