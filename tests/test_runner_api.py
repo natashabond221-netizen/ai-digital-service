@@ -290,3 +290,34 @@ def test_письмо_с_замечаниями_исполнителю_не_пр
     assert any("видели" in x for x in r.json()["detail"]["check"]["А"])
     with db_factory() as s:
         assert s.get(Prospect, pid).status == ProspectStatus.CHOSEN
+
+
+def _requested(db_factory, name) -> uuid.UUID:
+    pid = _prospect(db_factory, ProspectStatus.QUEUED, name=name)
+    with db_factory() as s:
+        p = s.get(Prospect, pid)
+        p.razbor = {**p.razbor, "research_requested_at": "2026-11-16T05:00:00+00:00"}
+        s.commit()
+    return pid
+
+
+def test_отмеченные_михаилом_разбираются_и_на_паузе(client, db_factory):
+    """16.11: кнопка «Разобрать» — отмеченная карточка идёт даже при kinds=letters, раньше остальной очереди."""
+    _prospect(db_factory, ProspectStatus.QUEUED, name="Не отмечен", created_shift_min=-60)
+    pid = _requested(db_factory, "Отмечен")
+    job = client.post("/runner/jobs/claim?kinds=letters", headers=AUTH).json()["job"]
+    assert job["kind"] == "research" and job["prospect"]["id"] == str(pid)
+
+
+def test_письма_раньше_отмеченных(client, db_factory):
+    _requested(db_factory, "Отмечен")
+    _prospect(db_factory, ProspectStatus.CHOSEN, name="Выбран", choice={"hooks": [1], "approach": "А"})
+    assert client.post("/runner/jobs/claim?kinds=letters", headers=AUTH).json()["job"]["kind"] == "letters"
+
+
+def test_отмеченные_не_держит_дневной_лимит(client, db_factory):
+    for n in range(2):
+        _job(db_factory, _prospect(db_factory, ProspectStatus.RESEARCHED, name=f"было {n}"),
+             status="done", minutes_ago=10)
+    pid = _requested(db_factory, "Отмечен")
+    assert client.post("/runner/jobs/claim", headers=AUTH).json()["job"]["prospect"]["id"] == str(pid)

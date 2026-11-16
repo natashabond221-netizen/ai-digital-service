@@ -1,0 +1,149 @@
+"""MCP-сервер aids-panel — инструменты ассистента (этап 2), спека 2026-11-13 §4.
+
+Платный поиск по картам проходит только по утверждённой Михаилом задаче: проверка в
+самом инструменте, а не только в графе.
+"""
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from backend.core.settings import settings
+from backend.db.models import AssistantJob, AssistantTask, Base, HunterJob, Prospect, ProspectEvent, ProspectStatus
+from backend.mcp import aids_panel
+from tests.conftest import register_sqlite_json_merge
+
+
+@pytest.fixture()
+def factory(monkeypatch):
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    register_sqlite_json_merge(engine)
+    Base.metadata.create_all(engine)
+    f = sessionmaker(bind=engine, autoflush=False)
+    import backend.db.session as session_module
+    monkeypatch.setattr(session_module, "SessionLocal", f)
+    monkeypatch.setattr(settings, "apify_token", "t")
+    return f
+
+
+@pytest.fixture()
+def started(monkeypatch):
+    calls: list[dict] = []
+    monkeypatch.setattr(aids_panel, "_start_maps", lambda **k: calls.append(k))
+    return calls
+
+
+def call(name, args=None):
+    return asyncio.run(aids_panel.call_tool(name, args or {}))
+
+
+def _p(f, name, status=ProspectStatus.QUEUED, city="Казань", website="https://x.ru", email=None, **razbor):
+    with f() as s:
+        p = Prospect(source="2gis", source_id=uuid.uuid4().hex, name=name, city=city, status=status,
+                     website=website, email=email, razbor=razbor)
+        s.add(p)
+        s.commit()
+        return p.id
+
+
+SEARCH = {"niche": "мебель на заказ", "cities": ["Казань"], "per_city": 10, "only_site": True}
+
+
+def _task(f, status, plan_args=SEARCH) -> str:
+    with f() as s:
+        t = AssistantTask(source="voice", raw_text="найди", status=status,
+                          plan=[{"tool": "maps_search", "args": plan_args, "needs_approval": True}])
+        s.add(t)
+        s.commit()
+        return str(t.id)
+
+
+def test_оценка_поиска(factory):
+    r = call("maps_estimate", {"cities": ["Казань", "Пермь"], "per_city": 10})
+    assert r["estimate_usd"] > 0 and r["daily_budget_usd"] == settings.apify_daily_budget_usd
+
+
+def test_поиск_без_утверждения_не_запускается(factory, started):
+    with pytest.raises(aids_panel.ToolFailed, match="утвержд"):
+        call("maps_search", {**SEARCH, "task_id": _task(factory, "waiting_approval")})
+    with pytest.raises(aids_panel.ToolFailed):
+        call("maps_search", {**SEARCH, "task_id": str(uuid.uuid4())})
+    assert started == []
+    with factory() as s:
+        assert s.scalars(select(HunterJob)).all() == []
+
+
+def test_поиск_только_с_утверждёнными_параметрами(factory, started):
+    tid = _task(factory, "running")
+    with pytest.raises(aids_panel.ToolFailed):
+        call("maps_search", {**SEARCH, "per_city": 200, "task_id": tid})
+    assert started == []
+
+
+def test_утверждённый_поиск_запускает_hunter(factory, started):
+    r = call("maps_search", {**SEARCH, "task_id": _task(factory, "running")})
+    with factory() as s:
+        job = s.scalars(select(HunterJob)).one()
+    assert r["job_id"] == str(job.id) and job.params["cities"] == ["Казань"]
+    assert started[0]["niche"] == "мебель на заказ" and started[0]["per_city"] == 10
+
+
+def test_разобрать_отмечает_карточки_города(factory):
+    _p(factory, "Без сайта", website=None)
+    _p(factory, "Пермь", city="Пермь")
+    _p(factory, "Уже отмечен", research_requested_at="2026-11-16T00:00:00+00:00")
+    _p(factory, "Б", email="b@b.ru")
+    _p(factory, "А")
+    _p(factory, "В")
+    r = call("queue_research", {"city": "казань", "count": 2})
+    assert r["marked"][0] == "Б" and len(r["marked"]) == 2 and r["marked"][1] in ("А", "В")
+    with factory() as s:
+        marked = {p.name for p in s.scalars(select(Prospect)) if p.razbor.get("research_requested_at")}
+    assert marked == {"Б", r["marked"][1], "Уже отмечен"}
+
+
+def test_очередь_и_исполнитель(factory):
+    pid = _p(factory, "Рондо", research_requested_at="x")
+    _p(factory, "Не отмечен")
+    _p(factory, "Ждёт", status=ProspectStatus.RESEARCHED)
+    with factory() as s:
+        s.add(AssistantJob(kind="research", prospect_id=pid, status="running",
+                           started_at=datetime.now(timezone.utc)))
+        s.commit()
+    r = call("queue_status")
+    assert r["queued"] == 1 and r["requested"] == 1 and r["researched_wait_choice"] == 1
+    assert r["running"] == {"kind": "research", "name": "Рондо"}
+
+
+def test_воронка_за_период(factory):
+    old = _p(factory, "Старый", status=ProspectStatus.SENT)
+    new = _p(factory, "Новый", status=ProspectStatus.SENT)
+    now = datetime.now(timezone.utc)
+    with factory() as s:
+        s.add_all([ProspectEvent(prospect_id=old, kind="sent", at=now - timedelta(days=30)),
+                   ProspectEvent(prospect_id=new, kind="sent", at=now - timedelta(days=1)),
+                   ProspectEvent(prospect_id=new, kind="open", at=now)])
+        s.commit()
+    r = call("funnel_report", {"days": 7})
+    assert r["events"] == {"sent": 1, "open": 1} and r["status"]["sent"] == 2
+
+
+def test_список_разборов(factory):
+    _p(factory, "Рондо", status=ProspectStatus.DRAFTED)
+    _p(factory, "Очередь")
+    r = call("prospects_list", {"status": "drafted"})
+    assert [x["name"] for x in r["items"]] == ["Рондо"]
+
+
+def test_итог_поиска_михаилу():
+    text = aids_panel.maps_summary({"found": 12, "queued_site": 8, "queued_phone": 3, "duplicates": 1,
+                                    "apify_charged_usd": 0.31, "errors": ["Пермь (2gis): дневной бюджет Apify"]},
+                                   "done")
+    assert "найдено 12" in text and "с сайтом 8" in text and "$0.31" in text and "дневной бюджет" in text
+    assert "упал" in aids_panel.maps_summary({}, "failed")

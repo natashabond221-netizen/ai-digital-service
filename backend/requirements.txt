@@ -11,6 +11,7 @@ litellm
 
 # Multi-agent orchestration
 langgraph>=1.2,<2.0
+mcp==2.3.0   # 16.11 ассистент: MCP-сервер aids-panel (backend/mcp), API 2.x — MCPServer
 
 # Persistence
 sqlalchemy

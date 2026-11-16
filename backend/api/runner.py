@@ -96,6 +96,14 @@ def _pick(db: Session, now: datetime, kinds: set[str]) -> tuple[str, Prospect] |
                             .order_by(Prospect.updated_at)).all():
             if fails.get((p.id, "letters"), 0) < MAX_FAILS:
                 return "letters", p
+    # Отмеченные Михаилом кнопкой «Разобрать» (16.11) — и на паузе, и сверх дневного лимита.
+    queued = db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.QUEUED,
+                                               Prospect.website.is_not(None))).all()
+    requested = sorted((p for p in queued if (p.razbor or {}).get("research_requested_at")),
+                       key=lambda p: p.razbor["research_requested_at"])
+    for p in requested:
+        if fails.get((p.id, "research"), 0) < MAX_FAILS:
+            return "research", p
     if "research" not in kinds:
         return None
 

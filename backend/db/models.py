@@ -766,6 +766,50 @@ class AssistantJob(Base):
     log: Mapped[str | None] = mapped_column(Text)
 
 
+class AssistantTask(Base):
+    """Команда Михаила ассистенту (голос или текст в админ-чате бота), этап 2.
+
+    status: new → clarifying | waiting_approval → running → done | failed | cancelled.
+    plan — шаги с ценой. «Утверждаю» засчитывается только кнопкой под сообщением плана или
+    ответом (reply) на него — сообщение несёт метку «задача <8 знаков id>». Спека 2026-11-13 §3, §5.
+    """
+
+    __tablename__ = "assistant_tasks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                 server_default=func.now())
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    raw_text: Mapped[str] = mapped_column(Text, nullable=False)
+    intent: Mapped[str | None] = mapped_column(String(32))
+    params: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    plan: Mapped[list | None] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="new", index=True)
+    reply: Mapped[str | None] = mapped_column(Text)
+    cost_usd: Mapped[float | None] = mapped_column(Float)
+
+
+class AssistantStep(Base):
+    """Шаг графа ассистента: Input → Reasoning → Tool Call → Output (принцип обсервации)."""
+
+    __tablename__ = "assistant_steps"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("assistant_tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    n: Mapped[int] = mapped_column(Integer, nullable=False)
+    node: Mapped[str] = mapped_column(String(32), nullable=False)
+    input: Mapped[dict | None] = mapped_column(JSONB)
+    reasoning: Mapped[str | None] = mapped_column(Text)
+    tool_call: Mapped[dict | None] = mapped_column(JSONB)
+    output: Mapped[dict | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    ms: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[float | None] = mapped_column(Float)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class ChatSession(Base):
     """Сессия диалога с AI-Консультантом."""
 

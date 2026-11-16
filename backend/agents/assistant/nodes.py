@@ -1,0 +1,217 @@
+"""Узлы графа ассистента. Модель только понимает фразу; план, цену и подтверждение — код.
+
+Каждый узел пишет шаг в assistant_steps: Input → Reasoning → Tool Call → Output.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from typing import Any
+
+from loguru import logger
+from sqlalchemy import func, select
+
+import backend.db.session as session_module
+from backend.agents.assistant.state import AssistantState
+from backend.db.models import AssistantStep, AssistantTask
+from backend.mcp import aids_panel
+
+INTENTS = {"find_companies", "research", "report", "queue", "unknown"}
+RESEARCH_MAX = 10   # за одну команду — бережём лимит подписки исполнителя
+
+SYSTEM = """Ты разбираешь команду владельца агентства для его ассистента. Верни ТОЛЬКО JSON:
+{"intent": "...", "params": {...}, "reasoning": "одна фраза почему", "question": null}
+
+intent — одно из:
+- find_companies — найти компании на картах. params: niche (ниша словами, как ищут на картах),
+  cities (список городов), count (карточек на город, по умолчанию 30), only_site (true, если не
+  сказано «и без сайта»).
+- research — разобрать карточки из очереди. params: count (сколько), city (город или null).
+- report — отчёт/воронка/что за период. params: days (1 — вчера/сегодня, 7 — неделя, 30 — месяц).
+- queue — что в очереди, чем занят исполнитель. params: {}.
+- unknown — непонятно или другое. question: один короткий вопрос, что сделать.
+Не выдумывай города и ниши, которых нет в команде."""
+
+
+def log_step(task_id: str, node: str, *, input: dict | None = None, reasoning: str | None = None,
+             tool_call: dict | None = None, output: dict | None = None, error: str | None = None,
+             started: float | None = None) -> None:
+    """Пишет шаг графа в журнал assistant_steps."""
+    tid = uuid.UUID(task_id)
+    with session_module.SessionLocal() as db:
+        n = (db.scalar(select(func.count()).select_from(AssistantStep).where(AssistantStep.task_id == tid)) or 0) + 1
+        db.add(AssistantStep(task_id=tid, n=n, node=node, input=input, reasoning=reasoning,
+                             tool_call=tool_call, output=output, error=error,
+                             ms=int((time.monotonic() - started) * 1000) if started else None))
+        db.commit()
+
+
+def update_task(task_id: str, **fields: Any) -> None:
+    """Обновляет строку задачи."""
+    with session_module.SessionLocal() as db:
+        t = db.get(AssistantTask, uuid.UUID(task_id))
+        for k, v in fields.items():
+            setattr(t, k, v)
+        db.commit()
+
+
+def _parse(text: str) -> dict[str, Any]:
+    """JSON из ответа модели (допускает обёртку ```json)."""
+    m = re.search(r"\{.*\}", text, re.S)
+    data = json.loads(m.group(0) if m else text)
+    if not isinstance(data, dict):
+        raise ValueError("ответ модели — не объект")
+    return data
+
+
+async def understand(state: AssistantState, router: Any) -> AssistantState:
+    """Модель раскладывает фразу в намерение и поля; сбой — честное «не понял»."""
+    started = time.monotonic()
+    try:
+        raw = await router.acomplete(prompt=state["raw_text"], task_type="fast", system_prompt=SYSTEM,
+                                     temperature=0, max_tokens=400, raise_on_exhausted=True,
+                                     metadata={"task": "assistant_understand"})
+        data = _parse(raw)
+    except Exception as exc:  # noqa: BLE001 — сеть, модель, мусор вместо JSON
+        logger.warning("assistant understand: {}", exc)
+        log_step(state["task_id"], "understand", input={"text": state["raw_text"]}, error=str(exc)[:500],
+                 started=started)
+        reply = "Не понял команду — модель сейчас недоступна или ответила непонятно. Повторите текстом."
+        update_task(state["task_id"], status="failed", reply=reply)
+        return {"failed": True, "reply": reply}
+    intent = data.get("intent") if data.get("intent") in INTENTS else "unknown"
+    params = data.get("params") if isinstance(data.get("params"), dict) else {}
+    question = data.get("question")
+    if intent == "find_companies" and not (params.get("niche") and params.get("cities")):
+        question = "Кого и в каком городе искать? Например: «10 мебельных в Казани с сайтом»."
+    elif intent != "unknown":
+        question = None   # понятная команда — не переспрашиваем, даже если модель приложила вопрос
+    if intent == "unknown" and not question:
+        question = "Что сделать: найти компании, разобрать очередь или прислать отчёт?"
+    log_step(state["task_id"], "understand", input={"text": state["raw_text"]}, reasoning=data.get("reasoning"),
+             output={"intent": intent, "params": params, "question": question}, started=started)
+    update_task(state["task_id"], intent=intent, params=params)
+    return {"intent": intent, "params": params, "question": question}
+
+
+def clarify(state: AssistantState) -> AssistantState:
+    """Один вопрос Михаилу; ответ придёт новой командой."""
+    update_task(state["task_id"], status="clarifying", reply=state["question"])
+    return {"reply": state["question"]}
+
+
+def _int(value: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+async def plan(state: AssistantState) -> AssistantState:
+    """Намерение → шаги инструментов с ценой. Платные шаги помечены needs_approval."""
+    started = time.monotonic()
+    p, intent, tool_call = state["params"], state["intent"], None
+    if intent == "find_companies":
+        cities = [str(c).strip() for c in p["cities"] if str(c).strip()][:10]
+        args = {"niche": str(p["niche"]).strip(), "cities": cities,
+                "per_city": _int(p.get("count"), 30, 10, 200), "only_site": p.get("only_site") is not False}
+        est = await aids_panel.call_tool("maps_estimate", {"cities": cities, "per_city": args["per_city"]})
+        tool_call = {"tool": "maps_estimate", "output": est}
+        steps = [{"tool": "maps_search", "args": args, "needs_approval": True,
+                  "est_usd": est["estimate_usd"], "daily_budget_usd": est["daily_budget_usd"]}]
+    elif intent == "research":
+        steps = [{"tool": "queue_research", "needs_approval": False,
+                  "args": {"count": _int(p.get("count"), 3, 1, RESEARCH_MAX), "city": p.get("city") or None}}]
+    elif intent == "report":
+        steps = [{"tool": "funnel_report", "args": {"days": _int(p.get("days"), 7, 1, 90)}, "needs_approval": False}]
+    else:
+        steps = [{"tool": "queue_status", "args": {}, "needs_approval": False}]
+    log_step(state["task_id"], "plan", input={"intent": intent, "params": p}, tool_call=tool_call,
+             output={"plan": steps}, started=started)
+    update_task(state["task_id"], plan=steps, cost_usd=sum(s.get("est_usd", 0) for s in steps) or None)
+    return {"plan": steps}
+
+
+def understood(intent: str, step: dict[str, Any]) -> str:
+    """Первая строка ответа «Понял: …» — Михаил видит, если слово ослышалось."""
+    a = step["args"]
+    if intent == "find_companies":
+        site = ", только с сайтом" if a["only_site"] else ""
+        return f"Понял: найти «{a['niche']}» — {', '.join(a['cities'])}, {a['per_city']} карточек на город{site}."
+    if intent == "research":
+        return f"Понял: разобрать {a['count']} из очереди" + (f" ({a['city']})." if a["city"] else ".")
+    if intent == "report":
+        return f"Понял: отчёт за {a['days']} дн."
+    return "Понял: что в очереди и чем занят исполнитель."
+
+
+def gate(state: AssistantState) -> AssistantState:
+    """Human-in-the-loop: платное ждёт «Утверждаю» — правило в коде, не в промпте."""
+    paid = [s for s in state["plan"] if s["needs_approval"]]
+    first = state["plan"][0]
+    if paid:
+        s = paid[0]
+        reply = (f"{understood(state['intent'], first)}\n"
+                 f"Поиск по картам (Apify) ≈ ${s['est_usd']:.2f}, дневной лимит ${s['daily_budget_usd']:.2f}.\n"
+                 "Утвердить? Кнопка ниже или ответьте на это сообщение «утверждаю». План действует 30 минут.")
+        update_task(state["task_id"], status="waiting_approval", reply=reply)
+        log_step(state["task_id"], "gate", output={"approval": True})
+        return {"approval": True, "reply": reply}
+    log_step(state["task_id"], "gate", output={"approval": False})
+    return {"approval": False}
+
+
+async def execute(state: AssistantState) -> AssistantState:
+    """Вызывает инструменты плана через MCP aids-panel."""
+    update_task(state["task_id"], status="running")
+    results = []
+    for step in state["plan"]:
+        started = time.monotonic()
+        args = {**step["args"], "task_id": state["task_id"]} if step["tool"] == "maps_search" else step["args"]
+        try:
+            out = await aids_panel.call_tool(step["tool"], args)
+        except aids_panel.ToolFailed as exc:
+            log_step(state["task_id"], "execute", tool_call={"tool": step["tool"], "args": args},
+                     error=str(exc)[:500], started=started)
+            reply = f"{understood(state['intent'], state['plan'][0])}\nНе получилось: {exc}"
+            update_task(state["task_id"], status="failed", reply=reply)
+            return {"failed": True, "reply": reply}
+        log_step(state["task_id"], "execute", tool_call={"tool": step["tool"], "args": args}, output=out,
+                 started=started)
+        results.append(out)
+    return {"results": results}
+
+
+EVENT_NAMES = {"sent": "отправлено", "opened": "открыто", "clicked": "переходов по ссылке",
+               "preview": "превью", "replied": "ответов", "bounced": "не доставлено"}
+STATUS_NAMES = {"queued": "в очереди", "researched": "ждут выбора зацепок", "chosen": "пишется письмо",
+                "drafted": "письмо готово", "approved": "одобрено", "sent": "отправлено",
+                "replied": "ответили", "skipped": "не писать"}
+
+
+def report_out(state: AssistantState) -> AssistantState:
+    """Короткий ответ Михаилу по результату."""
+    intent, out = state["intent"], state["results"][0]
+    head = understood(intent, state["plan"][0])
+    if intent == "find_companies":
+        body = "Запустил поиск. Пришлю итог сюда, когда закончится (обычно 5–15 минут)."
+    elif intent == "research":
+        body = (f"Отметил для разбора: {', '.join(out['marked'])}. Исполнитель берёт по одной, "
+                "разборы придут сюда с кнопками." if out["marked"]
+                else "В очереди нет подходящих карточек с сайтом.")
+    elif intent == "report":
+        ev = ", ".join(f"{EVENT_NAMES.get(k, k)} {v}" for k, v in out["events"].items()) or "событий нет"
+        st = ", ".join(f"{STATUS_NAMES.get(k, k)} {v}" for k, v in out["status"].items()) or "карточек нет"
+        body = f"Письма за {out['days']} дн.: {ev}.\nКарточки: {st}."
+    else:
+        run = out["running"]
+        busy = (f"{'разбирает' if run['kind'] == 'research' else 'пишет письмо'} «{run['name']}»"
+                if run else "свободен")
+        body = (f"В очереди {out['queued']}, отмечено к разбору {out['requested']}, "
+                f"ждут выбора зацепок {out['researched_wait_choice']}. Исполнитель {busy}.")
+    reply = f"{head}\n{body}"
+    log_step(state["task_id"], "report_out", output={"reply": reply})
+    update_task(state["task_id"], status="done", reply=reply)
+    return {"reply": reply}

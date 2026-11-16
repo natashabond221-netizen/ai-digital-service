@@ -1444,15 +1444,24 @@ def render_prospects() -> None:
     if queued:
         with_site = [it for it in queued if it.get("website")]
         with st.expander(f"📥 Очередь из Hunter: {len(queued)} (с сайтом — {len(with_site)}) — "
-                         "скажите Claude «разбери очередь»"):
+                         "отметьте строки и нажмите «Разобрать»"):
             only_site = st.checkbox("Только с сайтом", True, key="pq_site")
-            rows = [{"Компания": it["name"], "Город": it.get("city"), "Сайт": it.get("website"),
+            shown = with_site if only_site else queued
+            rows = [{"Разбор": "⏳ у исполнителя" if (it.get("razbor") or {}).get("research_requested_at") else "",
+                     "Компания": it["name"], "Город": it.get("city"), "Сайт": it.get("website"),
                      "Почта": it.get("email"), "Карточка": it.get("summary"),
                      "2ГИС": ((it.get("razbor") or {}).get("card") or {}).get("url")}
-                    for it in (with_site if only_site else queued)]
-            st.dataframe(rows, hide_index=True, width="stretch",
-                         column_config={"Сайт": st.column_config.LinkColumn(),
-                                        "2ГИС": st.column_config.LinkColumn(display_text="открыть")})
+                    for it in shown]
+            picked = st.dataframe(rows, hide_index=True, width="stretch", key="pq_table",
+                                  on_select="rerun", selection_mode="multi-row",
+                                  column_config={"Сайт": st.column_config.LinkColumn(),
+                                                 "2ГИС": st.column_config.LinkColumn(display_text="открыть")})
+            chosen = [shown[i] for i in picked.selection.rows if shown[i].get("website")]
+            if st.button(f"Разобрать выбранные ({len(chosen)})", key="pq_go", disabled=not chosen):
+                for it in chosen:
+                    _api_post(f"/leads/prospects/{it['id']}/research", {})
+                st.success(f"Отдано исполнителю: {len(chosen)}. Разбор придёт в Telegram, "
+                           "по одной карточке за раз (≈10–15 мин каждая).")
     if not items:
         st.info("Разборов пока нет. Скилл /b2b-kp кладёт их сюда сам.")
         return

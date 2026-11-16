@@ -1,0 +1,182 @@
+"""MCP-сервер `aids-panel` — инструменты ассистента Михаила (этап 2).
+
+Спека: docs/superpowers/specs/2026-11-13-assistant-design.md §4. Тонкая обёртка над тем же,
+что делают ручки панели: поиск по картам (Hunter), очередь разборов, воронка. Граф
+ассистента вызывает инструменты в процессе через `call_tool` — каждый вызов можно
+залогировать, подменить в тестах и отдать другому агенту.
+
+Human-in-the-loop: `maps_search` тратит деньги (Apify) и запускается только по задаче,
+которую Михаил утвердил (status=running), и только с параметрами из её плана. Проверка
+здесь, а не только в графе: ошибка в графе не потратит деньги без кнопки.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from loguru import logger
+from mcp.server.mcpserver import MCPServer
+from sqlalchemy import func, select
+
+import backend.db.session as session_module
+from backend.core.settings import settings
+from backend.db.models import AssistantJob, AssistantTask, HunterJob, Prospect, ProspectEvent, ProspectStatus
+
+server = MCPServer("aids-panel")
+
+
+class ToolFailed(RuntimeError):
+    """Инструмент вернул ошибку (is_error) — текст для журнала и ответа Михаилу."""
+
+
+async def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Вызывает инструмент сервера в своём процессе.
+
+    Returns:
+        Ответ инструмента (dict из JSON).
+
+    Raises:
+        ToolFailed: инструмент упал или отказал.
+    """
+    try:
+        result = await server.call_tool(name, args)
+    except Exception as exc:  # noqa: BLE001 — mcp 2.x поднимает ошибку инструмента исключением
+        raise ToolFailed(str(exc.__cause__ or exc)) from exc
+    text = "".join(getattr(c, "text", "") for c in result.content)
+    if result.is_error:
+        raise ToolFailed(text)
+    return json.loads(text) if text else {}
+
+
+def maps_summary(stats: dict[str, Any], status: str) -> str:
+    """Итог прогона Hunter одним сообщением Михаилу (Hunter сам об окончании не сообщает)."""
+    if status != "done":
+        return "Поиск по картам упал — подробности в панели, вкладка Hunter."
+    errors = "\n".join(stats.get("errors") or [])
+    return (f"Поиск по картам закончен: найдено {stats.get('found', 0)}, в очередь с сайтом "
+            f"{stats.get('queued_site', 0)}, только телефон {stats.get('queued_phone', 0)}, "
+            f"уже были {stats.get('duplicates', 0)}; потрачено ${stats.get('apify_charged_usd', 0):.2f}.\n"
+            "Скажите «разбери 3» или отметьте карточки в панели." + (f"\n{errors}" if errors else ""))
+
+
+def _run_and_report(**kwargs: Any) -> None:
+    """Прогон Hunter, затем итог Михаилу в Telegram."""
+    import asyncio
+
+    from backend.agents.hunter.maps_runner import run_maps_job
+    from backend.services.assistant_bot import notify_mikhail
+    run_maps_job(**kwargs)
+    with session_module.SessionLocal() as db:
+        job = db.get(HunterJob, kwargs["job_id"])
+        text = maps_summary(job.stats or {}, job.status) if job else "Поиск по картам: задача пропала."
+    try:
+        asyncio.run(notify_mikhail(text))
+    except Exception as exc:  # noqa: BLE001 — Telegram недоступен: итог всё равно в панели
+        logger.warning("aids-panel: итог поиска не отправлен: {}", exc)
+
+
+def _start_maps(**kwargs: Any) -> None:
+    """Запускает прогон Hunter в отдельном потоке (внутри у него свой asyncio.run)."""
+    threading.Thread(target=_run_and_report, kwargs=kwargs, daemon=True, name="assistant-maps").start()
+
+
+@server.tool()
+def maps_estimate(cities: list[str], per_city: int = 30) -> dict[str, float]:
+    """Верхняя оценка цены поиска по 2ГИС (Apify) до запуска — бесплатно."""
+    from backend.sources.apify_2gis_search import estimate_usd
+    return {"estimate_usd": round(estimate_usd(len(cities), per_city), 2),
+            "daily_budget_usd": settings.apify_daily_budget_usd}
+
+
+@server.tool()
+def maps_search(task_id: str, niche: str, cities: list[str], per_city: int = 30,
+                only_site: bool = True) -> dict[str, Any]:
+    """Поиск компаний на картах 2ГИС → очередь разборов. ПЛАТНО: только по утверждённой задаче."""
+    asked = {"niche": niche, "cities": cities, "per_city": per_city, "only_site": only_site}
+    with session_module.SessionLocal() as db:
+        task = db.get(AssistantTask, uuid.UUID(task_id))
+        if task is None or task.status != "running":
+            raise ValueError("поиск не утверждён Михаилом")
+        if not any(s.get("tool") == "maps_search" and s.get("args") == asked for s in task.plan or []):
+            raise ValueError("параметры поиска не совпадают с утверждённым планом")
+        if not settings.apify_token:
+            raise ValueError("нет ключа Apify на сервере")
+        if db.scalars(select(HunterJob).where(HunterJob.status == "running")).first():
+            raise ValueError("уже идёт другой поиск Hunter — повторите позже")
+        job = HunterJob(id=uuid.uuid4(), status="running",
+                        params={"mode": "maps", "niche": niche, "cities": cities, "per_city": per_city,
+                                "sources": ["2gis"], "country": "ru", "only_site": only_site,
+                                "assistant_task": task_id},
+                        stats={"mode": "maps"})
+        db.add(job)
+        db.commit()
+        job_id = job.id
+    _start_maps(job_id=job_id, niche=niche, cities=cities, per_city=per_city, sources=("2gis",),
+                country="ru", only_site=only_site)
+    logger.info("aids-panel: поиск {} по задаче {}", job_id, task_id)
+    return {"job_id": str(job_id)}
+
+
+@server.tool()
+def queue_research(count: int, city: str | None = None) -> dict[str, list[str]]:
+    """Отмечает карточки очереди Hunter (с сайтом) для разбора исполнителем — как кнопка «Разобрать»."""
+    now = datetime.now(timezone.utc).isoformat()
+    with session_module.SessionLocal() as db:
+        rows = db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.QUEUED,
+                                                 Prospect.website.is_not(None))
+                          .order_by(Prospect.email.is_(None), Prospect.created_at)).all()
+        free = [p for p in rows if not (p.razbor or {}).get("research_requested_at")
+                and (not city or city.lower() in (p.city or "").lower())]
+        marked = []
+        for p in free[:max(count, 0)]:
+            p.razbor = {**(p.razbor or {}), "research_requested_at": now}
+            marked.append(p.name)
+        db.commit()
+    return {"marked": marked}
+
+
+@server.tool()
+def queue_status() -> dict[str, Any]:
+    """Что в очереди, что отмечено к разбору, что ждёт выбора зацепок, чем занят исполнитель."""
+    with session_module.SessionLocal() as db:
+        queued = db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.QUEUED)).all()
+        waiting = db.scalar(select(func.count()).select_from(Prospect)
+                            .where(Prospect.status == ProspectStatus.RESEARCHED))
+        job = db.scalars(select(AssistantJob).where(AssistantJob.status == "running")).first()
+        running = None
+        if job is not None:
+            p = db.get(Prospect, job.prospect_id)
+            running = {"kind": job.kind, "name": p.name if p else "?"}
+        return {"queued": sum(1 for p in queued if not (p.razbor or {}).get("research_requested_at")),
+                "requested": sum(1 for p in queued if (p.razbor or {}).get("research_requested_at")),
+                "researched_wait_choice": waiting, "running": running}
+
+
+@server.tool()
+def funnel_report(days: int = 7) -> dict[str, Any]:
+    """Воронка: события писем за последние `days` дней и все карточки по статусам."""
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    with session_module.SessionLocal() as db:
+        events: dict[str, int] = {}
+        for kind, at in db.execute(select(ProspectEvent.kind, ProspectEvent.at)):
+            at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+            if at >= since:
+                events[kind] = events.get(kind, 0) + 1
+        status = {s.value: n for s, n in db.execute(
+            select(Prospect.status, func.count()).group_by(Prospect.status))}
+    return {"days": days, "events": events, "status": status}
+
+
+@server.tool()
+def prospects_list(status: str | None = None, limit: int = 20) -> dict[str, list[dict[str, Any]]]:
+    """Карточки разборов (новые сверху), по статусу: queued, researched, chosen, drafted, sent…"""
+    with session_module.SessionLocal() as db:
+        q = select(Prospect).order_by(Prospect.updated_at.desc()).limit(limit)
+        if status:
+            q = q.where(Prospect.status == ProspectStatus(status))
+        items = [{"id": str(p.id), "name": p.name, "city": p.city, "status": p.status.value,
+                  "website": p.website} for p in db.scalars(q)]
+    return {"items": items}
