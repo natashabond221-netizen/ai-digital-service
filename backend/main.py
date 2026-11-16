@@ -100,7 +100,11 @@ async def _start_exchange_watch() -> None:
     """Биржи FL.ru и Kwork раз в 10 минут (этап 3, флаг EXCHANGE_WATCH_ENABLED, по умолчанию выкл).
 
     Цикл берёт замок — из 4 процессов бэкенда работает один.
+    16.11: без этих импортов (в main.py они локальные) бэкенд падал на старте при включённом флаге.
     """
+    import asyncio
+
+    from backend.core.settings import settings
     from backend.services.exchange_watch import watch_loop
     if settings.exchange_watch_enabled:
         app.state.exchange_task = asyncio.create_task(watch_loop())

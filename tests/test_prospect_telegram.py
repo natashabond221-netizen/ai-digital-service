@@ -138,3 +138,15 @@ def test_кнопки_после_отправки_статус_не_меняют
     asyncio.run(pt.handle_callback(cb))
     assert _status(env)[0] == ProspectStatus.SENT
     assert "уже отправлено" in env["answers"][0]
+
+
+def test_корень_не_дублируется_и_зацепки_без_номера_с_кнопками():
+    """16.11: «Корень» печатался дважды; у зацепок без «n» не было кнопок."""
+    from backend.db.models import Prospect
+    from backend.services.prospect_telegram import build_summary
+    p = Prospect(name="644 Авто", city="Балашиха", summary="Корень (гипотеза): цены «от».",
+                 razbor={"root": "Гипотеза: цены «от»", "hooks": [{"title": "Цены от"}],
+                         "approaches": [{"code": "А", "first_line": "x"}], "recommended": "А"})
+    text, buttons = build_summary(p)
+    assert text.count("Корень") == 1 and "1. Цены от" in text
+    assert buttons[0][0]["text"] == "1+А"

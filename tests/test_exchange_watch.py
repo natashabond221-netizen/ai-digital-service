@@ -207,3 +207,20 @@ def test_кнопка_отклика_только_из_чата_михаила(m
 def test_цикл_выключен_флагом(monkeypatch):
     monkeypatch.setattr(settings, "exchange_watch_enabled", False)
     asyncio.run(asyncio.wait_for(ew.watch_loop(), 1))   # сразу возвращается
+
+
+def test_старт_бэкенда_с_включённым_флагом_не_падает(monkeypatch):
+    """16.11: NameError asyncio в _start_exchange_watch уронил прод при EXCHANGE_WATCH_ENABLED=true."""
+    import backend.main as main
+    started = []
+
+    async def fake_loop():
+        started.append(True)
+    monkeypatch.setattr(settings, "exchange_watch_enabled", True)
+    monkeypatch.setattr(ew, "watch_loop", fake_loop)
+
+    async def go():
+        await main._start_exchange_watch()
+        await main.app.state.exchange_task
+    asyncio.run(go())
+    assert started == [True]
