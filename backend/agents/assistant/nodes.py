@@ -27,12 +27,15 @@ SYSTEM = """Ты разбираешь команду владельца аген
 intent — одно из:
 - find_companies — найти компании на картах. params: niche (ниша словами, как ищут на картах),
   cities (список городов), count (карточек на город, по умолчанию 30), only_site (true, если не
-  сказано «и без сайта»).
+  сказано «и без сайта»), research_after (если просит «разбор/разбери» найденных — сколько отдать
+  на разбор, по умолчанию 3; иначе 0), niche_n (если ссылается на «нишу N» из анализа ниже — N;
+  тогда niche и cities можно не заполнять).
 - research — разобрать карточки из очереди. params: count (сколько), city (город или null).
 - report — отчёт/воронка/что за период. params: days (1 — вчера/сегодня, 7 — неделя, 30 — месяц).
 - queue — что в очереди, чем занят исполнитель (просто «что в очереди»). params: {}.
-- niche_research — проанализировать ниши, рынок, спрос, «кому мы можем помочь». params: cities
-  (список городов), focus (что важно Михаилу, коротко, или null).
+- niche_research — проанализировать ниши, рынок, спрос, «кому мы можем помочь», «дай перспективные
+  ниши». params: cities (список городов), focus (что важно Михаилу, коротко, или null), count
+  (сколько ниш просит, по умолчанию 3; «2-3» → 3).
 - question — любой другой вопрос о наших делах, данных, клиентах, совет («что за ниши в очереди?»,
   «кому написать первым?», «почему так мало ответов?»). params: {}.
 - unknown — непонятно, что сделать. question: один короткий вопрос.
@@ -70,11 +73,38 @@ def _parse(text: str) -> dict[str, Any]:
     return data
 
 
+async def _last_niches() -> dict[str, Any]:
+    try:
+        return await aids_panel.call_tool("last_niches", {})
+    except aids_panel.ToolFailed:
+        return {}
+
+
+def _niches_context(last: dict[str, Any]) -> str:
+    if not last.get("niches"):
+        return ""
+    lines = [f"{n['n']}. {n['niche']} (запрос для карт: {n['query_2gis']})" for n in last["niches"]]
+    return f"\n\nПоследний анализ ниш ({', '.join(last['cities'])}):\n" + "\n".join(lines)
+
+
+def _resolve_niche(params: dict[str, Any], last: dict[str, Any]) -> dict[str, Any]:
+    """«Ниша N» из последнего анализа → запрос для карт; города — из анализа, если не названы."""
+    try:
+        n = int(params.get("niche_n") or 0)
+    except (TypeError, ValueError):
+        n = 0
+    hit = next((x for x in last.get("niches") or [] if x["n"] == n), None)
+    if hit is None:
+        return params
+    return {**params, "niche": hit["query_2gis"], "cities": params.get("cities") or last.get("cities")}
+
+
 async def understand(state: AssistantState, router: Any) -> AssistantState:
     """Модель раскладывает фразу в намерение и поля; сбой — честное «не понял»."""
     started = time.monotonic()
+    last = await _last_niches()
     try:
-        raw = await router.acomplete(prompt=state["raw_text"], task_type="assistant", system_prompt=SYSTEM,
+        raw = await router.acomplete(prompt=state["raw_text"] + _niches_context(last), task_type="assistant", system_prompt=SYSTEM,
                                      temperature=0, max_tokens=400, raise_on_exhausted=True,
                                      metadata={"task": "assistant_understand"})
         data = _parse(raw)
@@ -87,6 +117,8 @@ async def understand(state: AssistantState, router: Any) -> AssistantState:
         return {"failed": True, "reply": reply}
     intent = data.get("intent") if data.get("intent") in INTENTS else "unknown"
     params = data.get("params") if isinstance(data.get("params"), dict) else {}
+    if intent == "find_companies":
+        params = _resolve_niche(params, last)
     question = data.get("question")
     if intent == "find_companies" and not (params.get("niche") and params.get("cities")):
         question = "Кого и в каком городе искать? Например: «10 мебельных в Казани с сайтом»."
@@ -123,6 +155,9 @@ async def plan(state: AssistantState) -> AssistantState:
         cities = [str(c).strip() for c in p["cities"] if str(c).strip()][:10]
         args = {"niche": str(p["niche"]).strip(), "cities": cities,
                 "per_city": _int(p.get("count"), 30, 10, 200), "only_site": p.get("only_site") is not False}
+        research_after = _int(p.get("research_after"), 0, 0, RESEARCH_MAX)
+        if research_after:
+            args["research_after"] = research_after
         est = await aids_panel.call_tool("maps_estimate", {"cities": cities, "per_city": args["per_city"]})
         tool_call = {"tool": "maps_estimate", "output": est}
         steps = [{"tool": "maps_search", "args": args, "needs_approval": True,
@@ -133,7 +168,8 @@ async def plan(state: AssistantState) -> AssistantState:
     elif intent == "niche_research":
         cities = [str(c).strip() for c in p["cities"] if str(c).strip()][:5]
         steps = [{"tool": "niche_research", "needs_approval": False,
-                  "args": {"cities": cities, "focus": (p.get("focus") or None)}}]
+                  "args": {"cities": cities, "focus": (p.get("focus") or None),
+                           "count": _int(p.get("count"), 3, 1, 7)}}]
     elif intent == "question":
         steps = [{"tool": "data_snapshot", "args": {}, "needs_approval": False}]
     elif intent == "report":
@@ -151,14 +187,16 @@ def understood(intent: str, step: dict[str, Any]) -> str:
     a = step["args"]
     if intent == "find_companies":
         site = ", только с сайтом" if a["only_site"] else ""
-        return f"Понял: найти «{a['niche']}» — {', '.join(a['cities'])}, {a['per_city']} карточек на город{site}."
+        after = f"; после поиска отдам на разбор {a['research_after']}" if a.get("research_after") else ""
+        return (f"Понял: найти «{a['niche']}» — {', '.join(a['cities'])}, {a['per_city']} карточек на "
+                f"город{site}{after}.")
     if intent == "research":
         return f"Понял: разобрать {a['count']} из очереди" + (f" ({a['city']})." if a["city"] else ".")
     if intent == "report":
         return f"Понял: отчёт за {a['days']} дн."
     if intent == "niche_research":
         focus = f" (важно: {a['focus']})" if a.get("focus") else ""
-        return f"Понял: анализ ниш — {', '.join(a['cities'])}{focus}."
+        return f"Понял: анализ ниш — {', '.join(a['cities'])}, {a.get('count', 3)} ниш{focus}."
     if intent == "question":
         return "Понял вопрос."
     return "Понял: что в очереди и чем занят исполнитель."
@@ -218,6 +256,8 @@ def report_out(state: AssistantState) -> AssistantState:
                 "Пока идёт анализ, разборы ждут.")
     elif intent == "find_companies":
         body = "Запустил поиск. Пришлю итог сюда, когда закончится (обычно 5–15 минут)."
+        if state["plan"][0]["args"].get("research_after"):
+            body += " Новые карточки с сайтом сразу отдам на разбор — разборы придут с кнопками."
     elif intent == "research":
         body = (f"Отметил для разбора: {', '.join(out['marked'])}. Исполнитель берёт по одной, "
                 "разборы придут сюда с кнопками." if out["marked"]

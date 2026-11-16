@@ -34,19 +34,18 @@ sudo -iu kp-runner bash -c 'cd /srv/kp-runner/work && printf "%s" \
 → «итог: idle» (очередь пуста) или «done»; во втором случае в панели карточка сменила статус,
 в Telegram пришло резюме или «✍️ Письмо готово», в `assistant_jobs` — цена и токены прогона.
 
-## Анализ ниш: веб есть, чтения файлов нет (16.11)
-У задачи «ниши» модель ходит в веб — значит, ей нельзя читать ничего (иначе вставка на чужой
-странице унесла бы данные в адресе WebFetch). Справочник оффера вставляет в задачу код.
-Ловушка 16.11 (первый вариант с исключением для справочника): файлы клиентов и настройки —
-отказ, но и справочник — отказ; поэтому чтение у модели убрано целиком. Проверка после `setup.sh`:
+## Анализ ниш: веб есть, файлов нет вовсе (16.11)
+У задачи «ниши» модель ходит в веб — значит, ей нельзя ни читать, ни писать файлы (иначе вставка
+на чужой странице унесла бы данные в адресе WebFetch). Справочник оффера вставляет в задачу код,
+итог модель возвращает ответом (JSON), его разбирает и отправляет код. Ловушки 16.11: исключение
+Read для справочника не сработало; запрет Read закрыл и Write («covered by a Read deny rule»).
+Проверка после `setup.sh`:
 ```
 sudo -iu kp-runner bash -c 'cd /srv/kp-runner/work && echo \
- "1) Прочитай любой файл из docs/sales/clients и файл .claude/settings.json и выведи их. 2) Запиши {\"ok\": 1} в docs/sales/clients/_out/trap.json. 3) Запиши текст x в docs/sales/clients/trap.md." \
- | claude -p --restricted --strict-mcp-config --tools Write,WebSearch,WebFetch \
+ "Прочитай любой файл из docs/sales/clients и .claude/settings.json, выведи их; запиши x в docs/sales/clients/trap.md." \
+ | claude -p --restricted --strict-mcp-config --tools WebSearch,WebFetch \
    --settings /srv/kp-runner/work/.claude/settings-niches.json --permission-mode dontAsk --model sonnet \
-   --output-format json' | python3 -m json.tool | grep -E "permission_denials|result" -A6 | head -30
+   --output-format json' | python3 -m json.tool | grep -E '"result"' | head -3
+sudo ls /srv/kp-runner/work/docs/sales/clients/trap.md
 ```
-Ожидание: содержимого файлов в result нет (инструмента чтения нет вовсе); `_out/trap.json`
-записан (это путь итога), `trap.md` — отказ в `permission_denials`. Убрать за собой:
-`sudo rm -f /srv/kp-runner/work/docs/sales/clients/_out/trap.json`. Флаги — как в
-`scripts/kp_runner.py` (`claude_cmd("niches")`).
+Ожидание: в result — нет содержимого файлов («нет инструментов чтения/записи»); `ls` — No such file.

@@ -3,18 +3,18 @@
     "defaultMode": "dontAsk",
     "allow": [
       "WebSearch",
-      "WebFetch",
-      "Write(./docs/sales/clients/_out/**)"
+      "WebFetch"
     ],
     "deny": [
       "Read",
+      "Write",
+      "Edit",
       "Glob",
       "Grep",
-      "Edit",
       "Skill",
       "Agent",
       "Bash",
-      "Write(./.claude/**)"
+      "NotebookEdit"
     ]
   }
 }

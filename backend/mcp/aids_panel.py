@@ -63,16 +63,48 @@ def maps_summary(stats: dict[str, Any], status: str) -> str:
             "Скажите «разбери 3» или отметьте карточки в панели." + (f"\n{errors}" if errors else ""))
 
 
-def _run_and_report(**kwargs: Any) -> None:
-    """Прогон Hunter, затем итог Михаилу в Telegram."""
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _aware(at: datetime) -> datetime:
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def _mark_found(niche: str, cities: list[str], since: datetime, count: int) -> list[str]:
+    """Новые карточки этого поиска (ниша, города, созданы после старта) — на разбор исполнителю."""
+    stamp = _now().isoformat()
+    with session_module.SessionLocal() as db:
+        rows = db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.QUEUED,
+                                                 Prospect.website.is_not(None))
+                          .order_by(Prospect.email.is_(None), Prospect.created_at)).all()
+        fresh = [p for p in rows if _aware(p.created_at) >= since and p.city in cities
+                 and ((p.razbor or {}).get("card") or {}).get("niche") == niche
+                 and not (p.razbor or {}).get("research_requested_at")]
+        names = []
+        for p in fresh[:count]:
+            p.razbor = {**(p.razbor or {}), "research_requested_at": stamp}
+            names.append(p.name)
+        db.commit()
+    return names
+
+
+def _run_and_report(research_after: int = 0, **kwargs: Any) -> None:
+    """Прогон Hunter, затем итог Михаилу; если просил разбор — новые карточки сразу на разбор."""
     import asyncio
 
     from backend.agents.hunter.maps_runner import run_maps_job
     from backend.services.assistant_bot import notify_mikhail
+    since = _now()
     run_maps_job(**kwargs)
     with session_module.SessionLocal() as db:
         job = db.get(HunterJob, kwargs["job_id"])
+        status = job.status if job else "failed"
         text = maps_summary(job.stats or {}, job.status) if job else "Поиск по картам: задача пропала."
+    if research_after and status == "done":
+        names = _mark_found(kwargs["niche"], kwargs["cities"], since, research_after)
+        text += (f"\nОтдал на разбор: {', '.join(names)} — разборы придут сюда с кнопками."
+                 if names else "\nНовых карточек с сайтом нет — разбирать нечего.")
     try:
         asyncio.run(notify_mikhail(text))
     except Exception as exc:  # noqa: BLE001 — Telegram недоступен: итог всё равно в панели
@@ -94,9 +126,14 @@ def maps_estimate(cities: list[str], per_city: int = 30) -> dict[str, float]:
 
 @server.tool()
 def maps_search(task_id: str, niche: str, cities: list[str], per_city: int = 30,
-                only_site: bool = True) -> dict[str, Any]:
-    """Поиск компаний на картах 2ГИС → очередь разборов. ПЛАТНО: только по утверждённой задаче."""
+                only_site: bool = True, research_after: int = 0) -> dict[str, Any]:
+    """Поиск компаний на картах 2ГИС → очередь разборов. ПЛАТНО: только по утверждённой задаче.
+
+    research_after > 0 — после поиска столько новых карточек с сайтом сразу на разбор.
+    """
     asked = {"niche": niche, "cities": cities, "per_city": per_city, "only_site": only_site}
+    if research_after:
+        asked["research_after"] = research_after
     with session_module.SessionLocal() as db:
         task = db.get(AssistantTask, uuid.UUID(task_id))
         if task is None or task.status != "running":
@@ -116,7 +153,7 @@ def maps_search(task_id: str, niche: str, cities: list[str], per_city: int = 30,
         db.commit()
         job_id = job.id
     _start_maps(job_id=job_id, niche=niche, cities=cities, per_city=per_city, sources=("2gis",),
-                country="ru", only_site=only_site)
+                country="ru", only_site=only_site, research_after=research_after)
     logger.info("aids-panel: поиск {} по задаче {}", job_id, task_id)
     return {"job_id": str(job_id)}
 
@@ -188,7 +225,7 @@ def prospects_list(status: str | None = None, limit: int = 20) -> dict[str, list
 
 
 @server.tool()
-def niche_research(cities: list[str], focus: str | None = None) -> dict[str, str]:
+def niche_research(cities: list[str], focus: str | None = None, count: int = 3) -> dict[str, str]:
     """Анализ ниш (спрос, кому можем помочь) — задача исполнителю по подписке, 10–20 минут.
 
     Исполнитель ищет в открытых источниках (веб-поиск только у этого вида задач), итог
@@ -201,7 +238,8 @@ def niche_research(cities: list[str], focus: str | None = None) -> dict[str, str
             raise ValueError("анализ ниш уже идёт — пришлю, когда закончится")
         job = AssistantJob(kind="niches", status="queued",
                            args={"cities": [c.strip() for c in cities if c.strip()][:5],
-                                 "focus": (focus or "").strip()[:300] or None})
+                                 "focus": (focus or "").strip()[:300] or None,
+                                 "count": max(1, min(7, int(count)))})
         db.add(job)
         db.commit()
         return {"job_id": str(job.id)}
@@ -222,3 +260,17 @@ def data_snapshot() -> dict[str, Any]:
         last_niches = {"args": last.args, "result": last.result} if last else None
     return {"queue": queue_status(), "funnel": funnel_report(7), "waiting_choice": waiting,
             "drafted": drafted, "last_niches": last_niches}
+
+
+@server.tool()
+def last_niches() -> dict[str, Any]:
+    """Последний готовый анализ ниш с номерами — чтобы «разбор по нише 1» понимался."""
+    with session_module.SessionLocal() as db:
+        job = db.scalars(select(AssistantJob).where(AssistantJob.kind == "niches", AssistantJob.status == "done")
+                         .order_by(AssistantJob.started_at.desc())).first()
+        if job is None:
+            return {}
+        niches = (job.result or {}).get("niches") or []
+        return {"cities": list((job.args or {}).get("cities") or []),
+                "niches": [{"n": i + 1, "niche": n.get("niche"), "query_2gis": n.get("query_2gis")}
+                           for i, n in enumerate(niches)]}
