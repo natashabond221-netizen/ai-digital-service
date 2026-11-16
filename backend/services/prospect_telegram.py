@@ -36,13 +36,15 @@ def build_summary(p: Prospect) -> tuple[str, list[list[dict]]]:
         Текст сообщения и inline-клавиатура.
     """
     rz = p.razbor or {}
-    hooks = [h for h in rz.get("hooks", []) if isinstance(h.get("n"), int)][:3]
+    from backend.api.prospects import numbered_hooks
+    hooks = [{**h, "n": n} for n, h in numbered_hooks(rz)][:3]
     codes = [a.get("code") for a in rz.get("approaches", []) if a.get("code")]
     if rz.get("recommended") in codes:
         codes.remove(rz["recommended"])
         codes.insert(0, rz["recommended"])
     lines = [f"🧭 Разбор: {p.name}" + (f", {p.city}" if p.city else ""), "", p.summary or ""]
-    if rz.get("root"):
+    # 16.11: корень уже в резюме («Корень (гипотеза): …») — второй раз не печатаем.
+    if rz.get("root") and not (p.summary or "").lower().lstrip().startswith("корень"):
         lines += ["", f"Корень: {rz['root']}"]
     lines += [""] + [f"{h['n']}. {h.get('title', '')}" for h in hooks]
     for a in rz.get("approaches", []):

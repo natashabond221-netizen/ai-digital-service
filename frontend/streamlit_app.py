@@ -1498,16 +1498,19 @@ def render_prospects() -> None:
         rz = it.get("razbor") or {}
         with st.expander(f"{it['name']} · {it.get('city') or '—'} · {it['status']}"):
             st.markdown(it.get("summary") or "—")
-            for h in rz.get("hooks", []):
+            # Номер — свой «n» или место в списке (как numbered_hooks в бэкенде; 16.11 KeyError 'n').
+            hook_ns = [(h["n"] if isinstance(h.get("n"), int) else i + 1, h)
+                       for i, h in enumerate(rz.get("hooks", [])) if isinstance(h, dict)]
+            for n, h in hook_ns:
                 benefit = f" — {h['benefit']}" if h.get("benefit") else ""
-                st.markdown(f"**{h['n']}.** {h.get('title', '')}{benefit}")
+                st.markdown(f"**{n}.** {h.get('title', '')}{benefit}")
             for a in rz.get("approaches", []):
                 st.markdown(f"Заход **{a['code']}**: {a.get('first_line', '')}")
             if it.get("choice"):
                 st.success(f"Выбрано: зацепки {it['choice']['hooks']}, заход {it['choice']['approach']}")
             letters = it.get("letters") or {}
             if not letters.get("sent"):  # после отправки выбор не меняется
-                hooks = st.multiselect("Зацепки", [h["n"] for h in rz.get("hooks", [])], key=f"ph_{it['id']}")
+                hooks = st.multiselect("Зацепки", [n for n, _ in hook_ns], key=f"ph_{it['id']}")
                 codes = [a["code"] for a in rz.get("approaches", [])]
                 approach = st.radio("Заход", codes, index=codes.index(rz["recommended"])
                                     if rz.get("recommended") in codes else 0,

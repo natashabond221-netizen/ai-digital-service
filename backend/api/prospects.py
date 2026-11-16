@@ -153,6 +153,8 @@ def upsert_prospect(body: ProspectIn, background: BackgroundTasks,
     card = (p.razbor or {}).get("card")
     for field, value in body.model_dump(exclude={"source", "source_id"}).items():
         setattr(p, field, value)
+    if p.razbor and p.razbor.get("hooks"):
+        p.razbor = {**p.razbor, "hooks": [{**h, "n": n} for n, h in numbered_hooks(p.razbor)]}
     if from_queue:
         p.status = ProspectStatus.RESEARCHED
     if card and "card" not in (p.razbor or {}):
@@ -232,6 +234,20 @@ def choose(prospect_id: uuid.UUID, body: ChoiceIn, db: Session = Depends(get_db)
     return _out(p)
 
 
+def numbered_hooks(razbor: dict[str, Any] | None) -> list[tuple[int, dict[str, Any]]]:
+    """Зацепки с номерами: свой «n», а если его нет — место в списке.
+
+    16.11: исполнитель записал разбор «СВ-детейлинг» с зацепками без «n» — панель падала
+    (KeyError), у бота не было кнопок выбора. Одно правило для приёма, панели, бота и выбора.
+    """
+    out = []
+    for i, h in enumerate((razbor or {}).get("hooks") or []):
+        if isinstance(h, dict):
+            n = h.get("n")
+            out.append((n if isinstance(n, int) else i + 1, h))
+    return out
+
+
 def apply_choice(db: Session, p: Prospect, hooks: list[int], approach: str,
                  note: str | None = None) -> bool:
     """Сохраняет выбор зацепок и захода — общий путь для панели и Telegram.
@@ -239,7 +255,7 @@ def apply_choice(db: Session, p: Prospect, hooks: list[int], approach: str,
     Returns:
         False, если таких зацепок или захода в разборе нет (ничего не меняет).
     """
-    known_hooks = {h.get("n") for h in (p.razbor or {}).get("hooks", [])}
+    known_hooks = {n for n, _ in numbered_hooks(p.razbor)}
     known_approaches = {a.get("code") for a in (p.razbor or {}).get("approaches", [])}
     if not hooks or not set(hooks) <= known_hooks or approach not in known_approaches:
         return False

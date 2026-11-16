@@ -176,3 +176,13 @@ def test_разобрать_можно_только_очередь_с_сайто
     assert client.post(f"/leads/prospects/{_queued(db_factory, website=None)}/research").status_code == 422
     pid = client.post("/leads/prospects", json=ZM).json()["id"]
     assert client.post(f"/leads/prospects/{pid}/research").status_code == 409
+
+
+def test_зацепки_без_номера_нумеруются_по_месту(client, db_factory):
+    """16.11: разбор «СВ-детейлинг» пришёл с зацепками без «n» — панель падала KeyError, у бота не было кнопок."""
+    from backend.api.prospects import numbered_hooks
+    assert numbered_hooks({"hooks": [{"title": "а"}, {"n": 5, "title": "б"}]}) == [(1, {"title": "а"}), (5, {"n": 5, "title": "б"})]
+    body = {**ZM, "source_id": "nohooks", "razbor": {**ZM["razbor"], "hooks": [{"title": "Сроки"}, {"title": "Выбор услуг"}]}}
+    item = client.post("/leads/prospects", json=body).json()
+    assert [h["n"] for h in item["razbor"]["hooks"]] == [1, 2]
+    assert client.post(f"/leads/prospects/{item['id']}/choice", json={"hooks": [2], "approach": "А"}).status_code == 200
