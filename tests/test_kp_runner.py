@@ -246,7 +246,8 @@ def test_анализ_ниш_пишет_модель_отправляет_код
     out = kr.run_once(api=api, run=_claude(answer, seen=seen),
                       collect=lambda j: pytest.fail("для ниш карты не собираем"))
     assert out == "done"
-    assert ("POST", "/runner/jobs/j9/niches", NICHES) in api.calls
+    assert ("POST", "/runner/jobs/j9/niches", kr._trim_niches(NICHES)) in api.calls
+    assert kr._trim_niches(NICHES)["niches"][0]["query_2gis"] == "кухни на заказ"
     cmd, prompt = seen[0]
     assert "WebSearch" in cmd[cmd.index("--tools") + 1]
     assert "Москва, Казань" in prompt and "кому помочь" in prompt and "query_2gis" in prompt
@@ -272,3 +273,21 @@ def test_анализ_ниш_без_json_в_ответе_падение():
     assert kr.run_once(api=api, run=_claude({**OK, "result": "не нашёл ниш"}), collect=_collect) == "failed"
     assert "не разобран" in api.finished[0]["error"]
     assert not any(c[1].endswith("/niches") for c in api.calls)
+
+
+def test_длинные_поля_ниш_обрезает_код_а_не_панель():
+    """16.11: «demand» длиннее 400 → панель 422 и весь анализ пропал. Обрезает исполнитель."""
+    long = {"summary": "s" * 900, "niches": [{"niche": "н" * 100, "query_2gis": "q", "why": "w" * 500,
+                                              "demand": "d" * 1000, "sources": ["u"] * 9, "fit": "f" * 400,
+                                              "risk": "r" * 400}] * 9}
+    api = FakeApi(NICHES_JOB)
+    kr.run_once(api=api, run=_claude({**OK, "result": json.dumps(long)}), collect=_collect)
+    sent = next(c[2] for c in api.calls if c[1].endswith("/niches"))
+    n = sent["niches"][0]
+    assert len(sent["niches"]) == 7 and len(sent["summary"]) <= 600 and len(n["niche"]) <= 80
+    assert len(n["demand"]) <= 400 and n["demand"].endswith("…") and len(n["sources"]) == 5
+    assert len(n["why"]) <= 400 and len(n["fit"]) <= 300 and len(n["risk"]) <= 300
+
+
+def test_сколько_ниш_в_задаче():
+    assert "Найди веб-поиском 2 " in kr.niches_prompt({**NICHES_JOB, "args": {"cities": ["Москва"], "count": 2}})

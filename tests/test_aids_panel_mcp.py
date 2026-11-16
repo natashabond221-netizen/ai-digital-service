@@ -167,7 +167,8 @@ def test_анализ_ниш_ставит_задачу_исполнителю(fa
     with factory() as s:
         job = s.scalars(select(AssistantJob)).one()
     assert r["job_id"] == str(job.id) and job.kind == "niches" and job.status == "queued"
-    assert job.prospect_id is None and job.args == {"cities": ["Москва", "Казань"], "focus": "кому можем помочь"}
+    assert job.prospect_id is None and job.args == {"cities": ["Москва", "Казань"], "focus": "кому можем помочь",
+                                                 "count": 3}
     with pytest.raises(aids_panel.ToolFailed, match="уже"):
         call("niche_research", {"cities": ["Пермь"]})
 
@@ -185,3 +186,60 @@ def test_срез_данных_для_вопроса(factory):
     assert [x["name"] for x in r["waiting_choice"]] == ["Ждёт"] and r["drafted"] == ["Готово"]
     assert r["last_niches"]["result"]["niches"][0]["niche"] == "кухни на заказ"
     assert "events" in r["funnel"]
+
+
+SEARCH_R = {**SEARCH, "research_after": 3}
+
+
+def test_утверждённый_поиск_с_разбором_передаёт_сколько_разобрать(factory, started):
+    call("maps_search", {**SEARCH_R, "task_id": _task(factory, "running", plan_args=SEARCH_R)})
+    assert started[0]["research_after"] == 3
+
+
+def test_после_поиска_новые_карточки_ниши_уходят_на_разбор(factory, monkeypatch):
+    """16.11 Михаил: «сделай разбор по нише 1» — найти и сразу отдать карточки на разбор."""
+    _p(factory, "Старая", card={"niche": "мебель на заказ"})
+    since = datetime.now(timezone.utc) + timedelta(seconds=1)
+
+    def fake_run(**kw):
+        with factory() as s:
+            for name, niche, city in [("Н1", "мебель на заказ", "Казань"), ("Н2", "мебель на заказ", "Казань"),
+                                      ("Чужая", "оклейка авто", "Казань")]:
+                s.add(Prospect(source="2gis", source_id=name, name=name, city=city, status=ProspectStatus.QUEUED,
+                               website="https://x.ru", razbor={"card": {"niche": niche}},
+                               created_at=since + timedelta(seconds=5)))
+            s.add(HunterJob(id=kw["job_id"], status="done", params={}, stats={"found": 3, "queued_site": 3}))
+            s.commit()
+    import backend.agents.hunter.maps_runner as mr
+    import backend.services.assistant_bot as bot
+    monkeypatch.setattr(mr, "run_maps_job", fake_run)
+    sent = []
+
+    async def _notify(text, buttons=None):
+        sent.append(text)
+    monkeypatch.setattr(bot, "notify_mikhail", _notify)
+    monkeypatch.setattr(aids_panel, "_now", lambda: since)
+    aids_panel._run_and_report(job_id=uuid.uuid4(), niche="мебель на заказ", cities=["Казань"], per_city=10,
+                               sources=("2gis",), country="ru", only_site=True, research_after=3)
+    with factory() as s:
+        marked = {p.name for p in s.scalars(select(Prospect)) if p.razbor.get("research_requested_at")}
+    assert marked == {"Н1", "Н2"}
+    assert "Отдал на разбор: Н1, Н2" in sent[0] or "Отдал на разбор: Н2, Н1" in sent[0]
+
+
+def test_последний_анализ_ниш_пронумерован(factory):
+    with factory() as s:
+        s.add(AssistantJob(kind="niches", status="done", started_at=datetime.now(timezone.utc),
+                           args={"cities": ["Москва"]},
+                           result={"niches": [{"niche": "кухни", "query_2gis": "кухни на заказ"},
+                                              {"niche": "шиномонтаж", "query_2gis": "шиномонтаж"}]}))
+        s.commit()
+    r = call("last_niches")
+    assert r == {"cities": ["Москва"], "niches": [{"n": 1, "niche": "кухни", "query_2gis": "кухни на заказ"},
+                                                  {"n": 2, "niche": "шиномонтаж", "query_2gis": "шиномонтаж"}]}
+
+
+def test_анализ_ниш_сколько_ниш(factory):
+    call("niche_research", {"cities": ["Москва"], "count": 2})
+    with factory() as s:
+        assert s.scalars(select(AssistantJob)).one().args["count"] == 2

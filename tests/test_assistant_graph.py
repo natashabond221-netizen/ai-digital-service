@@ -221,3 +221,34 @@ def test_кнопка_ниши_сразу_план_с_ценой(factory, starte
     t, steps = _task(factory, out["task_id"])
     assert out["approval"] and steps == ["plan", "gate"] and started == []
     assert t.source == "button" and t.plan[0]["args"]["niche"] == "кухни на заказ"
+
+
+def _last_niches(factory):
+    from backend.db.models import AssistantJob
+    with factory() as s:
+        s.add(AssistantJob(kind="niches", status="done", started_at=datetime.now(timezone.utc),
+                           args={"cities": ["Москва"]},
+                           result={"niches": [{"niche": "кухни", "query_2gis": "кухни на заказ"},
+                                              {"niche": "шиномонтаж", "query_2gis": "шиномонтаж"}]}))
+        s.commit()
+
+
+def test_разбор_по_нише_1_поиск_и_разбор_после(factory, started):
+    """16.11 Михаил: «сделай разбор по нише 1» — ниша и города из последнего анализа."""
+    _last_niches(factory)
+    router = FakeRouter({"intent": "find_companies", "params": {"niche_n": 1, "research_after": 3}})
+    out = asyncio.run(graph.handle_text("сделай разбор по нише 1", router=router))
+    t, _ = _task(factory, out["task_id"])
+    assert t.plan[0]["args"] == {"niche": "кухни на заказ", "cities": ["Москва"], "per_city": 30,
+                                 "only_site": True, "research_after": 3}
+    assert out["approval"] and "отдам на разбор 3" in out["reply"] and started == []
+    assert "1. кухни" in router.prompts[0]
+
+
+def test_две_три_ниши(factory):
+    out = run("дай 2-3 перспективные ниши по Москве",
+              {"intent": "niche_research", "params": {"cities": ["Москва"], "count": 3}})
+    from backend.db.models import AssistantJob
+    with factory() as s:
+        assert s.scalars(select(AssistantJob)).one().args["count"] == 3
+    assert "3 ниш" in out["reply"]

@@ -169,7 +169,7 @@ def niches_prompt(job: dict[str, Any]) -> str:
         f"ниш для продаж агентства в городах: {', '.join(a.get('cities') or [])}.\n{focus}"
         "Кого мы ищем и что продаём — справочник ниже (главный оффер «не потеряете ни одного обращения»: "
         "малый бизнес, которому важны заявки из мессенджеров и сайта), там же пример разбора ниши.\n"
-        "Найди веб-поиском 3–7 ниш, где сейчас есть спрос и где бизнес теряет обращения: сезонность, "
+        f"Найди веб-поиском {a.get('count') or 3} ниш(и), где сейчас есть спрос и где бизнес теряет обращения: сезонность, "
         "рост запросов, новости рынка, обзоры, открытые цифры Вордстата/трендов, если попадутся в "
         "источниках. Цифру ставь, только если она есть в источнике, и давай ссылку; оценку без цифры "
         "называй оценкой. Ниша должна искаться в 2ГИС как есть (query_2gis — запрос для карт).\n"
@@ -243,6 +243,28 @@ def _json_from_answer(text: str) -> dict[str, Any]:
     return data
 
 
+# Пределы полей — как в панели (backend/api/runner.py NichesIn). Модель плохо считает знаки:
+# 16.11 «demand» вышел длиннее 400 → 422, и весь анализ пропал. Обрезает код.
+NICHE_LIMITS = {"niche": 80, "query_2gis": 80, "why": 400, "demand": 400, "fit": 300, "risk": 300}
+
+
+def _cut(text: Any, limit: int) -> str:
+    text = str(text or "").strip()
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _trim_niches(data: dict[str, Any]) -> dict[str, Any]:
+    """Итог анализа ниш под пределы панели: не больше 7 ниш, 5 ссылок, длины полей."""
+    niches = []
+    for n in (data.get("niches") or [])[:7]:
+        if not isinstance(n, dict):
+            continue
+        item = {k: _cut(n.get(k), lim) for k, lim in NICHE_LIMITS.items()}
+        item["sources"] = [_cut(u, 300) for u in (n.get("sources") or [])[:5] if str(u).strip()]
+        niches.append(item)
+    return {"summary": _cut(data.get("summary"), 600), "niches": niches}
+
+
 def _push(job: dict[str, Any], api: Api, answer: str = "") -> str | None:
     """Отправляет результат модели в карточку задачи. None — ушло, иначе причина.
 
@@ -253,7 +275,7 @@ def _push(job: dict[str, Any], api: Api, answer: str = "") -> str | None:
     """
     if job["kind"] == "niches":
         try:
-            payload = _json_from_answer(answer)
+            payload = _trim_niches(_json_from_answer(answer))
         except ValueError as e:
             return f"итог анализа ниш не разобран: {e}"
     else:
