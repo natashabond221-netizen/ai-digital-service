@@ -156,3 +156,12 @@ def test_понимание_через_haiku_proxyapi(factory, started, monkeypa
     router.acomplete = spy
     asyncio.run(graph.handle_text("найди", router=router))
     assert kinds == ["assistant"]
+
+
+def test_ответ_об_очереди_с_нишами(factory):
+    with factory() as s:
+        s.add(Prospect(source="2gis", source_id="1", name="Рондо", city="Пермь", status=ProspectStatus.QUEUED,
+                       website="https://r.ru", razbor={"card": {"niche": "мебель на заказ"}}))
+        s.commit()
+    out = run("что за ниши в очереди", {"intent": "queue", "params": {}})
+    assert "мебель на заказ — 1" in out["reply"] and "Пермь — 1" in out["reply"]

@@ -12,6 +12,7 @@ Human-in-the-loop: `maps_search` тратит деньги (Apify) и запус
 from __future__ import annotations
 
 import json
+from collections import Counter
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -140,7 +141,7 @@ def queue_research(count: int, city: str | None = None) -> dict[str, list[str]]:
 
 @server.tool()
 def queue_status() -> dict[str, Any]:
-    """Что в очереди, что отмечено к разбору, что ждёт выбора зацепок, чем занят исполнитель."""
+    """Что в очереди (по нишам и городам), что отмечено к разбору, что ждёт выбора, чем занят исполнитель."""
     with session_module.SessionLocal() as db:
         queued = db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.QUEUED)).all()
         waiting = db.scalar(select(func.count()).select_from(Prospect)
@@ -150,7 +151,11 @@ def queue_status() -> dict[str, Any]:
         if job is not None:
             p = db.get(Prospect, job.prospect_id)
             running = {"kind": job.kind, "name": p.name if p else "?"}
-        return {"queued": sum(1 for p in queued if not (p.razbor or {}).get("research_requested_at")),
+        niches = Counter(((p.razbor or {}).get("card") or {}).get("niche") or "без ниши" for p in queued)
+        cities = Counter(p.city or "без города" for p in queued)
+        return {"by_niche": [list(x) for x in niches.most_common(8)],
+                "by_city": [list(x) for x in cities.most_common(8)],
+                "queued": sum(1 for p in queued if not (p.razbor or {}).get("research_requested_at")),
                 "requested": sum(1 for p in queued if (p.razbor or {}).get("research_requested_at")),
                 "researched_wait_choice": waiting, "running": running}
 

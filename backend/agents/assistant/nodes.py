@@ -209,8 +209,11 @@ def report_out(state: AssistantState) -> AssistantState:
         run = out["running"]
         busy = (f"{'разбирает' if run['kind'] == 'research' else 'пишет письмо'} «{run['name']}»"
                 if run else "свободен")
+        niches = "; ".join(f"{n} — {c}" for n, c in out["by_niche"]) or "пусто"
+        cities = "; ".join(f"{n} — {c}" for n, c in out["by_city"]) or "пусто"
         body = (f"В очереди {out['queued']}, отмечено к разбору {out['requested']}, "
-                f"ждут выбора зацепок {out['researched_wait_choice']}. Исполнитель {busy}.")
+                f"ждут выбора зацепок {out['researched_wait_choice']}. Исполнитель {busy}.\n"
+                f"Ниши: {niches}.\nГорода: {cities}.")
     reply = f"{head}\n{body}"
     log_step(state["task_id"], "report_out", output={"reply": reply})
     update_task(state["task_id"], status="done", reply=reply)

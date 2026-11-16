@@ -147,3 +147,15 @@ def test_итог_поиска_михаилу():
                                    "done")
     assert "найдено 12" in text and "с сайтом 8" in text and "$0.31" in text and "дневной бюджет" in text
     assert "упал" in aids_panel.maps_summary({}, "failed")
+
+
+def test_очередь_по_нишам_и_городам(factory):
+    """16.11 Михаил: «в очереди 79, что это за ниши?» — ответ разбивкой, а не одним числом."""
+    for n in range(3):
+        _p(factory, f"М{n}", city="Пермь", card={"niche": "мебель на заказ"})
+    _p(factory, "К", city="Казань", card={"niche": "мебель на заказ"})
+    _p(factory, "О", city="Пермь", card={"niche": "оклейка авто"})
+    _p(factory, "Б", city=None)
+    r = call("queue_status")
+    assert r["by_niche"] == [["мебель на заказ", 4], ["оклейка авто", 1], ["без ниши", 1]]
+    assert r["by_city"] == [["Пермь", 4], ["Казань", 1], ["без города", 1]]
