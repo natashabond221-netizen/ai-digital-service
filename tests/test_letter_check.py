@@ -65,3 +65,36 @@ def test_тема_и_реклама_в_начале():
     out = check_letters(_letters(body=body, subject="Предлагаю автоматизацию — выгодно " + "x" * 80))
     reasons = " ".join(out["А"])
     assert "тема" in reasons and "реклам" in reasons
+
+
+# --- разбор по шаблону (16.11: «СВ-детейлинг» без номеров и заходов) -------------------------
+
+import pytest  # noqa: E402
+
+from backend.services.letter_check import check_razbor  # noqa: E402
+
+GOOD_RAZBOR = {"summary": "корень", "razbor": {
+    "hooks": [{"n": 1, "title": "Сроки"}, {"n": 2, "title": "FAQ"}],
+    "approaches": [{"code": "А", "first_line": "Про сроки"}], "recommended": "А"}}
+
+
+def test_разбор_по_шаблону_проходит():
+    assert check_razbor(GOOD_RAZBOR) == []
+
+
+def test_стоп_без_зацепок_проходит():
+    assert check_razbor({"summary": "⚠ СТОП: дилер сети", "razbor": {"hooks": []}}) == []
+
+
+@pytest.mark.parametrize("razbor,word", [
+    ({"hooks": [{"title": "Сроки"}], "approaches": [{"code": "А", "first_line": "x"}]}, "номер"),
+    ({"hooks": [{"n": 1, "title": "x"}, {"n": 1, "title": "y"}], "approaches": [{"code": "А", "first_line": "x"}]}, "повтор"),
+    ({"hooks": [{"n": 1, "title": "x"}]}, "заход"),
+    ({"hooks": [], "approaches": [{"code": "А", "first_line": "x"}]}, "зацеп"),
+    ({"hooks": [{"n": 1, "title": ""}], "approaches": [{"code": "А", "first_line": "x"}]}, "назван"),
+    ({"hooks": [{"n": 1, "title": "x"}], "approaches": [{"code": "А", "first_line": ""}]}, "первая фраза"),
+    ({"hooks": [{"n": 1, "title": "x"}], "approaches": [{"code": "А", "first_line": "x"}], "recommended": "Б"}, "рекоменд"),
+])
+def test_разбор_не_по_шаблону(razbor, word):
+    reasons = check_razbor({"summary": "корень", "razbor": razbor})
+    assert reasons and any(word in r for r in reasons), reasons

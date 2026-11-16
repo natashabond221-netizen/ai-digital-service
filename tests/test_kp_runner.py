@@ -310,3 +310,24 @@ def test_дожим_пишет_модель_кладёт_код():
     tools = cmd[cmd.index("--tools") + 1]
     assert "WebSearch" not in tools and "WebFetch" not in tools
     assert "Первое письмо." in prompt and "открыл" in prompt and "Заявки после 18:00" in prompt
+
+
+def test_разбор_не_по_шаблону_исполнитель_исправляет():
+    class RazborCheckApi(FakeApi):
+        def __init__(self, job):
+            super().__init__(job)
+            self.tries = 0
+
+        def __call__(self, method, path, payload=None):
+            if path == "/runner/prospects":
+                self.tries += 1
+                if self.tries == 1:
+                    import urllib.error
+                    body = json.dumps({"detail": {"check": {"разбор": ["у каждой зацепки нужен номер «n»"]}}})
+                    raise urllib.error.HTTPError(path, 422, "x", {}, io.BytesIO(body.encode()))
+            return super().__call__(method, path, payload)
+    api, seen = RazborCheckApi(RESEARCH_JOB), []
+    out = kr.run_once(api=api, run=_claude(OK, writes={"job": RESEARCH_JOB, "data": RAZBOR}, seen=seen),
+                      collect=_collect)
+    assert out == "done" and api.tries == 2
+    assert "не по шаблону razbor.json" in seen[1][1] and "номер «n»" in seen[1][1]

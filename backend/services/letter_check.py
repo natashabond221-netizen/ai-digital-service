@@ -101,3 +101,39 @@ def check_letters(letters: dict[str, Any]) -> dict[str, list[str]]:
         if reasons:
             found["мессенджер"] = reasons
     return found
+
+
+def check_razbor(payload: dict[str, Any]) -> list[str]:
+    """Разбор от исполнителя по шаблону razbor.json (шаг 7 скилла /b2b-kp).
+
+    16.11 «СВ-детейлинг» пришёл без номеров зацепок и без заходов: панель падала, кнопки выбора
+    не работали. Разбор «⚠ СТОП: …» (исполнитель сам остановился) проходит без зацепок.
+
+    Returns:
+        Причины по одной на строку; пусто — разбор по шаблону.
+    """
+    if str(payload.get("summary") or "").lstrip().startswith("⚠ СТОП"):
+        return []
+    rz = payload.get("razbor") or {}
+    hooks = [h for h in rz.get("hooks") or [] if isinstance(h, dict)]
+    out = []
+    if not 1 <= len(hooks) <= 5:
+        out.append("зацепок должно быть от 1 до 5 (razbor.hooks)")
+    ns = [h.get("n") for h in hooks]
+    if any(not isinstance(n, int) for n in ns):
+        out.append("у каждой зацепки нужен номер «n» — целое число 1, 2, 3…")
+    elif len(set(ns)) != len(ns):
+        out.append("номера зацепок «n» повторяются")
+    if any(not str(h.get("title") or "").strip() for h in hooks):
+        out.append("у каждой зацепки нужно название «title»")
+    approaches = [a for a in rz.get("approaches") or [] if isinstance(a, dict)]
+    if not approaches:
+        out.append("нужен хотя бы один заход (razbor.approaches: code «А», first_line)")
+    if any(not str(a.get("code") or "").strip() for a in approaches):
+        out.append("у каждого захода нужен код «code» (А, Б)")
+    if any(not str(a.get("first_line") or "").strip() for a in approaches):
+        out.append("у каждого захода нужна первая фраза «first_line»")
+    codes = {a.get("code") for a in approaches}
+    if rz.get("recommended") and rz["recommended"] not in codes:
+        out.append("рекомендованный заход «recommended» должен быть одним из approaches")
+    return out

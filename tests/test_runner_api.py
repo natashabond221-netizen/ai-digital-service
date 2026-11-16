@@ -200,9 +200,26 @@ def test_разбор_кладётся_только_в_карточку_теку
     assert client.post("/runner/prospects", headers=AUTH,
                        json={**other_key, "name": "Подмена"}).status_code == 403
     r = client.post("/runner/prospects", headers=AUTH,
-                    json={**mine_key, "name": "Своя", "summary": "корень"})
+                    json={**mine_key, "name": "Своя", "summary": "корень", "razbor": GOOD_RAZBOR})
     assert r.status_code == 200 and r.json()["status"] == "researched"
     assert job["prospect"]["id"] == str(mine)
+
+
+GOOD_RAZBOR = {"hooks": [{"n": 1, "title": "Сроки"}], "approaches": [{"code": "А", "first_line": "Про сроки"}]}
+
+
+def test_разбор_не_по_шаблону_исполнителю_не_принимается(client, db_factory):
+    """16.11 «СВ-детейлинг»: зацепки без номеров и без заходов — 422 с причинами, исполнитель исправит."""
+    mine = _prospect(db_factory, ProspectStatus.QUEUED, name="Своя")
+    _claim(client)
+    with db_factory() as s:
+        p = s.get(Prospect, mine)
+        key = {"source": p.source, "source_id": p.source_id}
+    r = client.post("/runner/prospects", headers=AUTH,
+                    json={**key, "name": "Своя", "summary": "корень", "razbor": {"hooks": [{"title": "Сроки"}]}})
+    assert r.status_code == 422 and r.json()["detail"]["check"]["разбор"]
+    with db_factory() as s:
+        assert s.get(Prospect, mine).status == ProspectStatus.QUEUED
 
 
 def test_письма_только_в_карточку_текущей_задачи(client, db_factory):

@@ -27,7 +27,7 @@ from backend.api.leads import get_db
 from backend.api.prospects import LettersIn, ProspectIn, ProspectOut, put_letters, upsert_prospect
 from backend.core.settings import settings
 from backend.db.models import AssistantJob, Prospect, ProspectStatus
-from backend.services.letter_check import check_letters, check_subject, check_text
+from backend.services.letter_check import check_letters, check_razbor, check_subject, check_text
 from backend.services.assistant_bot import notify_mikhail
 from backend.services.prospect_tracking import MSK
 
@@ -189,16 +189,20 @@ def _running_job_for(db: Session, prospect_id: uuid.UUID, kind: str) -> Assistan
 @router.post("/prospects", response_model=ProspectOut, dependencies=[Depends(require_runner)])
 def runner_upsert(body: ProspectIn, background: BackgroundTasks,
                   db: Session = Depends(get_db)) -> ProspectOut:
-    """Разбор от исполнителя — только в карточку текущей задачи «разбор».
+    """Разбор от исполнителя — только в карточку текущей задачи «разбор», только по шаблону.
 
     Raises:
-        HTTPException: 403 — карточка не из текущей задачи.
+        HTTPException: 403 — карточка не из текущей задачи; 422 — разбор не по шаблону
+            (`detail.check.разбор` — причины, исполнитель исправляет до 2 раз).
     """
     p = db.scalars(select(Prospect).where(Prospect.source == body.source,
                                           Prospect.source_id == body.source_id)).first()
     if p is None:
         raise HTTPException(status_code=403, detail="карточка не из текущей задачи")
     _running_job_for(db, p.id, "research")
+    found = check_razbor(body.model_dump())
+    if found:
+        raise HTTPException(status_code=422, detail={"check": {"разбор": found}})
     return upsert_prospect(body, background, db)
 
 
