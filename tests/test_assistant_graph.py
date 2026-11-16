@@ -138,3 +138,21 @@ def test_сбой_модели_не_роняет(factory, answer):
 def test_вопрос_модели_к_понятной_команде_не_переспрашивает(factory, started):
     out = run("найди", {**FIND, "question": "Точно Казань?"})
     assert out["approval"] and started == []
+
+
+def test_понимание_через_haiku_proxyapi(factory, started, monkeypatch):
+    """16.11: OpenRouter-маршрут ProxyAPI отдаёт 403 моделям Google/Anthropic — Haiku через нативный."""
+    from backend.core import llm_router
+    monkeypatch.setattr(settings, "anthropic_native_base_url", "https://api.proxyapi.ru/anthropic/v1")
+    chain = llm_router._build_chains()["assistant"]
+    assert chain[0] == "anthropic-native/claude-haiku-5-5" and chain[-1].endswith("deepseek-chat")
+    router = FakeRouter(FIND)
+    kinds = []
+    real = router.acomplete
+
+    async def spy(prompt, **kw):
+        kinds.append(kw["task_type"])
+        return await real(prompt, **kw)
+    router.acomplete = spy
+    asyncio.run(graph.handle_text("найди", router=router))
+    assert kinds == ["assistant"]

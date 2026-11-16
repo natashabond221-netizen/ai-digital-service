@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # запасной модели. Пусто — маршрут выключен, модели `anthropic-native/*`
     # в цепочках не используются (откат = убрать переменную из .env).
     anthropic_native_base_url: str | None = None
+    # Нативный OpenAI-маршрут ProxyAPI (тот же ключ OPENROUTER_API_KEY): распознавание голоса
+    # ассистента Whisper'ом. 16.11: OpenRouter с прода — 403, gemini через ProxyAPI — тоже.
+    proxyapi_openai_base_url: str = "https://api.proxyapi.ru/openai/v1"
     anthropic_api_key: str | None = None
     yandex_api_key: str | None = None
     yandex_folder_id: str | None = None

@@ -8,13 +8,10 @@
 """
 from __future__ import annotations
 
-import asyncio
 import re
-import shutil
-import tempfile
 from datetime import datetime, timedelta
-from pathlib import Path
 
+import httpx
 from loguru import logger
 from sqlalchemy import select
 
@@ -115,32 +112,39 @@ def find_waiting_task(tag: str) -> str | None:
     return None
 
 
+def _http(timeout: float) -> httpx.AsyncClient:
+    """Клиент для ProxyAPI (отдельно от Telegram-клиента — тот прибит к IPv4 и прокси)."""
+    return httpx.AsyncClient(timeout=timeout)
+
+
 async def transcribe_voice(file_id: str) -> str | None:
-    """Голосовое из Telegram → текст. Файл удаляется сразу после распознавания.
+    """Голосовое из Telegram → текст (Whisper через ProxyAPI). Файл нигде не сохраняется.
+
+    16.11: OpenRouter с прода отвечает 403, а gemini через ProxyAPI-маршрут OpenRouter — тоже,
+    поэтому не stt_client Студии, а нативный OpenAI-маршрут ProxyAPI. Голосовое Telegram —
+    OGG/Opus, Whisper принимает его без конвертации.
 
     Returns:
-        Распознанный текст или None (сеть, ffmpeg, распознавание — подробности в журнале).
+        Распознанный текст или None (сеть, ключ, распознавание — подробности в журнале).
     """
-    from backend.agents.content.factory.stt_client import transcribe
-    from backend.api.studio import _to_mp3
     token, base = studio_bot_token(), settings.telegram_base_url.rstrip("/")
-    tmp = Path(tempfile.mkdtemp(prefix="assistant-voice-"))
     try:
         async with telegram_client(60.0) as client:
             r = await client.get(f"{base}/bot{token}/getFile", params={"file_id": file_id})
             r.raise_for_status()
             f = await client.get(f"{base}/file/bot{token}/{r.json()['result']['file_path']}")
             f.raise_for_status()
-        src = tmp / "voice.ogg"
-        src.write_bytes(f.content)
-        mp3 = await asyncio.to_thread(_to_mp3, src)
-        text = await asyncio.to_thread(transcribe, str(mp3))
-        return (text or "").strip() or None
+        async with _http(60.0) as client:
+            resp = await client.post(
+                f"{settings.proxyapi_openai_base_url.rstrip('/')}/audio/transcriptions",
+                headers={"Authorization": f"Bearer {settings.openrouter_api_key}"},
+                data={"model": "whisper-1", "language": "ru"},
+                files={"file": ("voice.ogg", f.content, "audio/ogg")})
+            resp.raise_for_status()
+        return (resp.json().get("text") or "").strip() or None
     except Exception as exc:  # noqa: BLE001 — «не расслышал» лучше, чем молчание
         logger.warning("ассистент: голосовое не распознано: {}", exc)
         return None
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _approval_buttons(task_id: str) -> list[list[dict]]:
