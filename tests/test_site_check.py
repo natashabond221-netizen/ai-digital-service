@@ -25,13 +25,13 @@ GOOD = """<html><head><title>СВ-детейлинг — детейлинг в �
 
 
 def test_слабый_сайт_все_находки():
-    f = sc.check(OLD, url="http://old.ru", year=2026, seconds=4.2, size=3_100_000, https=False)
+    f = sc.check(OLD, url="http://old.ru", year=2026, seconds=6.5, size=3_100_000, https=False)
     text = "\n".join(f)
     assert "нет настройки под телефон" in text and "© 2019" in text and "Lorem ipsum" in text
     assert "индивидуальный подход" in text and "команда профессионалов" in text
     assert "не нажимается" in text          # телефон без tel:
     assert "6 полей" in text and "2 заголовка H1" in text and "нет описания" in text
-    assert "WordPress" in text and "без HTTPS" in text and "4.2 с" in text and "3.1 МБ" in text
+    assert "WordPress" in text and "без HTTPS" in text and "6.5 с" in text and "замер грубый" in text and "3.1 МБ" in text
     assert "нет кнопок мессенджеров" in text and "нет онлайн-записи" in text
 
 
@@ -43,3 +43,10 @@ def test_хороший_сайт_без_замечаний():
 def test_вывод_для_разбора():
     out = sc.render(["нет настройки под телефон (viewport)"], url="http://old.ru")
     assert out.startswith("== Проверка сайта (код) http://old.ru") and "• нет настройки" in out
+
+
+
+def test_три_секунды_не_замечание():
+    """Замер с сервера в Малайзии: 3 с — расстояние, а не медленный сайт."""
+    f = sc.check(GOOD, url="https://sv.ru", year=2026, seconds=3.3, size=80_000, https=True)
+    assert not any("открывал" in x for x in f)
