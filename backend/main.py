@@ -95,6 +95,17 @@ async def _start_morning_report() -> None:
         app.state.report_task = asyncio.create_task(report_loop())
 
 
+@app.on_event("startup")
+async def _start_exchange_watch() -> None:
+    """Биржи FL.ru и Kwork раз в 10 минут (этап 3, флаг EXCHANGE_WATCH_ENABLED, по умолчанию выкл).
+
+    Цикл берёт замок — из 4 процессов бэкенда работает один.
+    """
+    from backend.services.exchange_watch import watch_loop
+    if settings.exchange_watch_enabled:
+        app.state.exchange_task = asyncio.create_task(watch_loop())
+
+
 @app.on_event("shutdown")
 async def _stop_telegram_polling() -> None:
     """Гасит опрос при остановке, чтобы не висел лишний коннект."""

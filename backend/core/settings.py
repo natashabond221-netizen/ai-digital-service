@@ -246,6 +246,10 @@ class Settings(BaseSettings):
     # Этап 2: команды голосом и текстом в чате Михаила → граф ассистента. Выключено —
     # бот отвечает как на этапе 1 (справка, «отчёт»). Откат = выключить.
     assistant_enabled: bool = False
+    # Этап 3: слежка за FL.ru и Kwork на сервере сайта (перенос ~/fl-watch). Выключено —
+    # цикл не стартует. Оценка заказов Haiku — не больше стольких в сутки.
+    exchange_watch_enabled: bool = False
+    exchange_score_daily_limit: int = 30
 
     # Вход в панель app.aidigitalservice.ru страницей вместо basic auth (14.11: iPhone с VPN
     # окно пароля не проходит). Cookie `aisdr_panel` = PANEL_COOKIE_SECRET — тот же секрет

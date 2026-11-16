@@ -24,7 +24,8 @@ from sqlalchemy import func, select
 
 import backend.db.session as session_module
 from backend.core.settings import settings
-from backend.db.models import AssistantJob, AssistantTask, HunterJob, Prospect, ProspectEvent, ProspectStatus
+from backend.db.models import (AssistantJob, AssistantTask, ExchangeOrder, HunterJob, Prospect, ProspectEvent,
+                                ProspectStatus)
 
 server = MCPServer("aids-panel")
 
@@ -248,7 +249,7 @@ def niche_research(cities: list[str], focus: str | None = None, count: int = 3) 
 @server.tool()
 def data_snapshot() -> dict[str, Any]:
     """Свежий срез для ответа на вопрос: очередь, воронка за 7 дней, ждущие выбора, готовые
-    письма, последний анализ ниш. Только чтение."""
+    письма, последний анализ ниш, последние заказы бирж. Только чтение."""
     with session_module.SessionLocal() as db:
         waiting = [{"name": p.name, "city": p.city, "summary": (p.summary or "")[:200]}
                    for p in db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.RESEARCHED)
@@ -258,8 +259,12 @@ def data_snapshot() -> dict[str, Any]:
         last = db.scalars(select(AssistantJob).where(AssistantJob.kind == "niches", AssistantJob.status == "done")
                           .order_by(AssistantJob.started_at.desc())).first()
         last_niches = {"args": last.args, "result": last.result} if last else None
+        exchange = [{"title": o.title, "platform": o.platform, "verdict": o.verdict, "why": o.verdict_reason,
+                     "budget": o.budget, "link": o.link, "draft_written": bool(o.draft),
+                     "seen": o.seen_at.isoformat() if o.seen_at else None}
+                    for o in db.scalars(select(ExchangeOrder).order_by(ExchangeOrder.seen_at.desc()).limit(10))]
     return {"queue": queue_status(), "funnel": funnel_report(7), "waiting_choice": waiting,
-            "drafted": drafted, "last_niches": last_niches}
+            "drafted": drafted, "last_niches": last_niches, "exchange_orders": exchange}
 
 
 @server.tool()
