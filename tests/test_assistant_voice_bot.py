@@ -216,7 +216,7 @@ def test_кнопка_ниши_строит_план_с_утверждением
     cb = {"id": "c", "data": f"asst:nf:{TID}:0", "from": {"id": int(ADMIN)}, "message": {"chat": {"id": int(ADMIN)}}}
     spy = _run({"callback_query": cb})
     assert calls == [("find_companies", {"niche": "кухни на заказ", "cities": ["Казань"], "count": 30,
-                                         "only_site": True})]
+                                         "only_site": True, "research_after": 3})]
     assert "задача 1a2b3c4d" in spy.await_args.args[1]
     assert spy.await_args.kwargs["buttons"][0][0]["callback_data"] == f"asst:ok:{TID}"
     assert g["approve"] == []

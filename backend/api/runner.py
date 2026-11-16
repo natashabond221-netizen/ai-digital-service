@@ -265,7 +265,8 @@ def niches_message(job: AssistantJob) -> tuple[str, list[list[dict]]]:
         if n.get("sources"):
             lines.append("   Источники: " + ", ".join(n["sources"]))
         buttons.append([{"text": f"🔎 {i + 1}. {n['niche']}"[:60], "callback_data": f"asst:nf:{job.id}:{i}"}])
-    lines.append("\nКнопка — план поиска в 2ГИС по этим городам с ценой; запущу только после «утверждаю».")
+    lines.append("\nКнопка — план поиска в 2ГИС по этим городам с ценой и разбором 3 найденных; "
+                 "запущу только после «утверждаю».")
     return "\n".join(lines)[:4000], buttons
 
 

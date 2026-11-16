@@ -243,7 +243,8 @@ async def handle_assistant_callback(cb: dict) -> None:
 
 
 async def _niche_button(cb: dict, chat: str, job_id: str, index: int) -> None:
-    """Кнопка «🔎 ниша» из анализа: план поиска в 2ГИС с ценой — запуск только после «утверждаю»."""
+    """Кнопка «🔎 ниша» из анализа: план поиска в 2ГИС с ценой и разбором 3 найденных — запуск
+    только после «утверждаю»."""
     try:
         found = niche_from_job(job_id, index)
     except ValueError:
@@ -254,8 +255,10 @@ async def _niche_button(cb: dict, chat: str, job_id: str, index: int) -> None:
     query, cities = found
     await _answer_callback(cb.get("id", ""), "Считаю цену поиска")
     try:
+        # 16.11 Михаил: «разбор по нише» — найти и сразу отдать 3 новые карточки на разбор.
         out = await graph.handle_intent("find_companies", {"niche": query, "cities": cities, "count": 30,
-                                                           "only_site": True}, raw_text=f"кнопка ниши: {query}")
+                                                           "only_site": True, "research_after": 3},
+                                        raw_text=f"кнопка ниши: {query}")
     except Exception as exc:  # noqa: BLE001
         logger.exception("ассистент: кнопка ниши упала: {}", exc)
         await send_telegram_message(chat, "Не получилось — ошибка у меня, посмотрю журнал.")
