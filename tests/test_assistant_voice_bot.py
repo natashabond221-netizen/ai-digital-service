@@ -203,3 +203,46 @@ def test_метка_находит_только_ждущую_задачу(monkey
         wait_id, done_id = str(wait.id), str(done.id)
     assert assistant_bot.find_waiting_task(wait_id[:8]) == wait_id
     assert assistant_bot.find_waiting_task(done_id[:8]) is None
+
+
+def test_кнопка_ниши_строит_план_с_утверждением(g, monkeypatch):
+    calls = []
+
+    async def _intent(intent, params, raw_text, source="button"):
+        calls.append((intent, params))
+        return {"task_id": TID, "reply": "Понял: найти «кухни на заказ» — Казань.", "approval": True}
+    monkeypatch.setattr(graph, "handle_intent", _intent)
+    monkeypatch.setattr(assistant_bot, "niche_from_job", lambda jid, i: ("кухни на заказ", ["Казань"]))
+    cb = {"id": "c", "data": f"asst:nf:{TID}:0", "from": {"id": int(ADMIN)}, "message": {"chat": {"id": int(ADMIN)}}}
+    spy = _run({"callback_query": cb})
+    assert calls == [("find_companies", {"niche": "кухни на заказ", "cities": ["Казань"], "count": 30,
+                                         "only_site": True})]
+    assert "задача 1a2b3c4d" in spy.await_args.args[1]
+    assert spy.await_args.kwargs["buttons"][0][0]["callback_data"] == f"asst:ok:{TID}"
+    assert g["approve"] == []
+
+
+def test_кнопка_ниши_берёт_нишу_из_итога_анализа(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    import backend.db.session as session_module
+    from backend.db.models import AssistantJob, Base
+    engine = create_engine("sqlite:///:memory:", poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    f = sessionmaker(bind=engine)
+    monkeypatch.setattr(session_module, "SessionLocal", f)
+    with f() as s:
+        j = AssistantJob(kind="niches", status="done", args={"cities": ["Москва", "Казань"]},
+                         result={"niches": [{"niche": "кухни", "query_2gis": "кухни на заказ"}]})
+        s.add(j)
+        s.commit()
+        jid = str(j.id)
+    assert assistant_bot.niche_from_job(jid, 0) == ("кухни на заказ", ["Москва", "Казань"])
+    assert assistant_bot.niche_from_job(jid, 5) is None
+
+
+def test_справка_про_вопросы_и_ниши(g):
+    spy = _run(_msg("что ты умеешь"))
+    assert "проанализируй ниши" in spy.await_args.args[1] and "спросите" in spy.await_args.args[1].lower()
