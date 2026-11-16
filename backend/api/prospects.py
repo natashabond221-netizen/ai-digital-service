@@ -256,7 +256,8 @@ def apply_choice(db: Session, p: Prospect, hooks: list[int], approach: str,
         False, если таких зацепок или захода в разборе нет (ничего не меняет).
     """
     known_hooks = {n for n, _ in numbered_hooks(p.razbor)}
-    known_approaches = {a.get("code") for a in (p.razbor or {}).get("approaches", [])}
+    # 16.11 «СВ-детейлинг»: разбор без заходов — кнопка «Берём в работу» была мёртвой. Тогда заход «А».
+    known_approaches = {a.get("code") for a in (p.razbor or {}).get("approaches", [])} or {"А"}
     if not hooks or not set(hooks) <= known_hooks or approach not in known_approaches:
         return False
     p.choice = {"hooks": hooks, "approach": approach, "note": note}

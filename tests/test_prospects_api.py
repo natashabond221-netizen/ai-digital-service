@@ -186,3 +186,10 @@ def test_зацепки_без_номера_нумеруются_по_месту
     item = client.post("/leads/prospects", json=body).json()
     assert [h["n"] for h in item["razbor"]["hooks"]] == [1, 2]
     assert client.post(f"/leads/prospects/{item['id']}/choice", json={"hooks": [2], "approach": "А"}).status_code == 200
+
+
+def test_разбор_без_заходов_выбор_с_заходом_А(client):
+    """16.11 «СВ-детейлинг»: у разбора нет заходов — «Берём в работу» была неактивна."""
+    body = {**ZM, "source_id": "noappr", "razbor": {"hooks": [{"n": 1, "title": "Сроки"}]}}
+    pid = client.post("/leads/prospects", json=body).json()["id"]
+    assert client.post(f"/leads/prospects/{pid}/choice", json={"hooks": [1], "approach": "А"}).status_code == 200

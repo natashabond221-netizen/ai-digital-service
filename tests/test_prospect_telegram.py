@@ -157,3 +157,10 @@ def test_корень_не_дублируется_и_зацепки_без_но�
     text, buttons = build_summary(p)
     assert text.count("Корень") == 1 and "1. Цены от" in text
     assert buttons[0][0]["text"] == "1+А"
+
+
+def test_разбор_без_заходов_кнопки_с_А():
+    from backend.db.models import Prospect
+    from backend.services.prospect_telegram import build_summary
+    _, buttons = build_summary(Prospect(name="СВ", summary="x", razbor={"hooks": [{"n": 1, "title": "Сроки"}]}))
+    assert buttons[0][0]["text"] == "1+А"

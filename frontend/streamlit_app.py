@@ -1511,7 +1511,7 @@ def render_prospects() -> None:
             letters = it.get("letters") or {}
             if not letters.get("sent"):  # после отправки выбор не меняется
                 hooks = st.multiselect("Зацепки", [n for n, _ in hook_ns], key=f"ph_{it['id']}")
-                codes = [a["code"] for a in rz.get("approaches", [])]
+                codes = [a["code"] for a in rz.get("approaches", []) if a.get("code")] or ["А"]   # без заходов — «А»
                 approach = st.radio("Заход", codes, index=codes.index(rz["recommended"])
                                     if rz.get("recommended") in codes else 0,
                                     horizontal=True, key=f"pa_{it['id']}") if codes else None
