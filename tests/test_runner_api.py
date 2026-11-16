@@ -109,6 +109,7 @@ def test_у_исполнителя_только_очередь_и_своя_ка�
     assert paths == {
         ("POST", "/runner/jobs/claim"),
         ("POST", "/runner/jobs/{job_id}/finish"),
+        ("POST", "/runner/jobs/{job_id}/niches"),   # 16.11: итог анализа ниш, только в свою задачу
         ("POST", "/runner/prospects"),
         ("PUT", "/runner/prospects/{prospect_id}/letters"),
     }

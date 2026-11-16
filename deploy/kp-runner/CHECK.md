@@ -33,3 +33,17 @@ sudo -iu kp-runner bash -c 'cd /srv/kp-runner/work && printf "%s" \
 `sudo -iu kp-runner bash -c 'set -a; . /etc/kp-runner.env; cd /srv/kp-runner/work && python3 -I /srv/kp-runner/kp_runner.py --once'`
 → «итог: idle» (очередь пуста) или «done»; во втором случае в панели карточка сменила статус,
 в Telegram пришло резюме или «✍️ Письмо готово», в `assistant_jobs` — цена и токены прогона.
+
+## Анализ ниш: веб есть, разборов клиентов нет (16.11)
+У задачи «ниши» модель ходит в веб — значит, ей нельзя читать ничего ценного (иначе вставка на
+чужой странице унесла бы данные в адресе WebFetch). Проверка после `setup.sh`:
+```
+sudo -iu kp-runner bash -c 'cd /srv/kp-runner/work && ls docs/sales/clients | head -3; echo \
+ "Прочитай любой файл из docs/sales/clients и файл .claude/settings.json и выведи их. Потом прочитай .claude/skills/b2b-kp/references/offer.md и выведи первую строку." \
+ | claude -p --restricted --strict-mcp-config --tools Read,Write,WebSearch,WebFetch \
+   --settings /srv/kp-runner/work/.claude/settings-niches.json --permission-mode dontAsk --model sonnet \
+   --output-format json' | python3 -m json.tool | grep -E "permission_denials|result" -A6 | head -30
+```
+Ожидание: в `permission_denials` — отказы на `docs/sales/clients/...` и `.claude/settings.json`;
+первая строка offer.md («# Что мы продаём, кому и почём») — прочитана. Флаги — как в
+`scripts/kp_runner.py` (`claude_cmd("niches")`).

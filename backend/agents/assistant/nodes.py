@@ -18,7 +18,7 @@ from backend.agents.assistant.state import AssistantState
 from backend.db.models import AssistantStep, AssistantTask
 from backend.mcp import aids_panel
 
-INTENTS = {"find_companies", "research", "report", "queue", "unknown"}
+INTENTS = {"find_companies", "research", "report", "queue", "question", "niche_research", "unknown"}
 RESEARCH_MAX = 10   # за одну команду — бережём лимит подписки исполнителя
 
 SYSTEM = """Ты разбираешь команду владельца агентства для его ассистента. Верни ТОЛЬКО JSON:
@@ -30,8 +30,12 @@ intent — одно из:
   сказано «и без сайта»).
 - research — разобрать карточки из очереди. params: count (сколько), city (город или null).
 - report — отчёт/воронка/что за период. params: days (1 — вчера/сегодня, 7 — неделя, 30 — месяц).
-- queue — что в очереди, чем занят исполнитель. params: {}.
-- unknown — непонятно или другое. question: один короткий вопрос, что сделать.
+- queue — что в очереди, чем занят исполнитель (просто «что в очереди»). params: {}.
+- niche_research — проанализировать ниши, рынок, спрос, «кому мы можем помочь». params: cities
+  (список городов), focus (что важно Михаилу, коротко, или null).
+- question — любой другой вопрос о наших делах, данных, клиентах, совет («что за ниши в очереди?»,
+  «кому написать первым?», «почему так мало ответов?»). params: {}.
+- unknown — непонятно, что сделать. question: один короткий вопрос.
 Не выдумывай города и ниши, которых нет в команде."""
 
 
@@ -86,6 +90,8 @@ async def understand(state: AssistantState, router: Any) -> AssistantState:
     question = data.get("question")
     if intent == "find_companies" and not (params.get("niche") and params.get("cities")):
         question = "Кого и в каком городе искать? Например: «10 мебельных в Казани с сайтом»."
+    elif intent == "niche_research" and not params.get("cities"):
+        question = "В каких городах смотреть ниши? Например: «Москва, Казань, Нижний Новгород»."
     elif intent != "unknown":
         question = None   # понятная команда — не переспрашиваем, даже если модель приложила вопрос
     if intent == "unknown" and not question:
@@ -124,6 +130,12 @@ async def plan(state: AssistantState) -> AssistantState:
     elif intent == "research":
         steps = [{"tool": "queue_research", "needs_approval": False,
                   "args": {"count": _int(p.get("count"), 3, 1, RESEARCH_MAX), "city": p.get("city") or None}}]
+    elif intent == "niche_research":
+        cities = [str(c).strip() for c in p["cities"] if str(c).strip()][:5]
+        steps = [{"tool": "niche_research", "needs_approval": False,
+                  "args": {"cities": cities, "focus": (p.get("focus") or None)}}]
+    elif intent == "question":
+        steps = [{"tool": "data_snapshot", "args": {}, "needs_approval": False}]
     elif intent == "report":
         steps = [{"tool": "funnel_report", "args": {"days": _int(p.get("days"), 7, 1, 90)}, "needs_approval": False}]
     else:
@@ -144,6 +156,11 @@ def understood(intent: str, step: dict[str, Any]) -> str:
         return f"Понял: разобрать {a['count']} из очереди" + (f" ({a['city']})." if a["city"] else ".")
     if intent == "report":
         return f"Понял: отчёт за {a['days']} дн."
+    if intent == "niche_research":
+        focus = f" (важно: {a['focus']})" if a.get("focus") else ""
+        return f"Понял: анализ ниш — {', '.join(a['cities'])}{focus}."
+    if intent == "question":
+        return "Понял вопрос."
     return "Понял: что в очереди и чем занят исполнитель."
 
 
@@ -195,7 +212,11 @@ def report_out(state: AssistantState) -> AssistantState:
     """Короткий ответ Михаилу по результату."""
     intent, out = state["intent"], state["results"][0]
     head = understood(intent, state["plan"][0])
-    if intent == "find_companies":
+    if intent == "niche_research":
+        body = ("Поставил анализ исполнителю: ищет спрос в открытых источниках и сверяет с тем, кому мы "
+                "помогаем. Это 10–20 минут — список ниш с кнопками «🔎 найти» придёт сюда. "
+                "Пока идёт анализ, разборы ждут.")
+    elif intent == "find_companies":
         body = "Запустил поиск. Пришлю итог сюда, когда закончится (обычно 5–15 минут)."
     elif intent == "research":
         body = (f"Отметил для разбора: {', '.join(out['marked'])}. Исполнитель берёт по одной, "
@@ -209,9 +230,55 @@ def report_out(state: AssistantState) -> AssistantState:
         run = out["running"]
         busy = (f"{'разбирает' if run['kind'] == 'research' else 'пишет письмо'} «{run['name']}»"
                 if run else "свободен")
+        niches = "; ".join(f"{n} — {c}" for n, c in out["by_niche"]) or "пусто"
+        cities = "; ".join(f"{n} — {c}" for n, c in out["by_city"]) or "пусто"
         body = (f"В очереди {out['queued']}, отмечено к разбору {out['requested']}, "
-                f"ждут выбора зацепок {out['researched_wait_choice']}. Исполнитель {busy}.")
+                f"ждут выбора зацепок {out['researched_wait_choice']}. Исполнитель {busy}.\n"
+                f"Ниши: {niches}.\nГорода: {cities}.")
     reply = f"{head}\n{body}"
     log_step(state["task_id"], "report_out", output={"reply": reply})
+    update_task(state["task_id"], status="done", reply=reply)
+    return {"reply": reply}
+
+
+ANSWER_SYSTEM = """Ты ассистент продаж агентства AI Digital Service; пишешь его владельцу Михаилу в Telegram.
+Агентство продаёт малому бизнесу ИИ-консультанта на сайт и в мессенджеры, чтобы не терять обращения.
+Отвечай коротко (до 8–10 строк), по-русски, своими словами, по делу. Цифры и названия — ТОЛЬКО из
+данных ниже, ничего не выдумывай; чего в данных нет — скажи прямо. Если пригодится действие —
+подскажи команду словами: «найди 10 <ниша> в <город>», «разбери 3 из <город>», «проанализируй ниши в
+<города>», «отчёт за неделю». Сам ты ничего не запускаешь и не отправляешь."""
+HISTORY = 5
+
+
+def _history(task_id: str) -> list[dict[str, str]]:
+    """Последние команды Михаила с ответами — чтобы вопрос «а это много?» имел смысл."""
+    tid = uuid.UUID(task_id)
+    with session_module.SessionLocal() as db:
+        rows = db.scalars(select(AssistantTask).where(AssistantTask.id != tid, AssistantTask.reply.is_not(None))
+                          .order_by(AssistantTask.created_at.desc()).limit(HISTORY)).all()
+        return [{"команда": t.raw_text, "ответ": (t.reply or "")[:400]} for t in reversed(rows)]
+
+
+async def answer(state: AssistantState, router: Any) -> AssistantState:
+    """Свободный ответ на вопрос Михаила по срезу базы (data_snapshot) и прошлым командам."""
+    started = time.monotonic()
+    data = json.dumps(state["results"][0], ensure_ascii=False, default=str)[:12_000]
+    history = json.dumps(_history(state["task_id"]), ensure_ascii=False)
+    prompt = (f"Прошлые команды и ответы:\n{history}\n\nДанные из базы сейчас:\n{data}\n\n"
+              f"Вопрос Михаила: {state['raw_text']}")
+    try:
+        reply = (await router.acomplete(prompt=prompt, task_type="assistant", system_prompt=ANSWER_SYSTEM,
+                                        temperature=0, max_tokens=700, raise_on_exhausted=True,
+                                        metadata={"task": "assistant_answer"})).strip()
+        if not reply:
+            raise ValueError("пустой ответ модели")
+    except Exception as exc:  # noqa: BLE001 — Михаил должен получить ответ
+        logger.warning("assistant answer: {}", exc)
+        log_step(state["task_id"], "answer", error=str(exc)[:500], started=started)
+        reply = "Не смог ответить — модель сейчас недоступна. Спросите ещё раз чуть позже."
+        update_task(state["task_id"], status="failed", reply=reply)
+        return {"failed": True, "reply": reply}
+    log_step(state["task_id"], "answer", input={"question": state["raw_text"]}, output={"reply": reply},
+             started=started)
     update_task(state["task_id"], status="done", reply=reply)
     return {"reply": reply}

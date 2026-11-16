@@ -147,3 +147,41 @@ def test_итог_поиска_михаилу():
                                    "done")
     assert "найдено 12" in text and "с сайтом 8" in text and "$0.31" in text and "дневной бюджет" in text
     assert "упал" in aids_panel.maps_summary({}, "failed")
+
+
+def test_очередь_по_нишам_и_городам(factory):
+    """16.11 Михаил: «в очереди 79, что это за ниши?» — ответ разбивкой, а не одним числом."""
+    for n in range(3):
+        _p(factory, f"М{n}", city="Пермь", card={"niche": "мебель на заказ"})
+    _p(factory, "К", city="Казань", card={"niche": "мебель на заказ"})
+    _p(factory, "О", city="Пермь", card={"niche": "оклейка авто"})
+    _p(factory, "Б", city=None)
+    r = call("queue_status")
+    assert r["by_niche"] == [["мебель на заказ", 4], ["оклейка авто", 1], ["без ниши", 1]]
+    assert r["by_city"] == [["Пермь", 4], ["Казань", 1], ["без города", 1]]
+
+
+def test_анализ_ниш_ставит_задачу_исполнителю(factory):
+    """16.11: анализ ниш — задача исполнителю по подписке (0 ₽), не платный вызов."""
+    r = call("niche_research", {"cities": ["Москва", "Казань"], "focus": "кому можем помочь"})
+    with factory() as s:
+        job = s.scalars(select(AssistantJob)).one()
+    assert r["job_id"] == str(job.id) and job.kind == "niches" and job.status == "queued"
+    assert job.prospect_id is None and job.args == {"cities": ["Москва", "Казань"], "focus": "кому можем помочь"}
+    with pytest.raises(aids_panel.ToolFailed, match="уже"):
+        call("niche_research", {"cities": ["Пермь"]})
+
+
+def test_срез_данных_для_вопроса(factory):
+    _p(factory, "Очередь", card={"niche": "мебель на заказ"})
+    _p(factory, "Ждёт", status=ProspectStatus.RESEARCHED)
+    _p(factory, "Готово", status=ProspectStatus.DRAFTED)
+    with factory() as s:
+        s.add(AssistantJob(kind="niches", status="done", started_at=datetime.now(timezone.utc),
+                           args={"cities": ["Казань"]}, result={"niches": [{"niche": "кухни на заказ"}]}))
+        s.commit()
+    r = call("data_snapshot")
+    assert r["queue"]["by_niche"] == [["мебель на заказ", 1]]
+    assert [x["name"] for x in r["waiting_choice"]] == ["Ждёт"] and r["drafted"] == ["Готово"]
+    assert r["last_niches"]["result"]["niches"][0]["niche"] == "кухни на заказ"
+    assert "events" in r["funnel"]

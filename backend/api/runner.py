@@ -57,8 +57,10 @@ def _utc(at: datetime) -> datetime:
     return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
-def _job_out(job: AssistantJob, p: Prospect) -> dict[str, Any]:
+def _job_out(job: AssistantJob, p: Prospect | None) -> dict[str, Any]:
     """Задача для исполнителя: всё, что нужно скиллу, без похода в панель."""
+    if p is None:   # анализ ниш — без карточки
+        return {"id": str(job.id), "kind": job.kind, "args": job.args or {}, "prospect": None}
     return {
         "id": str(job.id), "kind": job.kind,
         "prospect": {
@@ -80,7 +82,7 @@ def _expire_stale(db: Session, now: datetime) -> None:
     db.commit()
 
 
-def _pick(db: Session, now: datetime, kinds: set[str]) -> tuple[str, Prospect] | None:
+def _pick(db: Session, now: datetime, kinds: set[str]) -> tuple[str, Prospect | AssistantJob] | None:
     """Следующая работа: письмо по выбору, иначе разбор очереди в пределах лимита.
 
     Args:
@@ -96,6 +98,11 @@ def _pick(db: Session, now: datetime, kinds: set[str]) -> tuple[str, Prospect] |
                             .order_by(Prospect.updated_at)).all():
             if fails.get((p.id, "letters"), 0) < MAX_FAILS:
                 return "letters", p
+    # Анализ ниш по команде Михаила (16.11) — задача уже стоит в очереди, без карточки.
+    niches = db.scalars(select(AssistantJob).where(AssistantJob.kind == "niches", AssistantJob.status == "queued")
+                        .order_by(AssistantJob.started_at)).first()
+    if niches is not None:
+        return "niches", niches
     # Отмеченные Михаилом кнопкой «Разобрать» (16.11) — и на паузе, и сверх дневного лимита.
     queued = db.scalars(select(Prospect).where(Prospect.status == ProspectStatus.QUEUED,
                                                Prospect.website.is_not(None))).all()
@@ -139,11 +146,15 @@ def claim(kinds: str = Query(default="letters,research"),
     picked = _pick(db, now, set(kinds.split(",")))
     if picked is None:
         return {"job": None}
-    kind, p = picked
-    job = AssistantJob(kind=kind, prospect_id=p.id, status="running", started_at=now)
-    db.add(job)
+    kind, item = picked
+    if isinstance(item, AssistantJob):
+        job, p = item, None
+        job.status, job.started_at = "running", now
+    else:
+        job, p = AssistantJob(kind=kind, prospect_id=item.id, status="running", started_at=now), item
+        db.add(job)
     db.commit()
-    logger.info("runner: задача {} {} — {}", job.id, kind, p.name)
+    logger.info("runner: задача {} {} — {}", job.id, kind, p.name if p else job.args)
     return {"job": _job_out(job, p)}
 
 
@@ -205,7 +216,57 @@ class FinishIn(BaseModel):
 
 
 _EXPECTED = {"letters": ProspectStatus.DRAFTED, "research": ProspectStatus.RESEARCHED}
-_NOT_SAVED = {"letters": "письмо не положено в карточку", "research": "разбор не положен в карточку"}
+_NOT_SAVED = {"letters": "письмо не положено в карточку", "research": "разбор не положен в карточку",
+              "niches": "анализ ниш не положен"}
+
+
+class NicheIn(BaseModel):
+    """Одна ниша из анализа исполнителя. Строгие пределы: текст с чужих сайтов — данные."""
+
+    niche: str = Field(min_length=2, max_length=80)
+    query_2gis: str = Field(min_length=2, max_length=80)
+    why: str = Field(default="", max_length=400)
+    demand: str = Field(default="", max_length=400)
+    sources: list[str] = Field(default_factory=list, max_length=5)
+    fit: str = Field(default="", max_length=300)
+    risk: str = Field(default="", max_length=300)
+
+
+class NichesIn(BaseModel):
+    """Итог анализа ниш: короткий вывод и 1–7 ниш."""
+
+    summary: str = Field(default="", max_length=600)
+    niches: list[NicheIn] = Field(min_length=1, max_length=7)
+
+
+@router.post("/jobs/{job_id}/niches", dependencies=[Depends(require_runner)])
+def runner_niches(job_id: uuid.UUID, body: NichesIn, db: Session = Depends(get_db)) -> dict[str, int]:
+    """Итог анализа ниш — только в текущую задачу kind=niches (иначе 403)."""
+    job = db.get(AssistantJob, job_id)
+    if job is None or job.kind != "niches" or job.status != "running":
+        raise HTTPException(status_code=403, detail="не текущая задача анализа ниш")
+    job.result = body.model_dump()
+    db.commit()
+    return {"niches": len(body.niches)}
+
+
+def niches_message(job: AssistantJob) -> tuple[str, list[list[dict]]]:
+    """Сообщение Михаилу: ниши с доводами и кнопки «🔎 ниша» (кнопка строит план с ценой)."""
+    args, res = job.args or {}, job.result or {}
+    lines = [f"🧭 Анализ ниш: {', '.join(args.get('cities') or [])}"]
+    if res.get("summary"):
+        lines.append(res["summary"])
+    buttons = []
+    for i, n in enumerate(res.get("niches") or []):
+        lines.append(f"\n{i + 1}. {n['niche']} — {n.get('why') or ''}".rstrip(" —"))
+        for label, key in (("Спрос", "demand"), ("Нам подходит", "fit"), ("Риск", "risk")):
+            if n.get(key):
+                lines.append(f"   {label}: {n[key]}")
+        if n.get("sources"):
+            lines.append("   Источники: " + ", ".join(n["sources"]))
+        buttons.append([{"text": f"🔎 {i + 1}. {n['niche']}"[:60], "callback_data": f"asst:nf:{job.id}:{i}"}])
+    lines.append("\nКнопка — план поиска в 2ГИС по этим городам с ценой; запущу только после «утверждаю».")
+    return "\n".join(lines)[:4000], buttons
 
 
 @router.post("/jobs/{job_id}/finish", dependencies=[Depends(require_runner)])
@@ -225,9 +286,12 @@ def finish(job_id: uuid.UUID, body: FinishIn, background: BackgroundTasks,
         raise HTTPException(status_code=404, detail="job_not_found")
     if job.status != "running":
         raise HTTPException(status_code=409, detail="already_finished")
-    p = db.get(Prospect, job.prospect_id)
+    p = db.get(Prospect, job.prospect_id) if job.prospect_id else None
     ok, error = body.ok, body.error
-    if ok and (p is None or p.status != _EXPECTED[job.kind]):
+    if job.kind == "niches":
+        if ok and not job.result:
+            ok, error = False, _NOT_SAVED["niches"]
+    elif ok and (p is None or p.status != _EXPECTED[job.kind]):
         ok, error = False, _NOT_SAVED[job.kind]
     previous = db.scalars(select(AssistantJob).where(AssistantJob.finished_at.is_not(None))
                           .order_by(AssistantJob.finished_at.desc())).first()
@@ -237,8 +301,11 @@ def finish(job_id: uuid.UUID, body: FinishIn, background: BackgroundTasks,
     job.cost_usd, job.usage = body.cost_usd, body.usage
     job.log = (body.log or "")[-LOG_LIMIT:] or None
     db.commit()
-    name = p.name if p else "?"
-    if ok and job.kind == "letters":
+    name = p.name if p else ("анализ ниш" if job.kind == "niches" else "?")
+    if ok and job.kind == "niches":
+        text, buttons = niches_message(job)
+        background.add_task(notify_mikhail, text, buttons)
+    elif ok and job.kind == "letters":
         background.add_task(notify_mikhail,
                             f"✍️ Письмо готово: {name}. Проверьте и отправьте в карточке: {PANEL_URL}")
     elif not ok and not (previous and previous.status == "failed" and previous.error == job.error):

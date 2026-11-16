@@ -46,7 +46,10 @@ HELP_V2 = (
     "• «найди 10 мебельных в Казани с сайтом» — посчитаю цену поиска и спрошу «утверждаю»;\n"
     "• «разбери 3 из Казани» — отмечу карточки очереди, разборы придут сюда с кнопками;\n"
     "• «отчёт за неделю» — письма и карточки за период;\n"
-    "• «что в очереди» — что ждёт и чем занят исполнитель.\n\n"
+    "• «что в очереди» — что ждёт и чем занят исполнитель;\n"
+    "• «проанализируй ниши в Москве, Казани и Нижнем» — исполнитель поищет спрос в открытых "
+    "источниках (10–20 мин), пришлю ниши с кнопками «🔎 найти»;\n"
+    "• или просто спросите: «что за ниши в очереди?», «кому написать первым?» — отвечу по нашим данным.\n\n"
     "Платное запускаю только после «✅ Утверждаю» под планом (или ответьте на план словом "
     "«утверждаю»). Письма отправляете вы, кнопкой в панели: " + PANEL_URL
 )
@@ -147,6 +150,28 @@ async def transcribe_voice(file_id: str) -> str | None:
         return None
 
 
+def niche_from_job(job_id: str, index: int) -> tuple[str, list[str]] | None:
+    """Ниша из итога анализа (кнопка «🔎») — запрос для 2ГИС и города анализа."""
+    import uuid
+
+    from backend.db.models import AssistantJob
+    with session_module.SessionLocal() as db:
+        job = db.get(AssistantJob, uuid.UUID(job_id))
+        niches = ((job.result or {}).get("niches") or []) if job and job.kind == "niches" else []
+        if not 0 <= index < len(niches):
+            return None
+        return niches[index]["query_2gis"], list((job.args or {}).get("cities") or [])
+
+
+async def _send_plan(chat: str, out: dict, prefix: str = "") -> None:
+    """Ответ графа; план, ждущий утверждения, — с меткой задачи и кнопками."""
+    reply, buttons = prefix + out["reply"], None
+    if out["approval"]:
+        reply += f"\n(задача {out['task_id'][:8]})"
+        buttons = _approval_buttons(out["task_id"])
+    await send_telegram_message(chat, reply, buttons=buttons)
+
+
 def _approval_buttons(task_id: str) -> list[list[dict]]:
     return [[{"text": "✅ Утверждаю", "callback_data": f"asst:ok:{task_id}"},
              {"text": "✖️ Отмена", "callback_data": f"asst:no:{task_id}"}]]
@@ -186,11 +211,7 @@ async def _assistant_message(chat: str, msg: dict) -> None:
         logger.exception("ассистент: команда упала: {}", exc)
         await send_telegram_message(chat, prefix + "Не получилось — ошибка у меня, посмотрю журнал.")
         return
-    reply, buttons = prefix + out["reply"], None
-    if out["approval"]:
-        reply += f"\n(задача {out['task_id'][:8]})"
-        buttons = _approval_buttons(out["task_id"])
-    await send_telegram_message(chat, reply, buttons=buttons)
+    await _send_plan(chat, out, prefix)
 
 
 async def handle_assistant_callback(cb: dict) -> None:
@@ -203,6 +224,9 @@ async def handle_assistant_callback(cb: dict) -> None:
         await _answer_callback(cb.get("id", ""), "Нет доступа")
         return
     parts = (cb.get("data") or "").split(":")
+    if len(parts) == 4 and parts[1] == "nf" and parts[3].isdigit():
+        await _niche_button(cb, admin, parts[2], int(parts[3]))
+        return
     if len(parts) != 3 or parts[1] not in ("ok", "no"):
         await _answer_callback(cb.get("id", ""), "Кнопка устарела")
         return
@@ -216,3 +240,24 @@ async def handle_assistant_callback(cb: dict) -> None:
         logger.exception("ассистент: утверждение упало: {}", exc)
         out = {"reply": "Не получилось — ошибка у меня, посмотрю журнал."}
     await send_telegram_message(admin, out["reply"])
+
+
+async def _niche_button(cb: dict, chat: str, job_id: str, index: int) -> None:
+    """Кнопка «🔎 ниша» из анализа: план поиска в 2ГИС с ценой — запуск только после «утверждаю»."""
+    try:
+        found = niche_from_job(job_id, index)
+    except ValueError:
+        found = None
+    if found is None:
+        await _answer_callback(cb.get("id", ""), "Кнопка устарела")
+        return
+    query, cities = found
+    await _answer_callback(cb.get("id", ""), "Считаю цену поиска")
+    try:
+        out = await graph.handle_intent("find_companies", {"niche": query, "cities": cities, "count": 30,
+                                                           "only_site": True}, raw_text=f"кнопка ниши: {query}")
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("ассистент: кнопка ниши упала: {}", exc)
+        await send_telegram_message(chat, "Не получилось — ошибка у меня, посмотрю журнал.")
+        return
+    await _send_plan(chat, out)

@@ -11,7 +11,8 @@ class AssistantState(TypedDict, total=False):
         task_id: assistant_tasks.id — к нему пишутся шаги журнала.
         raw_text: распознанный голос или текст.
         approved: True — вход после «утверждаю»: сразу execute по сохранённому плану.
-        intent: find_companies | research | report | queue | unknown.
+        preset: True — намерение уже известно (кнопка «🔎 ниша»): сразу plan, без модели.
+        intent: find_companies | research | report | queue | question | niche_research | unknown.
         params: поля намерения от модели (проверяет и дополняет код).
         question: что переспросить у Михаила (один вопрос).
         plan: шаги {tool, args, needs_approval, est_usd}.
@@ -24,6 +25,7 @@ class AssistantState(TypedDict, total=False):
     task_id: str
     raw_text: str
     approved: bool
+    preset: bool
     intent: str
     params: dict[str, Any]
     question: str | None

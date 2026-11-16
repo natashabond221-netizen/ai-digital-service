@@ -744,7 +744,8 @@ class AssistantJob(Base):
     """Один запуск исполнителя очереди (скилл /b2b-kp без интерфейса на VPS).
 
     kind: research — разбор карточки из очереди Hunter; letters — письмо и КП по выбору
-    Михаила. status: running → done | failed. Строка нужна и как журнал (цена, токены,
+    Михаила; niches — анализ ниш по команде Михаила (16.11: без карточки, args — города и
+    фокус, result — список ниш). status: (queued →) running → done | failed. Строка нужна и как журнал (цена, токены,
     хвост вывода), и как замок: пока есть running, вторую задачу исполнитель не берёт.
     Спека: docs/superpowers/specs/2026-11-13-assistant-design.md, §3–§3а.
     """
@@ -753,10 +754,12 @@ class AssistantJob(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
-    prospect_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("prospects.id", ondelete="CASCADE"), nullable=False, index=True
+    prospect_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("prospects.id", ondelete="CASCADE"), nullable=True, index=True
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="running", index=True)
+    args: Mapped[dict | None] = mapped_column(JSONB)
+    result: Mapped[dict | None] = mapped_column(JSONB)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
                                                  server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

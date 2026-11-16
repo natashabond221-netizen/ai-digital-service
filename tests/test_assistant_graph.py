@@ -28,9 +28,10 @@ class FakeRouter:
 
     async def acomplete(self, prompt, **kw):
         self.prompts.append(prompt)
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return self.answer if isinstance(self.answer, str) else json.dumps(self.answer, ensure_ascii=False)
+        answer = self.answer.pop(0) if isinstance(self.answer, list) else self.answer
+        if isinstance(answer, Exception):
+            raise answer
+        return answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
 
 
 @pytest.fixture()
@@ -156,3 +157,67 @@ def test_понимание_через_haiku_proxyapi(factory, started, monkeypa
     router.acomplete = spy
     asyncio.run(graph.handle_text("найди", router=router))
     assert kinds == ["assistant"]
+
+
+def test_ответ_об_очереди_с_нишами(factory):
+    with factory() as s:
+        s.add(Prospect(source="2gis", source_id="1", name="Рондо", city="Пермь", status=ProspectStatus.QUEUED,
+                       website="https://r.ru", razbor={"card": {"niche": "мебель на заказ"}}))
+        s.commit()
+    out = run("что за ниши в очереди", {"intent": "queue", "params": {}})
+    assert "мебель на заказ — 1" in out["reply"] and "Пермь — 1" in out["reply"]
+
+
+
+def test_вопрос_ответ_своими_словами_по_данным(factory):
+    """16.11: «в очереди 79, что это за ниши?» — свободный ответ по срезу базы, без шаблона."""
+    with factory() as s:
+        s.add(Prospect(source="2gis", source_id="1", name="Рондо", city="Пермь", status=ProspectStatus.QUEUED,
+                       website="https://r.ru", razbor={"card": {"niche": "мебель на заказ"}}))
+        s.commit()
+    router = FakeRouter([{"intent": "question", "params": {}}, "В очереди в основном мебель на заказ из Перми."])
+    out = asyncio.run(graph.handle_text("что за ниши в очереди?", router=router))
+    t, steps = _task(factory, out["task_id"])
+    assert out["reply"] == "В очереди в основном мебель на заказ из Перми." and not out["approval"]
+    assert steps == ["understand", "plan", "gate", "execute", "answer"] and t.status == "done"
+    assert "мебель на заказ" in router.prompts[1] and "что за ниши в очереди?" in router.prompts[1]
+
+
+def test_вопрос_помнит_прошлые_команды(factory):
+    with factory() as s:
+        s.add(AssistantTask(source="text", raw_text="что в очереди", status="done", reply="В очереди 79."))
+        s.commit()
+    router = FakeRouter([{"intent": "question", "params": {}}, "Да, те самые 79."])
+    asyncio.run(graph.handle_text("а это много?", router=router))
+    assert "что в очереди" in router.prompts[1] and "В очереди 79." in router.prompts[1]
+
+
+def test_вопрос_сбой_модели_при_ответе(factory):
+    router = FakeRouter([{"intent": "question", "params": {}}, RuntimeError("нет сети")])
+    out = asyncio.run(graph.handle_text("что нового?", router=router))
+    t, _ = _task(factory, out["task_id"])
+    assert t.status == "failed" and "не смог" in out["reply"].lower()
+
+
+def test_анализ_ниш_ставит_задачу_без_утверждения(factory):
+    out = run("проанализируй ниши в Москве, Казани и Нижнем Новгороде",
+              {"intent": "niche_research", "params": {"cities": ["Москва", "Казань", "Нижний Новгород"],
+                                                      "focus": "кому можем помочь"}})
+    assert not out["approval"] and "Москва, Казань, Нижний Новгород" in out["reply"] and "10–20 минут" in out["reply"]
+    with factory() as s:
+        from backend.db.models import AssistantJob
+        assert s.scalars(select(AssistantJob)).one().kind == "niches"
+
+
+def test_анализ_ниш_без_городов_переспрашивает(factory):
+    out = run("проанализируй ниши", {"intent": "niche_research", "params": {}})
+    assert "город" in out["reply"].lower()
+
+
+def test_кнопка_ниши_сразу_план_с_ценой(factory, started):
+    out = asyncio.run(graph.handle_intent("find_companies", {"niche": "кухни на заказ", "cities": ["Казань"],
+                                                             "count": 30, "only_site": True},
+                                          raw_text="кнопка ниши: кухни на заказ"))
+    t, steps = _task(factory, out["task_id"])
+    assert out["approval"] and steps == ["plan", "gate"] and started == []
+    assert t.source == "button" and t.plan[0]["args"]["niche"] == "кухни на заказ"
