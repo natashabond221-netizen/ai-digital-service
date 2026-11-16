@@ -242,7 +242,8 @@ def test_анализ_ниш_пишет_модель_отправляет_код
     ref.parent.mkdir(parents=True)
     ref.write_text("СПРАВОЧНИК-ОФФЕР", encoding="utf-8")
     api, seen = FakeApi(NICHES_JOB), []
-    out = kr.run_once(api=api, run=_claude(OK, writes={"job": NICHES_JOB, "data": NICHES}, seen=seen),
+    answer = {**OK, "result": "Итог:\n" + json.dumps(NICHES, ensure_ascii=False)}
+    out = kr.run_once(api=api, run=_claude(answer, seen=seen),
                       collect=lambda j: pytest.fail("для ниш карты не собираем"))
     assert out == "done"
     assert ("POST", "/runner/jobs/j9/niches", NICHES) in api.calls
@@ -257,9 +258,17 @@ def test_анализ_ниш_не_читает_разборы_клиентов()
     """Веб + чтение разборов = утечка через адрес WebFetch. У ниш свои узкие разрешения."""
     cmd = kr.claude_cmd("niches")
     assert cmd[cmd.index("--settings") + 1].endswith(".claude/settings-niches.json")
-    assert set(cmd[cmd.index("--tools") + 1].split(",")) == {"Write", "WebSearch", "WebFetch"}
+    assert set(cmd[cmd.index("--tools") + 1].split(",")) == {"WebSearch", "WebFetch"}
     perms = json.loads((SCRIPT.parents[1] / "deploy/kp-runner/settings-niches.json").read_text())["permissions"]
-    assert "Read" in perms["deny"] and "Bash" in perms["deny"]
-    assert perms["allow"] == ["WebSearch", "WebFetch", "Write(./docs/sales/clients/_out/**)"]
+    assert {"Read", "Write", "Edit", "Bash"} <= set(perms["deny"])
+    assert perms["allow"] == ["WebSearch", "WebFetch"]
     main = json.loads((SCRIPT.parents[1] / "deploy/kp-runner/settings.json").read_text())["permissions"]
     assert "WebFetch" not in main["allow"] and "WebSearch" not in main["allow"]
+
+
+
+def test_анализ_ниш_без_json_в_ответе_падение():
+    api = FakeApi(NICHES_JOB)
+    assert kr.run_once(api=api, run=_claude({**OK, "result": "не нашёл ниш"}), collect=_collect) == "failed"
+    assert "не разобран" in api.finished[0]["error"]
+    assert not any(c[1].endswith("/niches") for c in api.calls)
