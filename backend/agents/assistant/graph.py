@@ -20,6 +20,11 @@ from backend.db.models import AssistantTask
 APPROVAL_TTL = timedelta(minutes=30)
 
 
+def _router() -> Any:
+    from backend.core.llm_router import LLMRouter
+    return LLMRouter()
+
+
 def _build(router: Any):
     g = StateGraph(AssistantState)
     g.add_node("understand", partial(nodes.understand, router=router))
@@ -28,16 +33,22 @@ def _build(router: Any):
     g.add_node("gate", nodes.gate)
     g.add_node("execute", nodes.execute)
     g.add_node("report_out", nodes.report_out)
-    g.add_conditional_edges(START, lambda s: "execute" if s.get("approved") else "understand",
-                            ["execute", "understand"])
+    g.add_node("answer", partial(nodes.answer, router=router))
+    g.add_conditional_edges(
+        START, lambda s: "execute" if s.get("approved") else ("plan" if s.get("preset") else "understand"),
+        ["execute", "plan", "understand"])
     g.add_conditional_edges("understand",
                             lambda s: END if s.get("failed") else ("clarify" if s.get("question") else "plan"),
                             [END, "clarify", "plan"])
     g.add_edge("clarify", END)
     g.add_edge("plan", "gate")
     g.add_conditional_edges("gate", lambda s: END if s["approval"] else "execute", [END, "execute"])
-    g.add_conditional_edges("execute", lambda s: END if s.get("failed") else "report_out", [END, "report_out"])
+    g.add_conditional_edges(
+        "execute",
+        lambda s: END if s.get("failed") else ("answer" if s["intent"] == "question" else "report_out"),
+        [END, "answer", "report_out"])
     g.add_edge("report_out", END)
+    g.add_edge("answer", END)
     return g.compile()
 
 
@@ -47,15 +58,29 @@ async def handle_text(text: str, source: str = "text", router: Any = None) -> di
     Returns:
         {"task_id", "reply", "approval"} — approval=True: под ответом нужны кнопки утверждения.
     """
-    if router is None:
-        from backend.core.llm_router import LLMRouter
-        router = LLMRouter()
+    router = router or _router()
     with session_module.SessionLocal() as db:
         task = AssistantTask(source=source, raw_text=text)
         db.add(task)
         db.commit()
         task_id = str(task.id)
     final = await _build(router).ainvoke({"task_id": task_id, "raw_text": text})
+    return {"task_id": task_id, "reply": final["reply"], "approval": bool(final.get("approval"))}
+
+
+async def handle_intent(intent: str, params: dict[str, Any], raw_text: str, source: str = "button") -> dict[str, Any]:
+    """Готовое намерение без модели (кнопка «🔎 ниша») → план → утверждение, как у команды.
+
+    Returns:
+        {"task_id", "reply", "approval"}.
+    """
+    with session_module.SessionLocal() as db:
+        task = AssistantTask(source=source, raw_text=raw_text, intent=intent, params=params)
+        db.add(task)
+        db.commit()
+        task_id = str(task.id)
+    final = await _build(router=None).ainvoke({"task_id": task_id, "raw_text": raw_text, "preset": True,
+                                                "intent": intent, "params": params})
     return {"task_id": task_id, "reply": final["reply"], "approval": bool(final.get("approval"))}
 
 
@@ -82,7 +107,7 @@ async def approve(task_id: str) -> dict[str, str]:
         state = {"task_id": task_id, "raw_text": t.raw_text, "approved": True, "intent": t.intent,
                  "params": t.params, "plan": t.plan}
     nodes.log_step(task_id, "approve", output={"approved_by": "mikhail"})
-    final = await _build(router=None).ainvoke(state)
+    final = await _build(router=_router()).ainvoke(state)
     return {"reply": final["reply"]}
 
 
