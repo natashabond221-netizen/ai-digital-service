@@ -323,3 +323,13 @@ def test_отмеченные_не_держит_дневной_лимит(client
              status="done", minutes_ago=10)
     pid = _requested(db_factory, "Отмечен")
     assert client.post("/runner/jobs/claim", headers=AUTH).json()["job"]["prospect"]["id"] == str(pid)
+
+
+def test_письмо_уже_ушло_карточку_не_берём(client, db_factory):
+    """16.11 «644 Авто»: статус chosen, а письмо уже отправлено → исполнитель взял и упал 409 already_sent."""
+    pid = _prospect(db_factory, ProspectStatus.CHOSEN, name="644 Авто", choice={"hooks": [1], "approach": "А"})
+    with db_factory() as s:
+        p = s.get(Prospect, pid)
+        p.letters = {"sent": {"at": "2026-11-16T08:00:00+00:00", "to": "a@b.ru"}}
+        s.commit()
+    assert client.post("/runner/jobs/claim?kinds=letters", headers=AUTH).json()["job"] is None
