@@ -146,6 +146,7 @@ def collect_data(job: dict[str, Any]) -> str:
         parts.append(_script("site_owner.py", p["website"]))
         site = _script("site_text.py", p["website"])
         parts.append(site)
+        parts.append(_script("site_check.py", p["website"]))   # 16.11: факты для зацепки по сайту
         m = re.search(r"ИНН на сайте: (\d{10,12})", site)
         inn = m.group(1) if m else None
     parts.append(_script("egrul.py", p["name"], *(["--city", p["city"]] if p.get("city") else [])))
@@ -239,6 +240,12 @@ def build_prompt(job: dict[str, Any], data: str = "") -> str:
         f"Итог — razbor.json (формат из шага 7 скилла) — запиши в файл {out}; source и source_id — "
         "ровно как в карточке. Руководителя из ЕГРЮЛ бери, только если совпал ИНН с сайта или "
         "название и город; иначе — «не проверено: ЛПР».\n"
+        "Зацепка по сайту (16.11): если в «Проверке сайта (код)» есть находки, которые прямо стоят "
+        "заявок (не нажимается телефон, нет мессенджеров и чата, длинная форма, медленно, нет "
+        "мобильной версии), одна из зацепок может быть «что усилить на сайте» — только по этим "
+        "фактам, с выгодой в заявках; это ведёт к нашему «сайт с ботом». Это не упрёк: в письме — "
+        "идея («можно отвечать на вопрос о сроках сразу»), а не «у вас плохой сайт». Шаблонные "
+        "фразы, © старого года, движок — справка для разбора, не тема письма.\n"
         "Если скилл велит остановиться и спросить Михаила (карточка не совпала, конкурент, не ICP, "
         "сеть, поддомен дилера) — не спрашивай: запиши razbor.json с summary, начинающимся "
         "«⚠ СТОП: <причина>», и пустым hooks.\n\n"
@@ -325,9 +332,14 @@ def _push(job: dict[str, Any], api: Api, answer: str = "") -> str | None:
         raw = e.read()
         if e.code == 422:
             try:
-                check = json.loads(raw).get("detail", {}).get("check")
+                detail = json.loads(raw).get("detail")
             except (ValueError, AttributeError):
-                check = None
+                detail = None
+            check = detail.get("check") if isinstance(detail, dict) else None
+            if isinstance(detail, list):
+                # 16.11 «Мастера ремонта»: нет обязательного поля (name) — ответ FastAPI списком ошибок.
+                check = {"формат": [f"поле {'.'.join(str(x) for x in d.get('loc', [])[1:])}: {d.get('msg')}"
+                                    for d in detail if isinstance(d, dict)]}
             if check:
                 raise CheckFailed(check) from e
         return f"панель не приняла: {e.code} {raw[:300].decode('utf-8', 'replace')}"
@@ -341,7 +353,8 @@ def rewrite_prompt(job: dict[str, Any], reasons: dict[str, list[str]]) -> str:
         # 16.11: разбор не по шаблону («СВ-детейлинг» без номеров зацепок и заходов).
         return ("/b2b-kp Режим исполнителя очереди: человека рядом нет, вопросов не задавай, терминала "
                 "и интернета нет. Панель не приняла разбор — он не по шаблону razbor.json (шаг 7 скилла):\n"
-                f"{lines}\n\nИсправь в файле {out_path(job)} только формат: зацепки hooks с номерами n "
+                f"{lines}\n\nИсправь в файле {out_path(job)} только формат: обязательные поля source, "
+                "source_id, name (как в карточке); зацепки hooks с номерами n "
                 "(1, 2, 3) и названиями title, заходы approaches с code (А, Б) и first_line, recommended — "
                 "один из кодов. Факты разбора не меняй.\n")
     return ("/b2b-kp Режим исполнителя очереди: человека рядом нет, вопросов не задавай, терминала "

@@ -128,6 +128,7 @@ def test_сбор_данных_запускает_скрипты_карт_и_с�
     assert ("maps.py", "2gis") in scripts and ("maps.py", "yandex-search") in scripts
     assert ("site_owner.py", "https://rondo.ru") in scripts
     assert ("site_text.py", "https://rondo.ru") in scripts
+    assert ("site_check.py", "https://rondo.ru") in scripts   # 16.11: зацепка «что усилить на сайте»
     assert ("egrul.py", "Рондо") in scripts
     assert "вывод 2gis" in text
 
@@ -331,3 +332,32 @@ def test_разбор_не_по_шаблону_исполнитель_испра
                       collect=_collect)
     assert out == "done" and api.tries == 2
     assert "не по шаблону razbor.json" in seen[1][1] and "номер «n»" in seen[1][1]
+
+
+
+def test_разбор_знает_про_зацепку_по_сайту():
+    prompt = kr.build_prompt(RESEARCH_JOB, "== Проверка сайта (код) https://rondo.ru\n• нет онлайн-чата")
+    assert "Проверка сайта" in prompt and "что усилить на сайте" in prompt and "не упрёк" in prompt
+
+
+def test_нет_обязательного_поля_исполнитель_исправляет():
+    """16.11 «Мастера ремонта»: разбор без name → 422 FastAPI (список ошибок) → задача падала сразу."""
+    class MissingNameApi(FakeApi):
+        def __init__(self, job):
+            super().__init__(job)
+            self.tries = 0
+
+        def __call__(self, method, path, payload=None):
+            if path == "/runner/prospects":
+                self.tries += 1
+                if self.tries == 1:
+                    import urllib.error
+                    body = json.dumps({"detail": [{"type": "missing", "loc": ["body", "name"],
+                                                   "msg": "Field required"}]})
+                    raise urllib.error.HTTPError(path, 422, "x", {}, io.BytesIO(body.encode()))
+            return super().__call__(method, path, payload)
+    api, seen = MissingNameApi(RESEARCH_JOB), []
+    out = kr.run_once(api=api, run=_claude(OK, writes={"job": RESEARCH_JOB, "data": RAZBOR}, seen=seen),
+                      collect=_collect)
+    assert out == "done" and api.tries == 2
+    assert "name" in seen[1][1] and "Field required" in seen[1][1]
