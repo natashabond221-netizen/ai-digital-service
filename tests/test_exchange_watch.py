@@ -298,3 +298,38 @@ def test_kwork_предел_2000_в_промпте(f, monkeypatch):
     system = router.calls[0][1]["system_prompt"]
     assert "не больше 2000 знаков" in system
     assert "Оценка по форме" in system and "Сверка с ТЗ" in system   # 18.11: отклик отказался от сметы по форме
+
+
+def test_kwork_вложения_видны_и_отклик_не_вслепую(f, monkeypatch):
+    """18.11: в ленте «Подробнее в ТЗ», ТЗ — файлом; бот писал отклик по 203 знакам и просил «приложите ТЗ»."""
+    want = {"id": 3273995, "name": "Статьи в ВК", "description": "Нужно решение. Подробнее в ТЗ.",
+            "date_active": "2026-11-18 10:00:00", "priceLimit": "30000.00", "possiblePriceLimit": 90000,
+            "kwork_count": 3, "files": [{"fname": "ТЗ скрипт.docx"}, {"fname": "пример.png"}]}
+    page = ("<script>window.stateData=" + json.dumps({"wants": [want]}) + ";</script>").encode()
+    (it,) = ew.parse_kwork(page)
+    assert it["description"].startswith("📎 Вложения: ТЗ скрипт.docx, пример.png\n")
+    assert ew.attached_docs(it["description"]) == ["ТЗ скрипт.docx"]
+    with f() as s:
+        s.add(ExchangeOrder(id="kw3273995", platform="Kwork", title="Статьи в ВК", link=it["link"],
+                            description=it["description"], category="Kwork", notified=True))
+        s.commit()
+    msgs = _capture(monkeypatch)
+    router = SeqRouter([f"Отклик по ТЗ.\n{ew.SPLIT}\nСрок: 5"])
+    asyncio.run(ew.make_draft("kw3273995", chat="777", router=router))
+    assert router.calls == [] and "ТЗ скрипт.docx" in msgs[0][0] and "ответом" in msgs[0][0]
+    assert msgs[0][1][0][0]["url"] == it["link"]                    # ответ на это сообщение найдёт заказ
+    assert ew.order_from_reply({"reply_markup": {"inline_keyboard": msgs[0][1]}}) == "kw3273995"
+    asyncio.run(ew.make_draft("kw3273995", chat="777", router=router, tz="Источники: 5 сайтов. Картинка к статье."))
+    assert len(router.calls) == 1 and "Источники: 5 сайтов" in router.calls[0][0]
+    assert "ТЗ из файла" in msgs[-1][0] and "знаков" in msgs[-1][0]
+
+
+def test_вложение_картинка_не_мешает_отклику(f, monkeypatch):
+    with f() as s:
+        s.add(ExchangeOrder(id="333", platform="Kwork", title="Лого", link="https://kwork.ru/projects/333",
+                            description="📎 Вложения: пример.png\nНужен логотип", category="Kwork", notified=True))
+        s.commit()
+    _capture(monkeypatch)
+    router = SeqRouter([f"Отклик.\n{ew.SPLIT}\nСрок: 5"])
+    asyncio.run(ew.make_draft("333", chat="777", router=router))
+    assert len(router.calls) == 1

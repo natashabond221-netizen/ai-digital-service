@@ -70,6 +70,8 @@ SPLIT = "=====ПОДСКАЗКИ====="
 # Поле отклика: Kwork до 2000 знаков (18.11: отклик в 2055 не вставился), FL.ru до 5000 (Михаил 18.11).
 # Модель длину не держит — проверяем кодом, с запасом на переводы строк.
 DRAFT_LIMITS = {"Kwork": 1800, "FL.ru": 4800}
+ATTACH = "📎 Вложения: "
+DOC_EXT = (".docx", ".doc", ".pdf", ".txt", ".rtf", ".odt")
 TG_PART = 3800   # сообщение Telegram — до 4096 знаков: длинный отклик FL идёт частями
 
 Fetch = Callable[[str], Awaitable[bytes]]
@@ -113,11 +115,14 @@ def parse_kwork(page: bytes) -> list[dict[str, Any]]:
     data, _ = json.JSONDecoder().raw_decode(s[i + len("window.stateData="):])
     out = []
     for w in data.get("wants") or []:
+        files = [str(f.get("fname", "")) for f in w.get("files") or []]
+        desc = html.unescape(str(w.get("description", ""))).replace("\r", "")
         out.append({
             "guid": f"kwork:{w['id']}",
             "title": html.unescape(str(w.get("name", ""))),
             "link": f"https://kwork.ru/projects/{w['id']}",
-            "description": html.unescape(str(w.get("description", ""))).replace("\r", ""),
+            # 18.11: в ленте часто «Подробнее в ТЗ», а ТЗ — файлом; имя файла видно, сам файл — только после входа
+            "description": (f"{ATTACH}{', '.join(files)}\n" if files else "") + desc,
             "category": "Kwork",
             "published": datetime.strptime(w["date_active"], "%Y-%m-%d %H:%M:%S").replace(
                 tzinfo=timezone(timedelta(hours=3))),
@@ -320,6 +325,45 @@ async def order_text(order: ExchangeOrder, fetch: Fetch) -> tuple[str, str]:
     return text, html.unescape(budget)
 
 
+TZ_WAIT_KEY = "exchange_tz_wait"
+TZ_WAIT = timedelta(hours=1)
+
+
+def _wait_tz(order_id: str) -> None:
+    """Запоминает заказ, по которому бот попросил файл ТЗ: файл можно перетащить в чат, не отвечая."""
+    from backend.db.models import AssistantSetting
+    with session_module.SessionLocal() as db:
+        value = {"order": order_id, "at": datetime.now(timezone.utc).isoformat()}
+        row = db.get(AssistantSetting, TZ_WAIT_KEY)
+        if row is None:
+            db.add(AssistantSetting(key=TZ_WAIT_KEY, value=value))
+        else:
+            row.value = value
+        db.commit()
+
+
+def waiting_tz_order(now: datetime | None = None) -> str | None:
+    """Заказ, ждущий файл ТЗ (просили не больше часа назад), и сброс ожидания."""
+    from backend.db.models import AssistantSetting
+    now = now or datetime.now(timezone.utc)
+    with session_module.SessionLocal() as db:
+        row = db.get(AssistantSetting, TZ_WAIT_KEY)
+        if row is None or not row.value:
+            return None
+        order, at = row.value.get("order"), datetime.fromisoformat(row.value["at"])
+        row.value = {}
+        db.commit()
+    return order if now - at <= TZ_WAIT else None
+
+
+def attached_docs(description: str) -> list[str]:
+    """Документы, приложенные к заказу (строка «📎 Вложения: …» из parse_kwork); картинки не в счёт."""
+    if not description.startswith(ATTACH):
+        return []
+    names = description.splitlines()[0][len(ATTACH):].split(", ")
+    return [n for n in names if n.lower().endswith(DOC_EXT)]
+
+
 def draft_max(platform: str) -> int:
     """Предел длины отклика для поля биржи (с запасом)."""
     return DRAFT_LIMITS.get(platform, DRAFT_LIMITS["Kwork"])
@@ -351,6 +395,17 @@ async def make_draft(order_id: str, *, chat: str, router: Any = None, fetch: Fet
         order = db.get(ExchangeOrder, order_id)
         if order is None:
             await send_telegram_message(chat, "Не нашёл этот заказ — он старше базы бота.")
+            return
+        docs = [] if tz else attached_docs(order.description)
+        if docs:
+            # Без файла отклик выходит мимо ТЗ (18.11, заказ про статьи в ВК) — вслепую не пишем.
+            await send_telegram_message(
+                chat, f"📎 К заказу приложено ТЗ: {', '.join(docs)}. Без него отклик выйдет мимо, а бот файл "
+                      "не скачает — Kwork отдаёт его только после входа.\nОткройте заказ, скачайте файл и "
+                      "перетащите его в этот чат (или пришлите ответом на это сообщение) в течение часа — "
+                      "напишу отклик по ТЗ.",
+                buttons=[[{"text": "🌐 Открыть заказ", "url": order.link}]])
+            _wait_tz(order_id)
             return
         text, budget = await order_text(order, fetch)
         prompt = (f"Заказ: {order.title}\nРаздел: {order.category or ''}\n"
@@ -388,8 +443,8 @@ async def make_draft(order_id: str, *, chat: str, router: Any = None, fetch: Fet
     await send_telegram_message(
         chat, f"{head}<pre>{html.escape(parts[-1])}</pre>\n{how}. {size}",
         parse_mode="HTML", buttons=[[{"text": "🌐 Открыть заказ", "url": link}]])
-    if hints.strip():
-        await send_telegram_message(chat, ("📎 " + hints.strip())[:4000])
+    seen = f"Бот видел: текст заказа {len(text)} знаков" + (f", ТЗ из файла {len(tz)} знаков." if tz else ".")
+    await send_telegram_message(chat, ("📎 " + hints.strip())[:3900] + "\n\n" + seen if hints.strip() else seen)
 
 
 # --- файл ТЗ ответом на заказ (18.11) ------------------------------------------------------------

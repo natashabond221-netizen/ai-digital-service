@@ -115,7 +115,7 @@ def test_бот_файл_ответом_на_заказ(f, monkeypatch):
     assert got == [("777001", "7", "Склады и 500 км")] and said[0].startswith("📄 Читаю ТЗ")
     # файл не ответом на заказ — подсказка, ничего не запускаем
     asyncio.run(assistant_bot.handle_admin_message({"chat": {"id": 7}, "document": doc}))
-    assert len(got) == 1 and "ответом на сообщение с заказом" in said[-1]
+    assert len(got) == 1 and "ответом на сообщение" in said[-1]
 
 
 def test_большое_тз_начало_и_конец():
@@ -149,3 +149,42 @@ def test_бот_предупреждает_про_большое_тз(f, monkeyp
     doc = {"file_id": "F1", "file_name": "tz.txt", "file_size": 60000}
     asyncio.run(assistant_bot.handle_admin_message({"chat": {"id": 7}, "document": doc, "reply_to_message": reply_to}))
     assert "начало и конец" in said[0]
+
+
+def test_файл_перетащен_без_ответа_после_просьбы_бота(f, monkeypatch):
+    """18.11: Михаил перетаскивает файл из «Загрузок» в чат — это не ответ; бот берёт заказ, по которому просил ТЗ."""
+    from datetime import datetime, timedelta, timezone
+
+    from backend.services import assistant_bot
+    got, said = [], []
+
+    async def _download(file_id):
+        return "Источники: 5 сайтов".encode()
+
+    async def _draft(order_id, *, chat, tz=None, **kw):
+        got.append((order_id, tz))
+
+    async def _send(chat, text, **kw):
+        said.append(text)
+        return True
+    monkeypatch.setattr(ew, "download_file", _download)
+    monkeypatch.setattr(assistant_bot, "send_telegram_message", _send)
+    monkeypatch.setattr(assistant_bot, "admin_chat", lambda: "7")
+    monkeypatch.setattr(settings, "assistant_enabled", True)
+    monkeypatch.setattr(ew, "send_telegram_message", _send)
+    with f() as s:
+        o = s.get(ExchangeOrder, "777001")
+        o.description = "📎 Вложения: ТЗ скрипт.docx\nПодробнее в ТЗ."
+        s.commit()
+    asyncio.run(ew.make_draft("777001", chat="7"))                    # бот просит файл и запоминает заказ
+    assert "перетащите" in said[-1]
+    monkeypatch.setattr(ew, "make_draft", _draft)
+    doc = {"chat": {"id": 7}, "document": {"file_id": "F1", "file_name": "ТЗ скрипт.docx", "file_size": 2000}}
+    doc["document"]["file_name"] = "tz.txt"
+    asyncio.run(assistant_bot.handle_admin_message(doc))
+    assert got == [("777001", "Источники: 5 сайтов")]
+    asyncio.run(assistant_bot.handle_admin_message(doc))             # ожидание сброшено — второй файл не к заказу
+    assert len(got) == 1 and "Не понял" in said[-1]
+    ew._wait_tz("777001")
+    later = datetime.now(timezone.utc) + timedelta(hours=2)
+    assert ew.waiting_tz_order(later) is None                        # через час просьба протухает

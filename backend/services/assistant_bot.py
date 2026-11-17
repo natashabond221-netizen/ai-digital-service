@@ -116,10 +116,12 @@ async def _tz_document(chat: str, msg: dict) -> None:
     """Файл ТЗ ответом на заказ биржи → отклик с учётом ТЗ (18.11: бот не видит вложений бирж)."""
     from backend.services import exchange_watch as ew
     doc = msg["document"]
-    order_id = ew.order_from_reply(msg.get("reply_to_message") or {})
+    # Ответом на заказ — или просто перетащенный в чат, если бот только что просил ТЗ (18.11).
+    order_id = ew.order_from_reply(msg.get("reply_to_message") or {}) or ew.waiting_tz_order()
     if order_id is None:
-        await send_telegram_message(chat, "Пришлите файл ТЗ ответом на сообщение с заказом (свайп влево по нему "
-                                          "→ ответить), тогда перепишу отклик с учётом ТЗ.")
+        await send_telegram_message(chat, "Не понял, к какому заказу этот файл. Нажмите «✍️ Отклик» на заказе и "
+                                          "сразу перетащите файл в чат — или пришлите его ответом на сообщение "
+                                          "с заказом.")
         return
     if (doc.get("file_size") or 0) > ew.TZ_MAX_BYTES:
         await send_telegram_message(chat, "Файл больше 5 МБ — пришлите ТЗ текстом.")
