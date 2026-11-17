@@ -67,6 +67,9 @@ MAX_AGE = timedelta(hours=48)   # старше — не присылаем ни�
 INTERVAL_S = 600
 ABOUT = Path(__file__).resolve().parents[1] / "config" / "exchange_about.md"
 SPLIT = "=====ПОДСКАЗКИ====="
+# Поле отклика Kwork принимает до 2000 знаков (18.11: отклик в 2055 не вставился); модель длину
+# не держит — проверяем кодом, с запасом на переводы строк. Лимит FL.ru не выверен — тот же.
+DRAFT_MAX = 1800
 
 Fetch = Callable[[str], Awaitable[bytes]]
 
@@ -279,7 +282,7 @@ DRAFT_SYSTEM = """Ты пишешь отклик на заказ на бирже
 - Сошлись на 1–2 наших работы, если они правда близки по смыслу. Называй их честно: концепт — это концепт/демо, а не проект для заказчика; не приписывай работам того, чего в описании нет.
 - НЕ пиши в тексте цену, контакты, ссылки на мессенджеры, телефон. Не проси предоплату. Можно упомянуть Безопасную сделку.
 - Если задача явно не наша или мы не можем её сделать честно — так и скажи в подсказках, а отклик всё равно дай короткий.
-- Обращение на «вы», по-человечески, без канцелярита и эмодзи. Длина 700–1800 знаков.
+- Обращение на «вы», по-человечески, без канцелярита и эмодзи. Длина 600–1500 знаков, не больше.
 
 Формат ответа строго:
 <текст отклика, готовый к вставке>
@@ -335,13 +338,35 @@ async def make_draft(order_id: str, *, chat: str, router: Any = None, fetch: Fet
             await send_telegram_message(chat, f"Не получилось написать отклик: {exc}"[:500])
             return
         draft, _, hints = answer.partition(SPLIT)
+        draft = draft.strip()
+        if len(draft) > DRAFT_MAX:
+            draft = await _shorten(router, draft)
         order.draft, order.hints, order.draft_at = draft.strip(), hints.strip(), datetime.now(timezone.utc)
         db.commit()
         link = order.link
-    await send_telegram_message(chat, f"<pre>{html.escape(draft.strip())}</pre>", parse_mode="HTML",
-                                buttons=[[{"text": "🌐 Открыть заказ и вставить", "url": link}]])
+    # Telegram не умеет вставлять текст в форму биржи: касание блока копирует, вставляет Михаил.
+    size = (f"⚠️ {len(draft)} знаков — больше {DRAFT_MAX}, сократите перед вставкой." if len(draft) > DRAFT_MAX
+            else f"{len(draft)} знаков.")
+    await send_telegram_message(
+        chat, f"<pre>{html.escape(draft)}</pre>\nКоснитесь текста — он скопируется, затем «Открыть заказ» и "
+              f"вставьте в поле отклика. {size}",
+        parse_mode="HTML", buttons=[[{"text": "🌐 Открыть заказ", "url": link}]])
     if hints.strip():
         await send_telegram_message(chat, "📎 " + hints.strip())
+
+
+async def _shorten(router: Any, draft: str) -> str:
+    """Одна попытка сократить отклик до DRAFT_MAX; сбой — остаётся длинный (Михаил увидит предупреждение)."""
+    try:
+        short = (await router.acomplete(
+            prompt=f"Сократи этот отклик до {DRAFT_MAX} знаков, сохрани смысл, вопросы заказчику и тон. "
+                   f"Верни только текст отклика.\n\n{draft}",
+            task_type="architect", max_tokens=2000, raise_on_exhausted=True,
+            metadata={"task": "exchange_draft_shorten"})).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("биржи: отклик не сокращён: {}", exc)
+        return draft
+    return short if short and len(short) < len(draft) else draft
 
 
 async def watch_loop() -> None:
