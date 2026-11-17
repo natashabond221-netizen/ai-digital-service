@@ -283,6 +283,8 @@ class Settings(BaseSettings):
     # От кого/куда отвечать — From: и Reply-To: в каждом email.
     email_from: str = "noreply@example.com"
     email_from_name: str = "AI Digital Service"
+    # Письма заказчикам — от человека, не от студии (18.11: открывают 2 из 15 писем).
+    prospect_from_name: str = "Михаил Горбунов"
     email_reply_to: str | None = None
     # 03.11.2026 решение Михаила: холодные письма по разборам — с основного домена,
     # не больше 10 в день (репутация домена), каждое — по кнопке.

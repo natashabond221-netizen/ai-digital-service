@@ -154,7 +154,9 @@ def smtp(monkeypatch):
     sent = []
 
     class _Channel:
-        async def send(self, recipient, subject, body, reply_to=None, html_body=None, copy_to=None):
+        async def send(self, recipient, subject, body, reply_to=None, html_body=None, copy_to=None,
+                       from_name=None):
+            assert from_name == "Михаил Горбунов"          # дожим — тоже от имени Михаила (18.11)
             sent.append((recipient.email, subject, body))
             return SendResult(status=SendStatus.SENT)
     monkeypatch.setattr(api, "get_smtp_channel", lambda: _Channel())

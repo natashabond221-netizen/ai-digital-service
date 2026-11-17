@@ -17,7 +17,11 @@ from typing import Any
 
 EMAIL_MAX = 1800
 MSG_MIN, MSG_MAX = 250, 650
-SUBJECT_MAX = 80
+SUBJECT_MAX = 60   # 18.11: телефон показывает ~40–60 знаков темы; открывают 2 из 15 писем
+# Слова, с которыми письмо в общем списке выглядит рассылкой (решение Михаила 18.11).
+SUBJECT_BAD = ("предложени", "сотрудничеств", "автоматизац", "нейросет", "искусственн", "ai digital")
+SUBJECT_BAD_RE = re.compile(r"\b(?:ии|ai)\b", re.I)
+LEGAL = re.compile(r"\b(?:ооо|ип|ао|пао|зао|оао)\b|[«»\"“”„']", re.I)
 REPROACH = ("видели", "смотрели", "замечали", "бывает, что", "у вас нет", "нет ни ", "не открылся",
             "не открывается", "загрузк", "секунд", "забыли", "жалуют", "жалоб", "отзыв")
 REPROACH_RE = re.compile(r"как у вас (?:сейчас|клиент|гост)", re.I)
@@ -71,28 +75,47 @@ def check_text(text: str, *, kind: str) -> list[str]:
     return out
 
 
-def check_subject(subject: str) -> list[str]:
-    """Тема: до 80 знаков, без рекламы, цен и ссылок."""
+def _has_company(subject: str, company: str) -> bool:
+    """Есть ли в теме название компании (без кавычек и ООО/ИП; хватает одного слова от 3 букв)."""
+    words = [w for w in re.findall(r"[\wё-]+", LEGAL.sub(" ", company.lower())) if len(w) >= 3]
+    low = subject.lower()
+    return not words or any(w in low for w in words)
+
+
+def check_subject(subject: str, company: str | None = None) -> list[str]:
+    """Тема: до 60 знаков, с названием компании, без рекламы, цен, ссылок и слов-«рассылки».
+
+    Args:
+        subject: тема письма.
+        company: название компании из разбора — должно быть в теме.
+    """
     out = []
+    low = subject.lower()
     if not subject.strip() or len(subject) > SUBJECT_MAX:
         out.append(f"тема {len(subject)} знаков, нужно от 1 до {SUBJECT_MAX}")
-    if any(w in subject.lower() for w in AD_WORDS) or MONEY.search(subject) or URL.search(subject):
+    if any(w in low for w in AD_WORDS) or MONEY.search(subject) or URL.search(subject):
         out.append("тема читается как реклама или с ценой/ссылкой")
+    bad = [w for w in SUBJECT_BAD if w in low] + SUBJECT_BAD_RE.findall(subject)
+    if bad:
+        out.append(f"в теме «{bad[0]}» — так выглядит рассылка; тема — про их дело")
+    if company and not _has_company(subject, company):
+        out.append(f"в теме нет названия компании «{company}»")
     return out
 
 
-def check_letters(letters: dict[str, Any]) -> dict[str, list[str]]:
+def check_letters(letters: dict[str, Any], company: str | None = None) -> dict[str, list[str]]:
     """Проверка всех вариантов письма и сообщения в мессенджер.
 
     Args:
         letters: {variants: [{approach, subject, body}], messenger: {text}}.
+        company: название компании — проверяется, что оно есть в теме.
 
     Returns:
         {код варианта | "мессенджер": [причины]} — только с замечаниями; пусто — всё проходит.
     """
     found: dict[str, list[str]] = {}
     for v in letters.get("variants") or []:
-        reasons = check_subject(v.get("subject") or "") + check_text(v.get("body") or "", kind="email")
+        reasons = check_subject(v.get("subject") or "", company) + check_text(v.get("body") or "", kind="email")
         if reasons:
             found[str(v.get("approach") or "?")] = reasons
     msg = (letters.get("messenger") or {}).get("text")

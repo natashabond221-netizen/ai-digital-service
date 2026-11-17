@@ -36,9 +36,10 @@ def env(monkeypatch):
     sent, extra = [], []
 
     class _Channel:
-        async def send(self, recipient, subject, body, reply_to=None, html_body=None, copy_to=None):
+        async def send(self, recipient, subject, body, reply_to=None, html_body=None, copy_to=None,
+                       from_name=None):
             sent.append((recipient.email, subject, body, reply_to))
-            extra.append({"html": html_body, "copy_to": copy_to})
+            extra.append({"html": html_body, "copy_to": copy_to, "from_name": from_name})
             return SendResult(status=SendStatus.SENT)
     monkeypatch.setattr(api, "get_smtp_channel", lambda: _Channel())
     monkeypatch.setattr(settings, "imap_user", "a.inbox@aidigitalservice.ru")
@@ -114,6 +115,7 @@ def test_письмо_с_трекингом_и_копией_себе(env, monkey
     r = _send(env, body="Здравствуйте! Как это выглядит у вас: https://demo.aidigitalservice.ru/portfolio/\nМихаил")
     assert r.status_code == 200
     ex = env["extra"][0]
+    assert ex["from_name"] == "Михаил Горбунов"          # 18.11: от человека, не от студии
     assert ex["copy_to"] == "m.gorbunov@aidigitalservice.ru"
     with env["f"]() as s:
         p = s.get(Prospect, uuid.UUID(env["pid"]))

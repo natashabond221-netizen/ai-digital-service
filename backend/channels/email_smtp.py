@@ -80,7 +80,8 @@ def _в_html(текст: str, ссылка: Callable[[str], str] | None = None) 
 
 
 def _собрать(получатель: str, имя: str, тема: str, тело: str,
-             ответ_на: str | None = None, html: str | None = None) -> EmailMessage:
+             ответ_на: str | None = None, html: str | None = None,
+             от_кого: str | None = None) -> EmailMessage:
     """Собирает письмо: простой текст плюс HTML.
 
     Обе версии нужны: почтовики показывают ту, которую умеют, а часть
@@ -93,6 +94,7 @@ def _собрать(получатель: str, имя: str, тема: str, те�
         тело: текст в простом виде.
         ответ_на: Reply-To для этого письма (иначе — общий из настроек).
         html: готовая HTML-версия (иначе — из текста).
+        от_кого: имя отправителя (иначе — общее из настроек).
 
     Returns:
         Готовое письмо.
@@ -100,7 +102,7 @@ def _собрать(получатель: str, имя: str, тема: str, те�
     письмо = EmailMessage()
     письмо["Subject"] = тема
     адрес, домен = settings.email_from.split("@", 1)
-    письмо["From"] = Address(settings.email_from_name or "", адрес, домен)
+    письмо["From"] = Address(от_кого or settings.email_from_name or "", адрес, домен)
     письмо["To"] = получатель
     if ответ_на or settings.email_reply_to:
         письмо["Reply-To"] = ответ_на or settings.email_reply_to
@@ -168,7 +170,7 @@ class EmailSmtpChannel:
 
     async def send(self, recipient: ChannelRecipient, subject: str,
                    body: str, reply_to: str | None = None, html_body: str | None = None,
-                   copy_to: str | None = None) -> SendResult:
+                   copy_to: str | None = None, from_name: str | None = None) -> SendResult:
         """Отправляет письмо.
 
         Args:
@@ -180,6 +182,7 @@ class EmailSmtpChannel:
             html_body: своя HTML-версия (с трекингом); иначе — из текста.
             copy_to: адрес копии себе. Копия — отдельное письмо без трекинга:
                 обычная BCC несла бы пиксель, и чтение копии сошло бы за «открыто».
+            from_name: имя отправителя для этого письма (иначе — общее из настроек).
 
         Returns:
             Исход попытки. Исключения наружу не пробрасываются: сбой
@@ -195,8 +198,9 @@ class EmailSmtpChannel:
             return SendResult(status=SendStatus.PERMANENT_FAILURE,
                               error="recipient_has_no_email")
 
-        письмо = _собрать(recipient.email, recipient.name, subject, body, reply_to, html_body)
-        копия = _собрать(recipient.email, recipient.name, subject, body, reply_to) if copy_to else None
+        письмо = _собрать(recipient.email, recipient.name, subject, body, reply_to, html_body, from_name)
+        копия = (_собрать(recipient.email, recipient.name, subject, body, reply_to, от_кого=from_name)
+                 if copy_to else None)
         try:
             # smtplib синхронный: уводим в поток, чтобы разговор с почтовым
             # сервером не блокировал обработчик вебхука.

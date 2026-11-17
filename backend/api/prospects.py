@@ -299,7 +299,7 @@ def put_letters(prospect_id: uuid.UUID, body: LettersIn, db: Session = Depends(g
     if body.messenger:
         p.letters["messenger"] = _messenger(p, body.messenger)
     # Проверка текста кодом (этап 1.5): через панель не блокирует — замечания видны Михаилу.
-    found = check_letters(body.model_dump())
+    found = check_letters(body.model_dump(), p.name)
     if found:
         p.letters["check"] = found
     p.status = ProspectStatus.DRAFTED
@@ -370,7 +370,8 @@ async def send_letter(prospect_id: uuid.UUID, body: SendIn, db: Session = Depend
     html, links = prospect_tracking.tracked_html(body.body, token)
     result = await get_smtp_channel().send(ChannelRecipient(name=p.name, email=p.email),
                                            body.subject, body.body, reply_to=reply_to,
-                                           html_body=html, copy_to=settings.prospect_copy_to)
+                                           html_body=html, copy_to=settings.prospect_copy_to,
+                                           from_name=settings.prospect_from_name)
     if result.status != SendStatus.SENT:
         logger.warning("prospect письмо не ушло: {} {}", p.name, result.error)
         raise HTTPException(status_code=502, detail=f"send_failed: {result.error}")
@@ -426,7 +427,8 @@ async def send_followup(prospect_id: uuid.UUID, body: FollowupSendIn, db: Sessio
     token = p.track_token or prospect_tracking.new_token()
     html, links = prospect_tracking.tracked_html(body.body, token)
     result = await get_smtp_channel().send(ChannelRecipient(name=p.name, email=first["to"]), subject, body.body,
-                                           reply_to=reply_to, html_body=html, copy_to=settings.prospect_copy_to)
+                                           reply_to=reply_to, html_body=html, copy_to=settings.prospect_copy_to,
+                                           from_name=settings.prospect_from_name)
     if result.status != SendStatus.SENT:
         logger.warning("prospect дожим не ушёл: {} {}", p.name, result.error)
         raise HTTPException(status_code=502, detail=f"send_failed: {result.error}")
