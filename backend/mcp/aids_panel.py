@@ -304,3 +304,12 @@ def call_log(company: str, outcome: str, remind_at: str | None = None) -> dict[s
             return log_call(db, company, outcome, remind_at, _now())
         except CallError as exc:
             raise ValueError(str(exc)) from exc
+
+
+@server.tool()
+def voice_set(on: bool) -> dict[str, Any]:
+    """Ответы ассистента голосом (on=true) или текстом (on=false) — команда Михаила (этап 4)."""
+    from backend.services.assistant_voice import set_voice
+    with session_module.SessionLocal() as db:
+        set_voice(db, bool(on))
+    return {"on": bool(on), "daily_chars": settings.assistant_voice_daily_chars}

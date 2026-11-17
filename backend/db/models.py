@@ -813,6 +813,20 @@ class AssistantStep(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class AssistantSetting(Base):
+    """Настройка ассистента «ключ → значение» (этап 4): пока только `voice_replies` — {"on": bool}.
+
+    Меняется командой Михаила боту («отвечай голосом / текстом»), поэтому в БД, а не в .env.
+    """
+
+    __tablename__ = "assistant_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                 server_default=func.now(), onupdate=func.now())
+
+
 class ExchangeOrder(Base):
     """Заказ с биржи (FL.ru, Kwork), подошедший под наши фильтры — этап 3 ассистента.
 

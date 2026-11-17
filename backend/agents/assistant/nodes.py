@@ -29,7 +29,7 @@ def _today() -> str:
     return f"\n\nСегодня: {now:%Y-%m-%d}, {WEEKDAYS[now.weekday()]} (МСК)."
 
 INTENTS = {"find_companies", "research", "report", "queue", "question", "niche_research", "calls", "call_result",
-           "unknown"}
+           "voice", "unknown"}
 RESEARCH_MAX = 10   # за одну команду — бережём лимит подписки исполнителя
 
 SYSTEM = """Ты разбираешь команду владельца агентства для его ассистента. Верни ТОЛЬКО JSON:
@@ -51,6 +51,7 @@ intent — одно из:
 - call_result — Михаил рассказывает итог своего звонка компании. params: company (название, как
   сказал), outcome (итог коротко, его словами), remind_at (когда напомнить перезвонить: ISO по
   Москве «2026-11-20T11:00», без часа — «2026-11-20»; не сказал — null). Даты считай от «Сегодня» ниже.
+- voice — «отвечай голосом» / «отвечай текстом», «выключи голос». params: on (true — голосом, false — текстом).
 - question — любой другой вопрос о наших делах, данных, клиентах, совет («что за ниши в очереди?»,
   «кому написать первым?», «почему так мало ответов?»). params: {}.
 - unknown — непонятно, что сделать. question: один короткий вопрос.
@@ -191,6 +192,8 @@ async def plan(state: AssistantState) -> AssistantState:
         steps = [{"tool": "data_snapshot", "args": {}, "needs_approval": False}]
     elif intent == "calls":
         steps = [{"tool": "calls_today", "args": {}, "needs_approval": False}]
+    elif intent == "voice":
+        steps = [{"tool": "voice_set", "args": {"on": bool(p.get("on"))}, "needs_approval": False}]
     elif intent == "call_result":
         steps = [{"tool": "call_log", "needs_approval": False,
                   "args": {"company": str(p["company"]), "outcome": str(p["outcome"]),
@@ -224,6 +227,8 @@ def understood(intent: str, step: dict[str, Any]) -> str:
         return "Понял вопрос."
     if intent == "calls":
         return "Понял: кому позвонить."
+    if intent == "voice":
+        return f"Понял: отвечать {'голосом' if a['on'] else 'текстом'}."
     if intent == "call_result":
         return f"Понял: звонок «{a['company']}» — {a['outcome']}."
     return "Понял: что в очереди и чем занят исполнитель."
@@ -289,6 +294,9 @@ def report_out(state: AssistantState) -> AssistantState:
         body = (f"Отметил для разбора: {', '.join(out['marked'])}. Исполнитель берёт по одной, "
                 "разборы придут сюда с кнопками." if out["marked"]
                 else "В очереди нет подходящих карточек с сайтом.")
+    elif intent == "voice":
+        body = (f"Теперь отвечаю голосом: коротко, суть ответа, полный текст — сообщением. "
+                f"Не больше {out['daily_chars']} знаков голоса в сутки." if out["on"] else "Теперь отвечаю текстом.")
     elif intent == "calls":
         from backend.services.calls import calls_message
         body = calls_message(out["items"]) or "Звонить сегодня некому: у всех есть почта или звонили на этой неделе."

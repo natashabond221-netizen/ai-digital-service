@@ -12,7 +12,8 @@ class AssistantState(TypedDict, total=False):
         raw_text: распознанный голос или текст.
         approved: True — вход после «утверждаю»: сразу execute по сохранённому плану.
         preset: True — намерение уже известно (кнопка «🔎 ниша»): сразу plan, без модели.
-        intent: find_companies | research | report | queue | question | niche_research | calls | call_result | unknown.
+        intent: find_companies | research | report | queue | question | niche_research | calls | call_result | voice |
+            unknown.
         params: поля намерения от модели (проверяет и дополняет код).
         question: что переспросить у Михаила (один вопрос).
         plan: шаги {tool, args, needs_approval, est_usd}.
