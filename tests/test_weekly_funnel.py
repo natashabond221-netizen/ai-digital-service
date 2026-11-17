@@ -91,10 +91,16 @@ def test_старт_бэкенда_с_включённым_отчётом_под
     monkeypatch.setattr(settings, "assistant_report_enabled", True)
     monkeypatch.setattr(mr, "report_loop", fake_daily)
     monkeypatch.setattr(wf, "weekly_loop", fake_weekly)
+    import backend.services.calls as calls
+
+    async def fake_reminders():
+        started.append("calls")
+    monkeypatch.setattr(calls, "reminders_loop", fake_reminders)
 
     async def go():
         await main._start_morning_report()
         await main.app.state.report_task
         await main.app.state.weekly_task
+        await main.app.state.call_reminders_task
     asyncio.run(go())
-    assert started == ["day", "week"]
+    assert started == ["day", "week", "calls"]

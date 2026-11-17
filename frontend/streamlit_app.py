@@ -1498,6 +1498,9 @@ def render_prospects() -> None:
         rz = it.get("razbor") or {}
         with st.expander(f"{it['name']} · {it.get('city') or '—'} · {it['status']}"):
             st.markdown(it.get("summary") or "—")
+            for c in it.get("calls") or []:   # итоги звонков Михаила (бот: «итог звонка …»)
+                remind = f" · напомнить {_msk(c['remind_at'])}" if c.get("remind_at") else ""
+                st.caption(f"📞 {_msk(c['at'])} — {c.get('outcome') or '—'}{remind}")
             # Номер — свой «n» или место в списке (как numbered_hooks в бэкенде; 16.11 KeyError 'n').
             hook_ns = [(h["n"] if isinstance(h.get("n"), int) else i + 1, h)
                        for i, h in enumerate(rz.get("hooks", [])) if isinstance(h, dict)]

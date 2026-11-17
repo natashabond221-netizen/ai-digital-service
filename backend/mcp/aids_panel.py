@@ -279,3 +279,28 @@ def last_niches() -> dict[str, Any]:
         return {"cities": list((job.args or {}).get("cities") or []),
                 "niches": [{"n": i + 1, "niche": n.get("niche"), "query_2gis": n.get("query_2gis")}
                            for i, n in enumerate(niches)]}
+
+
+@server.tool()
+def calls_today(limit: int = 5) -> dict[str, Any]:
+    """Кому позвонить сегодня: «открыл письмо и молчит», потом карточки без почты; со скриптом.
+
+    Звонит только Михаил — сам инструмент никуда не звонит (этап 4, блок Г).
+    """
+    from backend.services.calls import pick_calls
+    with session_module.SessionLocal() as db:
+        return {"items": pick_calls(db, _now(), limit=max(1, min(int(limit), 10)))}
+
+
+@server.tool()
+def call_log(company: str, outcome: str, remind_at: str | None = None) -> dict[str, Any]:
+    """Итог звонка Михаила → в карточку (событие call) и, если сказано когда, напоминание.
+
+    remind_at — ISO по МСК: «2026-11-20T11:00» или «2026-11-20» (тогда в 10:00).
+    """
+    from backend.services.calls import CallError, log_call
+    with session_module.SessionLocal() as db:
+        try:
+            return log_call(db, company, outcome, remind_at, _now())
+        except CallError as exc:
+            raise ValueError(str(exc)) from exc
