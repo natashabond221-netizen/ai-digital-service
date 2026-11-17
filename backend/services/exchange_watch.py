@@ -67,9 +67,10 @@ MAX_AGE = timedelta(hours=48)   # старше — не присылаем ни�
 INTERVAL_S = 600
 ABOUT = Path(__file__).resolve().parents[1] / "config" / "exchange_about.md"
 SPLIT = "=====ПОДСКАЗКИ====="
-# Поле отклика Kwork принимает до 2000 знаков (18.11: отклик в 2055 не вставился); модель длину
-# не держит — проверяем кодом, с запасом на переводы строк. Лимит FL.ru не выверен — тот же.
-DRAFT_MAX = 1800
+# Поле отклика: Kwork до 2000 знаков (18.11: отклик в 2055 не вставился), FL.ru до 5000 (Михаил 18.11).
+# Модель длину не держит — проверяем кодом, с запасом на переводы строк.
+DRAFT_LIMITS = {"Kwork": 1800, "FL.ru": 4800}
+TG_PART = 3800   # сообщение Telegram — до 4096 знаков: длинный отклик FL идёт частями
 
 Fetch = Callable[[str], Awaitable[bytes]]
 
@@ -281,9 +282,10 @@ DRAFT_SYSTEM = """Ты пишешь отклик на заказ на бирже
 - Покажи, что понял задачу: как именно сделаешь (2–4 конкретных шага или решения), где подводные камни.
 - 1–2 конкретных уточняющих вопроса по делу, не «обсудим детали».
 - Сошлись на 1–2 наших работы, если они правда близки по смыслу. Называй их честно: концепт — это концепт/демо, а не проект для заказчика; не приписывай работам того, чего в описании нет.
-- НЕ пиши в тексте цену, контакты, ссылки на мессенджеры, телефон. Не проси предоплату. Можно упомянуть Безопасную сделку.
+- НЕ пиши в тексте контакты, ссылки на мессенджеры, телефон. Не проси предоплату. Можно упомянуть Безопасную сделку.
+- Цену в тексте не пиши. Исключение: заказчик прямо просит указать стоимость, часы или заполнить форму оценки — тогда не отказывайся и не откладывай оценку «до обследования»: в тексте дай срок, этапы и что разбивка по его форме приложена, а саму разбивку — в подсказке «Оценка по форме».
 - Если задача явно не наша или мы не можем её сделать честно — так и скажи в подсказках, а отклик всё равно дай короткий.
-- Обращение на «вы», по-человечески, без канцелярита и эмодзи. Длина 600–1500 знаков, не больше.
+- Обращение на «вы», по-человечески, без канцелярита и эмодзи. Длина: обычный заказ — 600–1500 знаков; большое ТЗ — сколько нужно по делу. Поле биржи принимает не больше {limit} знаков — длиннее нельзя.
 
 Формат ответа строго:
 <текст отклика, готовый к вставке>
@@ -291,7 +293,9 @@ DRAFT_SYSTEM = """Ты пишешь отклик на заказ на бирже
 Приложить: <до 3 работ из списка портфолио, по названию>
 Срок: <дней, реалистично>
 Цена для поля «Стоимость»: <ориентир в рублях или «оставить пустым» с причиной>
-Риски: <1 строка: что насторожило в заказе, или «нет»>
+Оценка по форме: <только если заказчик просит часы/стоимость по строкам: каждая строка его формы — номер, работа, часы; рубли не считай, ставку ставит Михаил; иначе «не просят»>
+Сверка с ТЗ: <что ТЗ запрещает или уже решило — и нет ли этого в отклике; какие пункты «в ответе укажите» отклик не закрыл; или «расхождений нет»>
+Риски: <1–2 строки: что насторожило; масштаб — если это недели работы команды, так и скажи; или «нет»>
 
 Сведения об исполнителе:
 """
@@ -316,6 +320,23 @@ async def order_text(order: ExchangeOrder, fetch: Fetch) -> tuple[str, str]:
     return text, html.unescape(budget)
 
 
+def draft_max(platform: str) -> int:
+    """Предел длины отклика для поля биржи (с запасом)."""
+    return DRAFT_LIMITS.get(platform, DRAFT_LIMITS["Kwork"])
+
+
+def _parts(text: str, size: int = TG_PART) -> list[str]:
+    """Режет отклик по абзацам на куски, влезающие в одно сообщение Telegram."""
+    parts, cur = [], ""
+    for line in text.split("\n"):
+        if cur and len(cur) + len(line) + 1 > size:
+            parts.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    return parts + [cur]
+
+
 async def make_draft(order_id: str, *, chat: str, router: Any = None, fetch: Fetch = http_fetch,
                      tz: str | None = None) -> None:
     """Черновик отклика (Sonnet) по кнопке Михаила: текст блоком кода + подсказки + «Открыть заказ».
@@ -335,11 +356,12 @@ async def make_draft(order_id: str, *, chat: str, router: Any = None, fetch: Fet
         prompt = (f"Заказ: {order.title}\nРаздел: {order.category or ''}\n"
                   f"Бюджет заказчика: {budget or order.budget or 'не указан'}\n\nТекст заказа:\n{text}")
         if tz:
-            prompt += f"\n\nТехническое задание из файла:\n{tz[:TZ_MAX_CHARS]}"
+            prompt += f"\n\nТехническое задание из файла:\n{tz_for_prompt(tz)}"
         try:
             answer = await router.acomplete(
                 prompt=prompt, task_type="architect", max_tokens=2000, raise_on_exhausted=True,
-                system_prompt=DRAFT_SYSTEM.replace("{platform}", order.platform) + ABOUT.read_text(encoding="utf-8"),
+                system_prompt=DRAFT_SYSTEM.replace("{platform}", order.platform).replace(
+                    "{limit}", str(draft_max(order.platform) + 200)) + ABOUT.read_text(encoding="utf-8"),
                 metadata={"task": "exchange_draft"})
         except Exception as exc:  # noqa: BLE001 — сообщаем, бот не падает
             logger.warning("биржи: отклик {} не написан: {}", order_id, exc)
@@ -347,26 +369,41 @@ async def make_draft(order_id: str, *, chat: str, router: Any = None, fetch: Fet
             return
         draft, _, hints = answer.partition(SPLIT)
         draft = draft.strip()
-        if len(draft) > DRAFT_MAX:
-            draft = await _shorten(router, draft)
+        limit = draft_max(order.platform)
+        if len(draft) > limit:
+            draft = await _shorten(router, draft, limit)
         order.draft, order.hints, order.draft_at = draft.strip(), hints.strip(), datetime.now(timezone.utc)
         db.commit()
         link = order.link
     # Telegram не умеет вставлять текст в форму биржи: касание блока копирует, вставляет Михаил.
-    size = (f"⚠️ {len(draft)} знаков — больше {DRAFT_MAX}, сократите перед вставкой." if len(draft) > DRAFT_MAX
+    size = (f"⚠️ {len(draft)} знаков — больше {limit}, сократите перед вставкой." if len(draft) > limit
             else f"{len(draft)} знаков.")
+    parts = _parts(draft)
+    for i, part in enumerate(parts[:-1], 1):
+        await send_telegram_message(chat, f"Часть {i} из {len(parts)}:\n<pre>{html.escape(part)}</pre>",
+                                    parse_mode="HTML")
+    head = f"Часть {len(parts)} из {len(parts)}:\n" if len(parts) > 1 else ""
+    how = ("Скопируйте части по очереди и вставьте одну за другой" if len(parts) > 1
+           else "Коснитесь текста — он скопируется, затем «Открыть заказ» и вставьте в поле отклика")
     await send_telegram_message(
-        chat, f"<pre>{html.escape(draft)}</pre>\nКоснитесь текста — он скопируется, затем «Открыть заказ» и "
-              f"вставьте в поле отклика. {size}",
+        chat, f"{head}<pre>{html.escape(parts[-1])}</pre>\n{how}. {size}",
         parse_mode="HTML", buttons=[[{"text": "🌐 Открыть заказ", "url": link}]])
     if hints.strip():
-        await send_telegram_message(chat, "📎 " + hints.strip())
+        await send_telegram_message(chat, ("📎 " + hints.strip())[:4000])
 
 
 # --- файл ТЗ ответом на заказ (18.11) ------------------------------------------------------------
 
 TZ_MAX_BYTES = 5 * 1024 * 1024
-TZ_MAX_CHARS = 15_000   # длиннее — режем: модели хватает, а цена растёт
+TZ_MAX_CHARS = 40_000   # 18.11: при 15 000 терялся конец ТЗ — форма оценки и «в ответе укажите»
+TZ_TAIL = 15_000        # длиннее предела — начало и конец, середину пропускаем
+
+
+def tz_for_prompt(text: str) -> str:
+    """ТЗ для промпта: целиком или начало + конец (формы и вопросы к исполнителю обычно в конце)."""
+    if len(text) <= TZ_MAX_CHARS:
+        return text
+    return f"{text[:TZ_MAX_CHARS - TZ_TAIL]}\n…[середина ТЗ пропущена]…\n{text[-TZ_TAIL:]}"
 
 
 class TzFileError(ValueError):
@@ -434,11 +471,11 @@ async def download_file(file_id: str) -> bytes:
         return f.content
 
 
-async def _shorten(router: Any, draft: str) -> str:
-    """Одна попытка сократить отклик до DRAFT_MAX; сбой — остаётся длинный (Михаил увидит предупреждение)."""
+async def _shorten(router: Any, draft: str, limit: int) -> str:
+    """Одна попытка сократить отклик до limit; сбой — остаётся длинный (Михаил увидит предупреждение)."""
     try:
         short = (await router.acomplete(
-            prompt=f"Сократи этот отклик до {DRAFT_MAX} знаков, сохрани смысл, вопросы заказчику и тон. "
+            prompt=f"Сократи этот отклик до {limit} знаков, сохрани смысл, вопросы заказчику и тон. "
                    f"Верни только текст отклика.\n\n{draft}",
             task_type="architect", max_tokens=2000, raise_on_exhausted=True,
             metadata={"task": "exchange_draft_shorten"})).strip()

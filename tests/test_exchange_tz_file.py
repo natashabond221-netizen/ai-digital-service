@@ -116,3 +116,36 @@ def test_бот_файл_ответом_на_заказ(f, monkeypatch):
     # файл не ответом на заказ — подсказка, ничего не запускаем
     asyncio.run(assistant_bot.handle_admin_message({"chat": {"id": 7}, "document": doc}))
     assert len(got) == 1 and "ответом на сообщение с заказом" in said[-1]
+
+
+def test_большое_тз_начало_и_конец():
+    """18.11: ТЗ на 16 страниц резалось на 15 000 — терялись форма оценки и «в ответе укажите» в конце."""
+    text = "НАЧАЛО " + "середина " * 6000 + " ФОРМА ОЦЕНКИ в конце"
+    out = ew.tz_for_prompt(text)
+    assert len(text) > ew.TZ_MAX_CHARS and len(out) < ew.TZ_MAX_CHARS + 100
+    assert out.startswith("НАЧАЛО") and out.endswith("ФОРМА ОЦЕНКИ в конце") and "пропущена" in out
+    assert ew.tz_for_prompt("короткое ТЗ") == "короткое ТЗ"
+
+
+def test_бот_предупреждает_про_большое_тз(f, monkeypatch):
+    from backend.services import assistant_bot
+    said = []
+
+    async def _download(file_id):
+        return ("пункт ТЗ " * 6000).encode()
+
+    async def _draft(order_id, *, chat, tz=None, **kw):
+        return None
+
+    async def _send(chat, text, **kw):
+        said.append(text)
+        return True
+    monkeypatch.setattr(ew, "download_file", _download)
+    monkeypatch.setattr(ew, "make_draft", _draft)
+    monkeypatch.setattr(assistant_bot, "send_telegram_message", _send)
+    monkeypatch.setattr(assistant_bot, "admin_chat", lambda: "7")
+    monkeypatch.setattr(settings, "assistant_enabled", True)
+    reply_to = {"reply_markup": {"inline_keyboard": [[{"text": "✍️ Отклик", "callback_data": "ex:d:777001"}]]}}
+    doc = {"file_id": "F1", "file_name": "tz.txt", "file_size": 60000}
+    asyncio.run(assistant_bot.handle_admin_message({"chat": {"id": 7}, "document": doc, "reply_to_message": reply_to}))
+    assert "начало и конец" in said[0]

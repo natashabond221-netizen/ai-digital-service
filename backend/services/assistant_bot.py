@@ -133,7 +133,9 @@ async def _tz_document(chat: str, msg: dict) -> None:
         logger.warning("биржи: файл ТЗ не скачан: {}", exc)
         await send_telegram_message(chat, "Не смог скачать файл — пришлите ещё раз.")
         return
-    await send_telegram_message(chat, f"📄 Читаю ТЗ ({len(text)} знаков), пишу отклик заново…")
+    note = (f"📄 ТЗ большое ({len(text)} знаков) — читаю начало и конец, середину пропускаю. Пишу отклик заново…"
+            if len(text) > ew.TZ_MAX_CHARS else f"📄 Читаю ТЗ ({len(text)} знаков), пишу отклик заново…")
+    await send_telegram_message(chat, note)
     await ew.make_draft(order_id, chat=chat, tz=text)
 
 
