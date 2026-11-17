@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -194,6 +194,15 @@ def list_prospects(
             track = track.replace("Отправлено", f"Отправлено в {_CHANNEL_NAMES[channel]}", 1)
         items.append(_out(p, track, sorted(calls.get(p.id, []), key=lambda c: c["at"], reverse=True)))
     return {"items": items}
+
+
+@router.get("/letters")
+def letters(date_from: date = Query(...), date_to: date = Query(...),
+            db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Вкладка «✉️ Письма»: письма заказчикам за дни date_from…date_to включительно (МСК)."""
+    start = datetime.combine(date_from, time(0), tzinfo=prospect_tracking.MSK)
+    end = datetime.combine(date_to + timedelta(days=1), time(0), tzinfo=prospect_tracking.MSK)
+    return prospect_tracking.letters_report(db, start, end)
 
 
 @router.post("/{prospect_id}/research", response_model=ProspectOut)
