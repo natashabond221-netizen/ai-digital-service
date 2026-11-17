@@ -136,3 +136,67 @@ def status_line(events: Iterable[tuple[str, datetime]]) -> str | None:
         return " → ".join(parts + [f"❌ Не доставлено {_fmt(first['bounced'])}"])
     parts += [f"{label} {_fmt(first[k])}" for k, label in _STEPS if k in first]
     return " → ".join(parts)
+
+
+# --- вкладка «✉️ Письма» (18.11): все письма заказчикам за период --------------------------------
+
+# Общие ящики: их часто никто не разбирает (Постмастер Mail.ru 18.11: доставлено 100%, прочитано 0 из 38).
+SHARED_BOXES = {"info", "office", "mail", "sales", "zakaz", "order", "orders", "hello", "contact", "contacts",
+                "support", "admin", "manager", "reklama", "post", "secretary", "priem", "kontakt", "shop"}
+_RANK = {"bounced": 0, "opened": 2, "clicked": 3, "replied": 4}
+LETTER_STATUS = {"sent": "📤 Отправлено", "bounced": "❌ Не доставлено", "opened": "👁 Открыто ≈",
+                 "clicked": "🔗 Перешёл", "replied": "💬 Ответил"}
+
+
+def is_shared_box(email: str) -> bool:
+    """Общий ящик (info@, office@ …), а не личный адрес."""
+    local = email.split("@", 1)[0].lower()
+    return local in SHARED_BOXES or local.rstrip("0123456789") in SHARED_BOXES
+
+
+def letters_report(db: Session, start: datetime, end: datetime) -> dict:
+    """Письма заказчикам, отправленные в [start, end): строки и счётчики.
+
+    Статус письма — лучшее событие после его отправки (первому письму — до дожима, дожиму — после).
+    Отметки «отправил в мессенджер» — не письма: только счётчик.
+
+    Returns:
+        {"rows": [...], "totals": {...}} — строки новые сверху.
+    """
+    events: dict[uuid.UUID, list[tuple[str, datetime]]] = {}
+    for pid, kind, at in db.execute(select(ProspectEvent.prospect_id, ProspectEvent.kind, ProspectEvent.at)
+                                    .where(ProspectEvent.kind.in_(list(_RANK)))):
+        events.setdefault(pid, []).append((kind, _utc(at)))
+    rows, messenger = [], 0
+    for p in db.scalars(select(Prospect).where(Prospect.letters.is_not(None))):
+        letters = p.letters or {}
+        first = letters.get("sent") or {}
+        fu = (letters.get("followup") or {}).get("sent") or {}
+        fu_at = datetime.fromisoformat(fu["at"]) if fu.get("at") else None
+        if first.get("channel"):
+            messenger += bool(first.get("at")) and start <= datetime.fromisoformat(first["at"]) < end
+            continue
+        for kind, sent, until in (("первое", first, fu_at), ("дожим", fu, None)):
+            if not sent.get("at"):
+                continue
+            at = datetime.fromisoformat(sent["at"])
+            if not start <= at < end:
+                continue
+            got = {k: t for k, t in sorted(events.get(p.id, []), key=lambda e: e[1], reverse=True)
+                   if t >= at and (until is None or t < until)}
+            status = max(got, key=_RANK.get, default="sent")
+            to = sent.get("to") or p.email or ""
+            rows.append({"at": at.isoformat(), "company": p.name, "to": to, "shared": is_shared_box(to),
+                         "domain": to.split("@")[-1].lower() if "@" in to else "", "kind": kind,
+                         "subject": sent.get("subject") or "", "status": status,
+                         "opened_at": got["opened"].isoformat() if "opened" in got else None,
+                         "events": sorted(got), "prospect_id": str(p.id)})
+    rows.sort(key=lambda r: r["at"], reverse=True)
+    # Ответ или переход = письмо прочитано; переход и ответ считаем по самим событиям.
+    reached = {"opened": {"opened", "clicked", "replied"}, "clicked": {"clicked"}, "replied": {"replied"}}
+    totals = {"sent": len(rows), "first": sum(r["kind"] == "первое" for r in rows),
+              "followup": sum(r["kind"] == "дожим" for r in rows),
+              "bounced": sum(r["status"] == "bounced" for r in rows),
+              "shared": sum(r["shared"] for r in rows), "messenger": messenger}
+    totals |= {k: sum(bool(v & set(r["events"])) for r in rows) for k, v in reached.items()}
+    return {"rows": rows, "totals": totals}

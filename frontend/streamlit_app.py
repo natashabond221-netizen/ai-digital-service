@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -1779,6 +1779,64 @@ def render_chats() -> None:
             st.markdown(m.get("content", ""))
 
 
+LETTER_STATUS = {"sent": "📤 Отправлено", "bounced": "❌ Не доставлено", "opened": "👁 Открыто ≈",
+                 "clicked": "🔗 Перешёл", "replied": "💬 Ответил"}
+
+
+def render_letters() -> None:
+    """Вкладка «✉️ Письма»: все письма заказчикам за период — куда ушло, открыто ли, счётчики (18.11)."""
+    st.subheader("Письма заказчикам")
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
+    period = st.radio("Период", ["Сегодня", "7 дней", "30 дней", "Свои даты"], index=1, horizontal=True,
+                      key="letters_period")
+    if period == "Свои даты":
+        picked = st.date_input("С … по", value=(today - timedelta(days=7), today), key="letters_dates")
+        if not isinstance(picked, (tuple, list)) or len(picked) != 2:
+            st.info("Выберите обе даты.")
+            return
+        start, end = picked
+    else:
+        start, end = today - timedelta(days={"Сегодня": 0, "7 дней": 6, "30 дней": 29}[period]), today
+    try:
+        data = _api_get("/leads/prospects/letters",
+                        params={"date_from": start.isoformat(), "date_to": end.isoformat()}) or {}
+    except httpx.HTTPError as e:
+        st.error(f"Не удалось загрузить письма: {e}")
+        return
+    t, rows = data.get("totals") or {}, data.get("rows") or []
+    sent = t.get("sent", 0)
+
+    def pct(n: int) -> str:
+        return f"{round(100 * n / sent)}%" if sent else None
+
+    cols = st.columns(6)
+    cols[0].metric("Отправлено", sent, f"первых {t.get('first', 0)} · дожимов {t.get('followup', 0)}",
+                   delta_color="off")
+    cols[1].metric("Не доставлено", t.get("bounced", 0), pct(t.get("bounced", 0)), delta_color="off")
+    cols[2].metric("Открыли ≈", t.get("opened", 0), pct(t.get("opened", 0)), delta_color="off")
+    cols[3].metric("Перешли", t.get("clicked", 0), pct(t.get("clicked", 0)), delta_color="off")
+    cols[4].metric("Ответили", t.get("replied", 0), pct(t.get("replied", 0)), delta_color="off")
+    cols[5].metric("Общие ящики", t.get("shared", 0), pct(t.get("shared", 0)), delta_color="off")
+    st.caption("«Открыто ≈» — примерно: почта Apple и Mail.ru иногда грузят картинку сами, а часть программ не "
+               "грузит вовсе. Ответы и переходы точные. Во «Входящие» или в спам — видно только в целом по домену "
+               "в postmaster.mail.ru. Общий ящик (info@, office@…) часто никто не читает — после такого письма "
+               "лучше позвонить." + (f" В мессенджер за период: {t['messenger']}." if t.get("messenger") else ""))
+    if not rows:
+        st.info("За этот период писем не было.")
+        return
+    shown = st.multiselect("Статус", list(LETTER_STATUS.values()), key="letters_status",
+                           placeholder="все статусы")
+    table = pd.DataFrame([{
+        "Когда (МСК)": _msk(r["at"]), "Компания": r["company"],
+        "Куда": r["to"] + (" · общий ящик" if r.get("shared") else ""),
+        "Письмо": r["kind"], "Тема": r["subject"], "Статус": LETTER_STATUS.get(r["status"], r["status"]),
+        "Открыто": _msk(r["opened_at"]) if r.get("opened_at") else "",
+    } for r in rows])
+    if shown:
+        table = table[table["Статус"].isin(shown)]
+    st.dataframe(table, hide_index=True, use_container_width=True)
+
+
 def render_assistant() -> None:
     """Вкладка «🤖 Ассистент»: ждут подтверждения, расходы, лента задач с шагами (этап 4)."""
     st.subheader("Ассистент")
@@ -1842,8 +1900,9 @@ def render_assistant() -> None:
                             st.json(s[key], expanded=False)
 
 
-tab_inbox, tab_prospects, tab_review, tab_weights, tab_hunter, tab_inbound, tab_chats, tab_content, tab_assistant = st.tabs(
-    ["📋 Inbox", "🧭 Разборы", "🔔 Требует внимания", "⚖️ Веса", "🔎 Hunter",
+(tab_inbox, tab_prospects, tab_letters, tab_review, tab_weights, tab_hunter, tab_inbound, tab_chats, tab_content,
+ tab_assistant) = st.tabs(
+    ["📋 Inbox", "🧭 Разборы", "✉️ Письма", "🔔 Требует внимания", "⚖️ Веса", "🔎 Hunter",
      "📨 Входящие холодные", "💬 Чаты", "🎨 Контент", "🤖 Ассистент"]
 )
 with tab_inbox:
@@ -1864,3 +1923,6 @@ with tab_content:
     render_content()
 with tab_assistant:
     render_assistant()
+
+with tab_letters:
+    render_letters()
