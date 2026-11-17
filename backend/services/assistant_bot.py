@@ -89,6 +89,9 @@ async def handle_admin_message(msg: dict) -> bool:
     chat = str((msg.get("chat") or {}).get("id") or "")
     if not chat or chat != admin_chat():
         return False
+    if msg.get("document"):
+        await _tz_document(chat, msg)
+        return True
     if settings.assistant_enabled:
         await _assistant_message(chat, msg)
         return True
@@ -107,6 +110,31 @@ async def handle_admin_message(msg: dict) -> bool:
         answer = HELP
     await send_telegram_message(chat, answer)
     return True
+
+
+async def _tz_document(chat: str, msg: dict) -> None:
+    """Файл ТЗ ответом на заказ биржи → отклик с учётом ТЗ (18.11: бот не видит вложений бирж)."""
+    from backend.services import exchange_watch as ew
+    doc = msg["document"]
+    order_id = ew.order_from_reply(msg.get("reply_to_message") or {})
+    if order_id is None:
+        await send_telegram_message(chat, "Пришлите файл ТЗ ответом на сообщение с заказом (свайп влево по нему "
+                                          "→ ответить), тогда перепишу отклик с учётом ТЗ.")
+        return
+    if (doc.get("file_size") or 0) > ew.TZ_MAX_BYTES:
+        await send_telegram_message(chat, "Файл больше 5 МБ — пришлите ТЗ текстом.")
+        return
+    try:
+        text = ew.tz_text(doc.get("file_name") or "", await ew.download_file(doc["file_id"]))
+    except ew.TzFileError as exc:
+        await send_telegram_message(chat, str(exc))
+        return
+    except Exception as exc:  # noqa: BLE001 — сеть Telegram
+        logger.warning("биржи: файл ТЗ не скачан: {}", exc)
+        await send_telegram_message(chat, "Не смог скачать файл — пришлите ещё раз.")
+        return
+    await send_telegram_message(chat, f"📄 Читаю ТЗ ({len(text)} знаков), пишу отклик заново…")
+    await ew.make_draft(order_id, chat=chat, tz=text)
 
 
 def find_waiting_task(tag: str) -> str | None:
