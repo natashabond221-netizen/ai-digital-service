@@ -258,7 +258,7 @@ def test_длинный_отклик_сокращается_под_лимит_kw
     long_draft = "Слово " * 400                                  # 2400 знаков
     router = SeqRouter([f"{long_draft}\n{ew.SPLIT}\nСрок: 5", "Короткий отклик по делу."])
     asyncio.run(ew.make_draft("222", chat="777", router=router))
-    assert len(router.calls) == 2 and str(ew.DRAFT_MAX) in router.calls[1][0]
+    assert len(router.calls) == 2 and str(ew.draft_max("Kwork")) in router.calls[1][0]
     assert "Короткий отклик по делу." in msgs[0][0] and "знаков" in msgs[0][0]
     assert msgs[0][1][0][0]["text"] == "🌐 Открыть заказ"      # Telegram не вставляет текст в форму биржи
     with f() as s:
@@ -272,3 +272,29 @@ def test_сокращение_не_удалось_честное_предупр�
     router = SeqRouter([f"{long_draft}\n{ew.SPLIT}\nСрок: 5", long_draft])
     asyncio.run(ew.make_draft("222", chat="777", router=router))
     assert "⚠️" in msgs[0][0] and "сократите" in msgs[0][0]
+
+
+def test_fl_до_5000_не_сокращается_и_приходит_частями(f, monkeypatch):
+    """18.11: на FL.ru поле отклика до 5000 знаков, на Kwork до 2000; сообщение Telegram — до 4096."""
+    _order(f, platform="FL.ru")
+    msgs = _capture(monkeypatch)
+    draft = "\n".join(["Абзац отклика по делу заказчика. " * 6] * 20).strip()   # ~4000 знаков
+    assert ew.draft_max("Kwork") < len(draft) < ew.draft_max("FL.ru")
+    router = SeqRouter([f"{draft}\n{ew.SPLIT}\nСрок: 5"])
+    asyncio.run(ew.make_draft("222", chat="777", router=router))
+    assert len(router.calls) == 1                                       # не сокращали
+    assert "не больше 5000 знаков" in router.calls[0][1]["system_prompt"]
+    parts = [m for m in msgs if "<pre>" in m[0]]
+    assert len(parts) == 2 and parts[0][0].startswith("Часть 1 из 2") and parts[0][1] is None
+    assert parts[1][1][0][0]["text"] == "🌐 Открыть заказ" and all(len(m[0]) < 4096 for m in parts)
+    assert "".join(m[0].split("<pre>")[1].split("</pre>")[0] for m in parts).count("Абзац") == 120
+
+
+def test_kwork_предел_2000_в_промпте(f, monkeypatch):
+    _order(f)
+    _capture(monkeypatch)
+    router = SeqRouter([f"Короткий отклик.\n{ew.SPLIT}\nСрок: 5"])
+    asyncio.run(ew.make_draft("222", chat="777", router=router))
+    system = router.calls[0][1]["system_prompt"]
+    assert "не больше 2000 знаков" in system
+    assert "Оценка по форме" in system and "Сверка с ТЗ" in system   # 18.11: отклик отказался от сметы по форме
