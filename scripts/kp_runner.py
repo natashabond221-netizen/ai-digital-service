@@ -332,9 +332,14 @@ def _push(job: dict[str, Any], api: Api, answer: str = "") -> str | None:
         raw = e.read()
         if e.code == 422:
             try:
-                check = json.loads(raw).get("detail", {}).get("check")
+                detail = json.loads(raw).get("detail")
             except (ValueError, AttributeError):
-                check = None
+                detail = None
+            check = detail.get("check") if isinstance(detail, dict) else None
+            if isinstance(detail, list):
+                # 16.11 «Мастера ремонта»: нет обязательного поля (name) — ответ FastAPI списком ошибок.
+                check = {"формат": [f"поле {'.'.join(str(x) for x in d.get('loc', [])[1:])}: {d.get('msg')}"
+                                    for d in detail if isinstance(d, dict)]}
             if check:
                 raise CheckFailed(check) from e
         return f"панель не приняла: {e.code} {raw[:300].decode('utf-8', 'replace')}"
@@ -348,7 +353,8 @@ def rewrite_prompt(job: dict[str, Any], reasons: dict[str, list[str]]) -> str:
         # 16.11: разбор не по шаблону («СВ-детейлинг» без номеров зацепок и заходов).
         return ("/b2b-kp Режим исполнителя очереди: человека рядом нет, вопросов не задавай, терминала "
                 "и интернета нет. Панель не приняла разбор — он не по шаблону razbor.json (шаг 7 скилла):\n"
-                f"{lines}\n\nИсправь в файле {out_path(job)} только формат: зацепки hooks с номерами n "
+                f"{lines}\n\nИсправь в файле {out_path(job)} только формат: обязательные поля source, "
+                "source_id, name (как в карточке); зацепки hooks с номерами n "
                 "(1, 2, 3) и названиями title, заходы approaches с code (А, Б) и first_line, recommended — "
                 "один из кодов. Факты разбора не меняй.\n")
     return ("/b2b-kp Режим исполнителя очереди: человека рядом нет, вопросов не задавай, терминала "
