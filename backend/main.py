@@ -91,9 +91,11 @@ async def _start_morning_report() -> None:
     import asyncio
 
     from backend.core.settings import settings
-    from backend.services.morning_report import report_loop
+    from backend.services import morning_report, weekly_funnel
     if settings.assistant_report_enabled:
-        app.state.report_task = asyncio.create_task(report_loop())
+        app.state.report_task = asyncio.create_task(morning_report.report_loop())
+        # Недельная воронка (пн 09:00 МСК, этап 4) — тем же флагом, свой замок.
+        app.state.weekly_task = asyncio.create_task(weekly_funnel.weekly_loop())
 
 
 @app.on_event("startup")

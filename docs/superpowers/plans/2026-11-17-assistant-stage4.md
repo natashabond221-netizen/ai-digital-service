@@ -20,7 +20,7 @@
 
 ## Инструменты (MCP `backend/mcp/aids_panel.py`)
 
-- `weekly_funnel(week_start)` — воронка за неделю и прошлую неделю (В; бот и ответ на «как неделя»).
+- ~~`weekly_funnel`~~ — не нужен: на «как неделя» уже отвечает `funnel_report(days=7)`.
 - `calls_today()` — список «кому позвонить» со скриптом (Г).
 - `call_log(prospect_id, outcome, note, remind_at)` — записать итог звонка (Г; бесплатно, без gate).
 - `voice_set(on: bool)` — «отвечай голосом / текстом» (Б).
@@ -66,7 +66,8 @@
 исполнителю в «разобрано/выбрано» не попадут — истории статусов в БД нет. Если важно — добавим
 событие `status` в `prospect_events` при каждой смене статуса (ещё ~полдня).
 
-Цикл `weekly_loop` как `report_loop`, замок `lock_for("weekly_funnel")`, флаг `WEEKLY_FUNNEL_ENABLED`.
+Цикл `weekly_loop` как `report_loop`, замок `lock_for("weekly_funnel")`. Флаг — тот же
+`ASSISTANT_REPORT_ENABLED` (уже включён на проде; отдельный флаг — лишний шаг Михаилу).
 → verify: тест подсчёта на собранной базе = ручной подсчёт; тест `seconds_until` на понедельник;
 тест старта с флагом = true.
 
