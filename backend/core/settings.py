@@ -286,7 +286,8 @@ class Settings(BaseSettings):
     email_reply_to: str | None = None
     # 03.11.2026 решение Михаила: холодные письма по разборам — с основного домена,
     # не больше 10 в день (репутация домена), каждое — по кнопке.
-    prospect_daily_send_limit: int = 10
+    # 18.11 решение Михаила: 20 в день (домен с SPF/DKIM/DMARC, письма доходят — есть открытия).
+    prospect_daily_send_limit: int = 20
     # Копия каждого письма по разбору — себе, доказательство отправки (05.11).
     prospect_copy_to: str = "m.gorbunov@aidigitalservice.ru"
     # IMAP для Replies-агента — ящик a.inbox@, куда падают ответы клиентов.
