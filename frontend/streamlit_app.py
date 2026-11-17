@@ -1776,9 +1776,72 @@ def render_chats() -> None:
             st.markdown(m.get("content", ""))
 
 
-tab_inbox, tab_prospects, tab_review, tab_weights, tab_hunter, tab_inbound, tab_chats, tab_content = st.tabs(
+def render_assistant() -> None:
+    """Вкладка «🤖 Ассистент»: ждут подтверждения, расходы, лента задач с шагами (этап 4)."""
+    st.subheader("Ассистент")
+    try:
+        items = (_api_get("/leads/assistant/tasks", params={"limit": 50}) or {}).get("items", [])
+        costs = _api_get("/leads/assistant/costs") or {}
+    except httpx.HTTPError as e:
+        st.error(f"Не удалось загрузить задачи ассистента: {e}")
+        return
+
+    waiting = [t for t in items if t.get("status") == "waiting_approval"]
+    st.markdown(f"**Ждут подтверждения: {len(waiting)}**")
+    for t in waiting:
+        with st.container(border=True):
+            st.markdown(f"{_msk(t.get('created_at'))} · {t.get('raw_text')}")
+            for step in t.get("plan") or []:
+                st.caption(f"• {step.get('tool')} {step.get('args') or ''} — оценка ${step.get('est_usd', 0)}")
+            c1, c2 = st.columns(2)
+            for col, action, label in ((c1, "approve", "✅ Утверждаю"), (c2, "cancel", "✖️ Отмена")):
+                if col.button(label, key=f"asst_{action}_{t['id']}"):
+                    try:
+                        res = _api_post(f"/leads/assistant/tasks/{t['id']}/{action}", {}, timeout=300)
+                        st.success(res.get("reply", "готово"))
+                    except httpx.HTTPError as e:
+                        st.error(f"Не получилось: {e}")
+                    _api_get.clear()
+
+    day, month = costs.get("day", {}), costs.get("month", {})
+    st.markdown("**Расходы, $**")
+    st.dataframe(pd.DataFrame([
+        {"": name, "Сегодня": day.get(key, 0), "Месяц": month.get(key, 0)}
+        for name, key in (("Голос ElevenLabs", "voice"),
+                          ("Исполнитель (подписка, оценка)", "runner"), ("Apify (карты)", "apify"))
+    ] + [{"": "Голос, знаков", "Сегодня": day.get("voice_chars", 0), "Месяц": month.get("voice_chars", 0)}]),
+        hide_index=True, use_container_width=True)
+
+    st.markdown("**Задачи**")
+    if not items:
+        st.info("Задач пока нет — скажите что-нибудь боту.")
+        return
+    for t in items:
+        cost = f" · оценка ${t['cost_usd']:.2f}" if t.get("cost_usd") else ""
+        with st.expander(f"{_msk(t.get('created_at'))} · {t.get('status')} · {t.get('raw_text', '')[:80]}{cost}"):
+            if t.get("reply"):
+                st.markdown(t["reply"])
+            try:
+                steps = (_api_get(f"/leads/assistant/tasks/{t['id']}") or {}).get("steps", [])
+            except httpx.HTTPError as e:
+                st.error(f"Шаги не загрузились: {e}")
+                continue
+            for s in steps:
+                st.markdown(f"`{s['n']}. {s['node']}`" + (f" · {s['ms']} мс" if s.get("ms") else "")
+                            + (f" · ${s['cost_usd']:.4f}" if s.get("cost_usd") else ""))
+                for title, key in (("Input", "input"), ("Reasoning", "reasoning"), ("Tool", "tool_call"),
+                                   ("Output", "output"), ("Ошибка", "error")):
+                    if s.get(key):
+                        st.caption(title)
+                        if isinstance(s[key], str):
+                            st.text(s[key])
+                        else:
+                            st.json(s[key], expanded=False)
+
+
+tab_inbox, tab_prospects, tab_review, tab_weights, tab_hunter, tab_inbound, tab_chats, tab_content, tab_assistant = st.tabs(
     ["📋 Inbox", "🧭 Разборы", "🔔 Требует внимания", "⚖️ Веса", "🔎 Hunter",
-     "📨 Входящие холодные", "💬 Чаты", "🎨 Контент"]
+     "📨 Входящие холодные", "💬 Чаты", "🎨 Контент", "🤖 Ассистент"]
 )
 with tab_inbox:
     render_inbox()
@@ -1796,3 +1859,5 @@ with tab_chats:
     render_chats()
 with tab_content:
     render_content()
+with tab_assistant:
+    render_assistant()
