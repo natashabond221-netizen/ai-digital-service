@@ -98,3 +98,27 @@ def test_стоп_без_зацепок_проходит():
 def test_разбор_не_по_шаблону(razbor, word):
     reasons = check_razbor({"summary": "корень", "razbor": razbor})
     assert reasons and any(word in r for r in reasons), reasons
+
+
+def test_тема_с_названием_компании_и_без_слов_рассылки():
+    """18.11: открывают 2 из 15 писем — тема про их дело, с названием, коротко."""
+    from backend.services.letter_check import check_subject
+    assert check_subject("«Золотой мебельщик»: вопрос про вечерние заявки", "ООО «Золотой мебельщик»") == []
+    assert check_subject("Рондо: заявки с сайта ночью", "Рондо") == []
+    assert any("нет названия" in r for r in check_subject("Вопрос про вечерние заявки", "Рондо"))
+    assert any("рассылка" in r for r in check_subject("Рондо: автоматизация заявок", "Рондо"))
+    assert any("рассылка" in r for r in check_subject("Рондо: ИИ для заявок", "Рондо"))
+    assert any("рассылка" in r for r in check_subject("Предложение для Рондо", "Рондо"))
+    assert any("знаков" in r for r in check_subject("Рондо: " + "очень длинная тема " * 4, "Рондо"))
+    assert check_subject("Рондо: заявки", None) == []          # без названия компании — не проверяем
+
+
+def test_письмо_заказчику_от_имени_михаила(monkeypatch):
+    """Имя отправителя письма заказчику — «Михаил Горбунов»; остальные письма — общее имя."""
+    from backend.channels import email_smtp
+    from backend.core.settings import settings
+    monkeypatch.setattr(settings, "email_from", "mikhail@aidigitalservice.ru")
+    monkeypatch.setattr(settings, "email_from_name", "AI Digital Service")
+    m = email_smtp._собрать("a@b.ru", "Х", "Тема", "Текст", от_кого=settings.prospect_from_name)
+    assert m["From"].addresses[0].display_name == "Михаил Горбунов"
+    assert email_smtp._собрать("a@b.ru", "Х", "Тема", "Текст")["From"].addresses[0].display_name == "AI Digital Service"
