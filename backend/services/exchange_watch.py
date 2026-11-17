@@ -325,6 +325,37 @@ async def order_text(order: ExchangeOrder, fetch: Fetch) -> tuple[str, str]:
     return text, html.unescape(budget)
 
 
+TZ_WAIT_KEY = "exchange_tz_wait"
+TZ_WAIT = timedelta(hours=1)
+
+
+def _wait_tz(order_id: str) -> None:
+    """Запоминает заказ, по которому бот попросил файл ТЗ: файл можно перетащить в чат, не отвечая."""
+    from backend.db.models import AssistantSetting
+    with session_module.SessionLocal() as db:
+        value = {"order": order_id, "at": datetime.now(timezone.utc).isoformat()}
+        row = db.get(AssistantSetting, TZ_WAIT_KEY)
+        if row is None:
+            db.add(AssistantSetting(key=TZ_WAIT_KEY, value=value))
+        else:
+            row.value = value
+        db.commit()
+
+
+def waiting_tz_order(now: datetime | None = None) -> str | None:
+    """Заказ, ждущий файл ТЗ (просили не больше часа назад), и сброс ожидания."""
+    from backend.db.models import AssistantSetting
+    now = now or datetime.now(timezone.utc)
+    with session_module.SessionLocal() as db:
+        row = db.get(AssistantSetting, TZ_WAIT_KEY)
+        if row is None or not row.value:
+            return None
+        order, at = row.value.get("order"), datetime.fromisoformat(row.value["at"])
+        row.value = {}
+        db.commit()
+    return order if now - at <= TZ_WAIT else None
+
+
 def attached_docs(description: str) -> list[str]:
     """Документы, приложенные к заказу (строка «📎 Вложения: …» из parse_kwork); картинки не в счёт."""
     if not description.startswith(ATTACH):
@@ -371,8 +402,10 @@ async def make_draft(order_id: str, *, chat: str, router: Any = None, fetch: Fet
             await send_telegram_message(
                 chat, f"📎 К заказу приложено ТЗ: {', '.join(docs)}. Без него отклик выйдет мимо, а бот файл "
                       "не скачает — Kwork отдаёт его только после входа.\nОткройте заказ, скачайте файл и "
-                      "пришлите его ответом на это сообщение — напишу отклик по ТЗ.",
+                      "перетащите его в этот чат (или пришлите ответом на это сообщение) в течение часа — "
+                      "напишу отклик по ТЗ.",
                 buttons=[[{"text": "🌐 Открыть заказ", "url": order.link}]])
+            _wait_tz(order_id)
             return
         text, budget = await order_text(order, fetch)
         prompt = (f"Заказ: {order.title}\nРаздел: {order.category or ''}\n"
