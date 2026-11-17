@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -308,14 +308,25 @@ class SendIn(BaseModel):
     body: str = Field(min_length=20)
 
 
-def _sent_today(db: Session) -> int:
-    """Писем за последние сутки — первых и дожимов (лимит общий, этап 3)."""
-    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+def _sent_today(db: Session, now: datetime | None = None) -> int:
+    """Писем почтой с полуночи МСК — первых и дожимов (лимит общий, этап 3).
+
+    18.11: было окно «последние 24 часа» и в счёт шли отметки «отправил в мессенджер» —
+    после 2 писем за день панель отвечала daily_limit_10. Мессенджер отправляет Михаил
+    со своего телефона, почтовый домен он не нагружает.
+    """
+    now = now or datetime.now(timezone.utc)
+    day_start = now.astimezone(prospect_tracking.MSK).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def today(at: str | None) -> bool:
+        return bool(at) and datetime.fromisoformat(at) >= day_start
+
     n = 0
     for letters in db.scalars(select(Prospect.letters).where(Prospect.letters.is_not(None))):
         letters = letters or {}
-        n += (letters.get("sent") or {}).get("at", "") >= since
-        n += ((letters.get("followup") or {}).get("sent") or {}).get("at", "") >= since
+        first = letters.get("sent") or {}
+        n += not first.get("channel") and today(first.get("at"))
+        n += today(((letters.get("followup") or {}).get("sent") or {}).get("at"))
     return n
 
 

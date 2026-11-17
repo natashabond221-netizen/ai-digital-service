@@ -224,3 +224,51 @@ def test_старт_бэкенда_с_включённым_флагом_не_п�
         await main.app.state.exchange_task
     asyncio.run(go())
     assert started == [True]
+
+
+class SeqRouter(Router):
+    """Ответы по очереди: первый — черновик, следующие — сокращения."""
+
+    async def acomplete(self, prompt, **kw):
+        self.calls.append((prompt, kw))
+        return self.answer.pop(0)
+
+
+def _order(f, platform="Kwork"):
+    with f() as s:
+        s.add(ExchangeOrder(id="222", platform=platform, title="Парсер WB", link="https://kwork.ru/projects/222",
+                            description="Нужен парсер", category="Скрипты", notified=True))
+        s.commit()
+
+
+def _capture(monkeypatch):
+    msgs = []
+
+    async def _send(chat, text, *, buttons=None, parse_mode=None):
+        msgs.append((text, buttons, parse_mode))
+        return True
+    monkeypatch.setattr(ew, "send_telegram_message", _send)
+    return msgs
+
+
+def test_длинный_отклик_сокращается_под_лимит_kwork(f, monkeypatch):
+    """18.11: отклик вышел 2055 знаков при лимите Kwork 2000 — поле не принимало текст."""
+    _order(f)
+    msgs = _capture(monkeypatch)
+    long_draft = "Слово " * 400                                  # 2400 знаков
+    router = SeqRouter([f"{long_draft}\n{ew.SPLIT}\nСрок: 5", "Короткий отклик по делу."])
+    asyncio.run(ew.make_draft("222", chat="777", router=router))
+    assert len(router.calls) == 2 and str(ew.DRAFT_MAX) in router.calls[1][0]
+    assert "Короткий отклик по делу." in msgs[0][0] and "знаков" in msgs[0][0]
+    assert msgs[0][1][0][0]["text"] == "🌐 Открыть заказ"      # Telegram не вставляет текст в форму биржи
+    with f() as s:
+        assert s.get(ExchangeOrder, "222").draft == "Короткий отклик по делу."
+
+
+def test_сокращение_не_удалось_честное_предупреждение(f, monkeypatch):
+    _order(f)
+    msgs = _capture(monkeypatch)
+    long_draft = "Слово " * 400
+    router = SeqRouter([f"{long_draft}\n{ew.SPLIT}\nСрок: 5", long_draft])
+    asyncio.run(ew.make_draft("222", chat="777", router=router))
+    assert "⚠️" in msgs[0][0] and "сократите" in msgs[0][0]
