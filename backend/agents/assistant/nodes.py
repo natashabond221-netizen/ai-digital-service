@@ -8,6 +8,7 @@ import json
 import re
 import time
 import uuid
+from datetime import datetime
 from typing import Any
 
 from loguru import logger
@@ -17,8 +18,18 @@ import backend.db.session as session_module
 from backend.agents.assistant.state import AssistantState
 from backend.db.models import AssistantStep, AssistantTask
 from backend.mcp import aids_panel
+from backend.services.prospect_tracking import MSK
 
-INTENTS = {"find_companies", "research", "report", "queue", "question", "niche_research", "unknown"}
+WEEKDAYS = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
+
+
+def _today() -> str:
+    """«Сегодня: 2026-11-17, вторник (МСК).» — чтобы модель считала «в четверг» от сегодня."""
+    now = datetime.now(MSK)
+    return f"\n\nСегодня: {now:%Y-%m-%d}, {WEEKDAYS[now.weekday()]} (МСК)."
+
+INTENTS = {"find_companies", "research", "report", "queue", "question", "niche_research", "calls", "call_result",
+           "voice", "unknown"}
 RESEARCH_MAX = 10   # за одну команду — бережём лимит подписки исполнителя
 
 SYSTEM = """Ты разбираешь команду владельца агентства для его ассистента. Верни ТОЛЬКО JSON:
@@ -36,6 +47,11 @@ intent — одно из:
 - niche_research — проанализировать ниши, рынок, спрос, «кому мы можем помочь», «дай перспективные
   ниши». params: cities (список городов), focus (что важно Михаилу, коротко, или null), count
   (сколько ниш просит, по умолчанию 3; «2-3» → 3).
+- calls — «кому позвонить», «список звонков». params: {}.
+- call_result — Михаил рассказывает итог своего звонка компании. params: company (название, как
+  сказал), outcome (итог коротко, его словами), remind_at (когда напомнить перезвонить: ISO по
+  Москве «2026-11-20T11:00», без часа — «2026-11-20»; не сказал — null). Даты считай от «Сегодня» ниже.
+- voice — «отвечай голосом» / «отвечай текстом», «выключи голос». params: on (true — голосом, false — текстом).
 - question — любой другой вопрос о наших делах, данных, клиентах, совет («что за ниши в очереди?»,
   «кому написать первым?», «почему так мало ответов?»). params: {}.
 - unknown — непонятно, что сделать. question: один короткий вопрос.
@@ -104,7 +120,7 @@ async def understand(state: AssistantState, router: Any) -> AssistantState:
     started = time.monotonic()
     last = await _last_niches()
     try:
-        raw = await router.acomplete(prompt=state["raw_text"] + _niches_context(last), task_type="assistant", system_prompt=SYSTEM,
+        raw = await router.acomplete(prompt=state["raw_text"] + _niches_context(last) + _today(), task_type="assistant", system_prompt=SYSTEM,
                                      temperature=0, max_tokens=400, raise_on_exhausted=True,
                                      metadata={"task": "assistant_understand"})
         data = _parse(raw)
@@ -124,6 +140,8 @@ async def understand(state: AssistantState, router: Any) -> AssistantState:
         question = "Кого и в каком городе искать? Например: «10 мебельных в Казани с сайтом»."
     elif intent == "niche_research" and not params.get("cities"):
         question = "В каких городах смотреть ниши? Например: «Москва, Казань, Нижний Новгород»."
+    elif intent == "call_result" and not (params.get("company") and params.get("outcome")):
+        question = "Какой компании звонили и чем закончилось? Например: «итог звонка Рондо: прислать КП»."
     elif intent != "unknown":
         question = None   # понятная команда — не переспрашиваем, даже если модель приложила вопрос
     if intent == "unknown" and not question:
@@ -172,6 +190,14 @@ async def plan(state: AssistantState) -> AssistantState:
                            "count": _int(p.get("count"), 3, 1, 7)}}]
     elif intent == "question":
         steps = [{"tool": "data_snapshot", "args": {}, "needs_approval": False}]
+    elif intent == "calls":
+        steps = [{"tool": "calls_today", "args": {}, "needs_approval": False}]
+    elif intent == "voice":
+        steps = [{"tool": "voice_set", "args": {"on": bool(p.get("on"))}, "needs_approval": False}]
+    elif intent == "call_result":
+        steps = [{"tool": "call_log", "needs_approval": False,
+                  "args": {"company": str(p["company"]), "outcome": str(p["outcome"]),
+                           "remind_at": p.get("remind_at") or None}}]
     elif intent == "report":
         steps = [{"tool": "funnel_report", "args": {"days": _int(p.get("days"), 7, 1, 90)}, "needs_approval": False}]
     else:
@@ -199,6 +225,12 @@ def understood(intent: str, step: dict[str, Any]) -> str:
         return f"Понял: анализ ниш — {', '.join(a['cities'])}, {a.get('count', 3)} ниш{focus}."
     if intent == "question":
         return "Понял вопрос."
+    if intent == "calls":
+        return "Понял: кому позвонить."
+    if intent == "voice":
+        return f"Понял: отвечать {'голосом' if a['on'] else 'текстом'}."
+    if intent == "call_result":
+        return f"Понял: звонок «{a['company']}» — {a['outcome']}."
     return "Понял: что в очереди и чем занят исполнитель."
 
 
@@ -262,6 +294,15 @@ def report_out(state: AssistantState) -> AssistantState:
         body = (f"Отметил для разбора: {', '.join(out['marked'])}. Исполнитель берёт по одной, "
                 "разборы придут сюда с кнопками." if out["marked"]
                 else "В очереди нет подходящих карточек с сайтом.")
+    elif intent == "voice":
+        body = (f"Теперь отвечаю голосом: коротко, суть ответа, полный текст — сообщением. "
+                f"Не больше {out['daily_chars']} знаков голоса в сутки." if out["on"] else "Теперь отвечаю текстом.")
+    elif intent == "calls":
+        from backend.services.calls import calls_message
+        body = calls_message(out["items"]) or "Звонить сегодня некому: у всех есть почта или звонили на этой неделе."
+    elif intent == "call_result":
+        body = (f"Записал в карточку «{out['name']}»."
+                + (f" Напомню {out['remind_text']}." if out.get("remind_text") else " Напоминание не ставил."))
     elif intent == "report":
         ev = ", ".join(f"{EVENT_NAMES.get(k, k)} {v}" for k, v in out["events"].items()) or "событий нет"
         st = ", ".join(f"{STATUS_NAMES.get(k, k)} {v}" for k, v in out["status"].items()) or "карточек нет"

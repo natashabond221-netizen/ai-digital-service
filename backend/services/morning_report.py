@@ -115,9 +115,13 @@ async def report_loop(*, hour: int = 8) -> None:
         try:
             yesterday = datetime.now(MSK).date() - timedelta(days=1)
             from backend.services.followup import queue_followups
+            from backend.services.calls import calls_message, pick_calls
             with SessionLocal() as db:
                 names = queue_followups(db, datetime.now(timezone.utc))
                 text = build_morning_report(db, yesterday, followups=names)
+                calls_text = calls_message(pick_calls(db, datetime.now(timezone.utc)))
             await notify_mikhail(text)
+            if calls_text:   # отдельным сообщением: список со скриптами длинный (этап 4)
+                await notify_mikhail(calls_text)
         except Exception as exc:  # noqa: BLE001 — отчёт не должен ронять цикл
             logger.warning("утренний отчёт не ушёл: {}", exc)

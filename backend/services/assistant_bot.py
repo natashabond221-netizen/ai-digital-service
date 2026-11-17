@@ -215,6 +215,12 @@ async def _assistant_message(chat: str, msg: dict) -> None:
         await send_telegram_message(chat, prefix + "Не получилось — ошибка у меня, посмотрю журнал.")
         return
     await _send_plan(chat, out, prefix)
+    if not out["approval"]:   # планы с кнопками — только текстом (этап 4)
+        from backend.services.assistant_voice import maybe_send_voice
+        try:
+            await maybe_send_voice(chat, out["task_id"], out["reply"])
+        except Exception as exc:  # noqa: BLE001 — текст уже ушёл, голос — добавка
+            logger.warning("ассистент: голос не ушёл: {}", exc)
 
 
 async def handle_assistant_callback(cb: dict) -> None:

@@ -250,6 +250,11 @@ class Settings(BaseSettings):
     # цикл не стартует. Оценка заказов Haiku — не больше стольких в сутки.
     exchange_watch_enabled: bool = False
     exchange_score_daily_limit: int = 30
+    # Этап 4: ответы голосом (ElevenLabs, включает Михаил командой боту). Потолок знаков озвучки
+    # в сутки МСК — решение 17.11: котёл кредитов Creator общий с рилсами. Голос ассистента —
+    # ASSISTANT_VOICE_ID (пусто — ELEVENLABS_VOICE_ID, клон голоса Михаила).
+    assistant_voice_daily_chars: int = 1000
+    assistant_voice_id: str = ""
 
     # Вход в панель app.aidigitalservice.ru страницей вместо basic auth (14.11: iPhone с VPN
     # окно пароля не проходит). Cookie `aisdr_panel` = PANEL_COOKIE_SECRET — тот же секрет

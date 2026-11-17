@@ -61,6 +61,7 @@ class ProspectOut(BaseModel):
     choice: dict[str, Any] | None
     letters: dict[str, Any] | None
     track: str | None = None  # «Отправлено … → 👁 Открыто ≈ … → 🔗 Перешёл …»
+    calls: list[dict[str, Any]] = []  # итоги звонков Михаила {at, outcome, remind_at}, новые сверху (этап 4)
     updated_at: datetime | None
 
 
@@ -119,13 +120,13 @@ def _messenger(p: Prospect, m: MessengerIn) -> dict[str, Any]:
     return {"text": m.text, "text_tracked": text, "links": links, "channels": m.channels, "open": opens}
 
 
-def _out(p: Prospect, track: str | None = None) -> ProspectOut:
+def _out(p: Prospect, track: str | None = None, calls: list[dict[str, Any]] | None = None) -> ProspectOut:
     """Строка таблицы → ответ API."""
     return ProspectOut(
         id=str(p.id), source=p.source, source_id=p.source_id, name=p.name, city=p.city,
         website=p.website, email=p.email, status=p.status.value, summary=p.summary,
         razbor=p.razbor or {}, razbor_md=p.razbor_md, choice=p.choice, letters=p.letters,
-        track=track, updated_at=p.updated_at,
+        track=track, calls=calls or [], updated_at=p.updated_at,
     )
 
 
@@ -178,15 +179,20 @@ def list_prospects(
     if status is not None:
         q = q.where(Prospect.status == status)
     events: dict[uuid.UUID, list[tuple[str, datetime]]] = {}
-    for pid, kind, at in db.execute(select(ProspectEvent.prospect_id, ProspectEvent.kind, ProspectEvent.at)):
+    calls: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for pid, kind, at, detail in db.execute(select(ProspectEvent.prospect_id, ProspectEvent.kind, ProspectEvent.at,
+                                                   ProspectEvent.detail)):
         events.setdefault(pid, []).append((kind, at))
+        if kind == "call":
+            calls.setdefault(pid, []).append({"at": at.isoformat(), "outcome": (detail or {}).get("outcome"),
+                                              "remind_at": (detail or {}).get("remind_at")})
     items = []
     for p in db.scalars(q).all():
         track = prospect_tracking.status_line(events.get(p.id, []))
         channel = ((p.letters or {}).get("sent") or {}).get("channel")
         if track and channel in _CHANNEL_NAMES:
             track = track.replace("Отправлено", f"Отправлено в {_CHANNEL_NAMES[channel]}", 1)
-        items.append(_out(p, track))
+        items.append(_out(p, track, sorted(calls.get(p.id, []), key=lambda c: c["at"], reverse=True)))
     return {"items": items}
 
 

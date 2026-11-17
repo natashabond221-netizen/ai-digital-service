@@ -253,3 +253,19 @@ def test_срез_с_заказами_бирж(factory):
         s.commit()
     r = call("data_snapshot")
     assert r["exchange_orders"][0]["title"] == "AI бот" and r["exchange_orders"][0]["verdict"] == "take"
+
+
+def test_звонки_список_и_итог_через_mcp(factory):
+    with factory() as s:
+        s.add(Prospect(source="2gis", source_id="c1", name="Мебель-Люкс", city="Пермь", phone="+7 342 1",
+                       status=ProspectStatus.RESEARCHED, razbor={}))
+        s.commit()
+    items = call("calls_today")["items"]
+    assert [i["name"] for i in items] == ["Мебель-Люкс"] and items[0]["reason"] == "нет почты"
+    out = call("call_log", {"company": "мебель люкс", "outcome": "перезвонить", "remind_at": "2099-01-05T11:00"})
+    assert out["name"] == "Мебель-Люкс" and out["remind_text"].endswith("05.01 11:00")
+    with factory() as s:
+        assert s.scalars(select(ProspectEvent.kind)).all() == ["call"]
+    assert call("calls_today")["items"] == []        # звонили — неделю не предлагаем
+    with pytest.raises(aids_panel.ToolFailed, match="не нашёл"):
+        call("call_log", {"company": "Рондо", "outcome": "не взяли"})

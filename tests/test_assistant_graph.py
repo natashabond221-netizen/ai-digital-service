@@ -252,3 +252,39 @@ def test_две_три_ниши(factory):
     with factory() as s:
         assert s.scalars(select(AssistantJob)).one().args["count"] == 3
     assert "3 ниш" in out["reply"]
+
+
+def test_итог_звонка_голосом_в_карточку_без_утверждения(factory):
+    with factory() as s:
+        s.add(Prospect(source="2gis", source_id="m1", name="Мебель-Люкс", phone="+7 342 1",
+                       status=ProspectStatus.RESEARCHED, razbor={}))
+        s.commit()
+    router = FakeRouter({"intent": "call_result", "reasoning": "итог звонка",
+                         "params": {"company": "мебель люкс", "outcome": "интересно, прислать КП",
+                                    "remind_at": "2099-01-05T11:00"}})
+    out = asyncio.run(graph.handle_text("итог звонка мебель люкс: интересно, напомни 5 января в 11", router=router))
+    t, steps = _task(factory, out["task_id"])
+    assert not out["approval"] and t.status == "done" and steps == ["understand", "plan", "gate", "execute", "report_out"]
+    assert "Записал в карточку «Мебель-Люкс»" in out["reply"] and "05.01 11:00" in out["reply"]
+    assert "Сегодня: " in router.prompts[0]                     # модель считает «в четверг» от сегодня
+
+
+def test_итог_звонка_без_компании_переспрашивает(factory):
+    out = run("итог звонка: не взяли", {"intent": "call_result", "params": {"outcome": "не взяли"}})
+    assert "Какой компании звонили" in out["reply"]
+
+
+def test_итог_звонка_компания_не_найдена_честно(factory):
+    out = run("итог звонка Рондо: не взяли", {"intent": "call_result",
+                                              "params": {"company": "Рондо", "outcome": "не взяли"}})
+    t, _ = _task(factory, out["task_id"])
+    assert t.status == "failed" and "не нашёл карточку «Рондо»" in out["reply"]
+
+
+def test_кому_позвонить(factory):
+    with factory() as s:
+        s.add(Prospect(source="2gis", source_id="m2", name="Рондо", city="Пермь", phone="+7 342 2",
+                       status=ProspectStatus.RESEARCHED, razbor={}))
+        s.commit()
+    out = run("кому позвонить?", {"intent": "calls", "params": {}})
+    assert out["reply"].startswith("Понял: кому позвонить.") and "Рондо (Пермь) +7 342 2 — нет почты" in out["reply"]

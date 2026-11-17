@@ -27,6 +27,7 @@ from backend.api.screenwriter import router as screenwriter_router
 from backend.api.telegram import router as telegram_router
 from backend.api.sow import router as sow_router
 from backend.api.contests import router as contests_router
+from backend.api.assistant_panel import router as assistant_panel_router
 from backend.api.studio import router as studio_router
 from backend.api.webhooks import router as webhooks_router
 from backend.core.settings import settings
@@ -90,9 +91,13 @@ async def _start_morning_report() -> None:
     import asyncio
 
     from backend.core.settings import settings
-    from backend.services.morning_report import report_loop
+    from backend.services import calls, morning_report, weekly_funnel
     if settings.assistant_report_enabled:
-        app.state.report_task = asyncio.create_task(report_loop())
+        app.state.report_task = asyncio.create_task(morning_report.report_loop())
+        # Этап 4 — тем же флагом, у каждого цикла свой замок: недельная воронка (пн 09:00 МСК)
+        # и напоминания о звонках (раз в 10 минут).
+        app.state.weekly_task = asyncio.create_task(weekly_funnel.weekly_loop())
+        app.state.call_reminders_task = asyncio.create_task(calls.reminders_loop())
 
 
 @app.on_event("startup")
@@ -137,6 +142,7 @@ app.add_middleware(
 
 
 app.include_router(hunter_router)
+app.include_router(assistant_panel_router)  # /leads/assistant — до leads_router (/leads/{inn})
 app.include_router(prospects_router)  # до leads_router: /leads/prospects раньше /leads/{inn}
 app.include_router(runner_router)  # исполнитель очереди: только Bearer KP_RUNNER_TOKEN
 app.include_router(panel_login_router)  # вход в панель app.* страницей (nginx пускает по cookie)
