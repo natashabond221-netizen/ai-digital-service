@@ -128,7 +128,8 @@ render_letters()
 '''
     at = AppTest.from_string(script).run()
     assert not at.exception
-    assert [m.value for m in at.metric][:2] == ["2", "0"]
+    assert [m.value for m in at.metric] == ["2", "0 · 0%", "1 · 50%", "0 · 0%", "0 · 0%", "1 · 50%"]
+    assert "Первых писем 1, дожимов 1" in " ".join(c.value for c in at.caption)
     table = at.dataframe[0].value
     assert list(table["Куда"]) == ["info@rondo.ru · общий ящик", "ivan@lux.ru"]
     assert list(table["Статус"]) == ["👁 Открыто ≈", "📤 Отправлено"]

@@ -1806,21 +1806,23 @@ def render_letters() -> None:
     t, rows = data.get("totals") or {}, data.get("rows") or []
     sent = t.get("sent", 0)
 
-    def pct(n: int) -> str:
-        return f"{round(100 * n / sent)}%" if sent else None
+    def val(key: str) -> str:
+        # Процент рядом с числом, без delta: стрелка «↑» читалась как рост (18.11).
+        n = t.get(key, 0)
+        return f"{n} · {round(100 * n / sent)}%" if sent else str(n)
 
     cols = st.columns(6)
-    cols[0].metric("Отправлено", sent, f"первых {t.get('first', 0)} · дожимов {t.get('followup', 0)}",
-                   delta_color="off")
-    cols[1].metric("Не доставлено", t.get("bounced", 0), pct(t.get("bounced", 0)), delta_color="off")
-    cols[2].metric("Открыли ≈", t.get("opened", 0), pct(t.get("opened", 0)), delta_color="off")
-    cols[3].metric("Перешли", t.get("clicked", 0), pct(t.get("clicked", 0)), delta_color="off")
-    cols[4].metric("Ответили", t.get("replied", 0), pct(t.get("replied", 0)), delta_color="off")
-    cols[5].metric("Общие ящики", t.get("shared", 0), pct(t.get("shared", 0)), delta_color="off")
+    cols[0].metric("Отправлено", sent)
+    for col, (label, key) in zip(cols[1:], (("Не доставлено", "bounced"), ("Открыли ≈", "opened"),
+                                            ("Перешли", "clicked"), ("Ответили", "replied"),
+                                            ("Общие ящики", "shared"))):
+        col.metric(label, val(key))
+    st.caption(f"Первых писем {t.get('first', 0)}, дожимов {t.get('followup', 0)}. "
+               f"{'В мессенджер за период: ' + str(t['messenger']) + '. ' if t.get('messenger') else ''}")
     st.caption("«Открыто ≈» — примерно: почта Apple и Mail.ru иногда грузят картинку сами, а часть программ не "
                "грузит вовсе. Ответы и переходы точные. Во «Входящие» или в спам — видно только в целом по домену "
                "в postmaster.mail.ru. Общий ящик (info@, office@…) часто никто не читает — после такого письма "
-               "лучше позвонить." + (f" В мессенджер за период: {t['messenger']}." if t.get("messenger") else ""))
+               "лучше позвонить.")
     if not rows:
         st.info("За этот период писем не было.")
         return
