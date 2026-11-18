@@ -30,8 +30,9 @@ VIDEO = {".mp4", ".mov"}
 IMAGE = {".jpg", ".jpeg"}       # Instagram принимает картинки только JPEG
 
 
-def load_settings(env_file: Path = ENV_FILE) -> dict[str, str]:
+def load_settings(env_file: Path | None = None) -> dict[str, str]:
     """Нужные ключи из окружения, иначе из .env; остальные строки .env не читаются в процесс."""
+    env_file = env_file or ENV_FILE
     found = {k: os.environ[k] for k in KEYS if os.environ.get(k)}
     if env_file.exists():
         for line in env_file.read_text(encoding="utf-8").splitlines():
