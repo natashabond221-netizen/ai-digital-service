@@ -23,8 +23,13 @@ StepLog = Callable[[dict[str, Any]], None]
 
 
 def _http(timeout: float) -> httpx.AsyncClient:
-    """httpx-клиент Graph API (точка подмены в тестах)."""
-    return httpx.AsyncClient(timeout=timeout)
+    """httpx-клиент Graph API, прибитый к IPv4 (точка подмены в тестах).
+
+    Как у Telegram (notify.telegram_client): у graph.facebook.com есть AAAA-запись, Python
+    предпочитает IPv6, а docker на проде наружу его не выпускает — «Network is unreachable».
+    С хоста прода curl отвечает 400 (18.11) — доступ есть, прокси не нужен.
+    """
+    return httpx.AsyncClient(timeout=timeout, transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"))
 
 
 class GraphError(RuntimeError):
