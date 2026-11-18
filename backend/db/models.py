@@ -792,6 +792,32 @@ class AssistantTask(Base):
     cost_usd: Mapped[float | None] = mapped_column(Float)
 
 
+class IgPost(Base):
+    """Пост Instagram на публикацию по кнопке Михаила (спека 2026-11-18).
+
+    status: draft → approved (кнопка «Опубликовать») → publishing → published | failed; cancelled.
+    media — слайды по порядку [{url, type: video|image}] — публичные ссылки, Instagram скачивает сам.
+    steps — журнал вызовов Graph API (вход → вызов → результат), принцип обсервации.
+    """
+
+    __tablename__ = "ig_posts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                 server_default=func.now())
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    caption: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    media: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    cover_url: Mapped[str | None] = mapped_column(Text)
+    collaborators: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft", index=True)
+    ig_media_id: Mapped[str | None] = mapped_column(String(64))
+    permalink: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    steps: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AssistantStep(Base):
     """Шаг графа ассистента: Input → Reasoning → Tool Call → Output (принцип обсервации)."""
 

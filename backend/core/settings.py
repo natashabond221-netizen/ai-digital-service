@@ -255,6 +255,14 @@ class Settings(BaseSettings):
     # ASSISTANT_VOICE_ID (пусто — ELEVENLABS_VOICE_ID, клон голоса Михаила).
     assistant_voice_daily_chars: int = 1000
     assistant_voice_id: str = ""
+    # Instagram (спека 2026-11-18): публикация по кнопке Михаила. Ключ системного пользователя
+    # Meta (бессрочный), IG user id @gobunovmikhail. Пусто — публикация отвечает «не настроено».
+    # META_GRAPH_BASE_URL: из РФ graph.facebook.com может резаться ТСПУ, как Telegram, — тогда
+    # URL Cloudflare-Worker-прокси (deploy/cloudflare/meta-graph-proxy-worker.js).
+    instagram_access_token: str | None = None
+    instagram_app_secret: str | None = None
+    instagram_user_id: str | None = None
+    meta_graph_base_url: str = "https://graph.facebook.com"
 
     # Вход в панель app.aidigitalservice.ru страницей вместо basic auth (14.11: iPhone с VPN
     # окно пароля не проходит). Cookie `aisdr_panel` = PANEL_COOKIE_SECRET — тот же секрет

@@ -144,6 +144,11 @@ async def handle_update(update: dict) -> None:
         from backend.services.assistant_bot import handle_exchange_callback
         await handle_exchange_callback(update["callback_query"])
         return
+    if (update.get("callback_query") or {}).get("data", "").startswith("ig:"):
+        # Кнопки поста Instagram: «✅ Опубликовать» / «✖️ Отмена» (спека 2026-11-18).
+        from backend.services.ig_telegram import handle_ig_callback
+        await handle_ig_callback(update["callback_query"])
+        return
     if (update.get("callback_query") or {}).get("data", "").startswith("asst:"):
         # Кнопки утверждения плана ассистента (этап 2).
         from backend.services.assistant_bot import handle_assistant_callback
