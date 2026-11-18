@@ -40,6 +40,7 @@ def load_settings(env_file: Path = ENV_FILE) -> dict[str, str]:
                 found[key.strip()] = value.strip().strip('"').strip("'")
     found.setdefault("PANEL_API_BASE", "https://api.aidigitalservice.ru")
     found.setdefault("IG_PUBLIC_DIR", str(Path.home() / "ig-public"))
+    found.setdefault("IG_PUBLIC_BASE", "https://files.aidigitalservice.ru")  # туннель vibe → ig_files.py на VPS
     return found
 
 
