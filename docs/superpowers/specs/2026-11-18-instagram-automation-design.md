@@ -25,8 +25,9 @@ IG user id 17841407097628413) — см. память `instagram-api-setup`.
 
 ```
 VPS/Мак: собрал ролик/карусель + подпись
-  └─ scripts/ig_push.py → POST /leads/instagram/posts (basic auth панели, multipart)
-        прод: файлы → media/instagram/<id>/, строка ig_posts(status=draft)
+  └─ scripts/ig_push.py: файлы → IG_PUBLIC_DIR/<id>/ (отдаются по IG_PUBLIC_BASE),
+        POST /leads/instagram/posts (basic auth панели, JSON со ссылками)
+        прод: строка ig_posts(status=draft) — файлы на прод не грузятся
         └─ Telegram Михаилу (бот ассистента): превью-ссылки, подпись, кнопки
              ✅ Опубликовать (ig:pub:<id>) · ✖️ Отмена (ig:no:<id>)
              правка подписи — ответом (reply) на это сообщение: новый текст = новая подпись
@@ -43,8 +44,8 @@ VPS/Мак: собрал ролик/карусель + подпись
 вход → вызов инструмента → результат). Когда появится агент, который сам предлагает посты
 (этап «контент-план»), он вызовет те же инструменты MCP.
 
-`ig_posts`: id (uuid), created_at, kind (`reel|carousel|image`), caption, media (JSONB: [{path, type}]),
-cover_path, collaborators (JSONB, ≤3 логина), status (`draft|approved|publishing|published|failed|cancelled`),
+`ig_posts`: id (uuid), created_at, kind (`reel|carousel|image`), caption, media (JSONB: [{url, type}]),
+cover_url, collaborators (JSONB, ≤3 логина), status (`draft|approved|publishing|published|failed|cancelled`),
 ig_media_id, permalink, error, steps (JSONB), published_at. Правка подписи находит пост по метке «ig <8 знаков id>» в сообщении, на которое ответил Михаил.
 
 ## Инструменты (MCP `aids-instagram`, backend/mcp/instagram.py)
@@ -67,12 +68,17 @@ ig_media_id, permalink, error, steps (JSONB), published_at. Правка под�
 - Опрос: `GET /{container}?fields=status_code` до FINISHED (ERROR/EXPIRED — сбой)
 - `POST /{ig}/media_publish` creation_id → id; `GET /{id}?fields=permalink`
 - Лимит: 100 публикаций API в сутки (`content_publishing_limit`)
-- Instagram сам скачивает файлы по ссылке → `https://api.aidigitalservice.ru/media/instagram/<id>/<file>`
-  должен отдаваться снаружи. Видео: MP4 H.264 + AAC, ≤ 15 мин, 9:16; картинки JPEG.
+- Instagram сам скачивает файлы по ссылке. Почему не через прод: на api.* nginx пропускает тело
+  до 10 МБ, а рилс весит десятки МБ (правка nginx прода рискованна — память nginx-prod-config-drift).
+  Файлы лежат там, где собираются (VPS vibe), и отдаются публично: `files.aidigitalservice.ru`
+  (туннель Cloudflare `vibe` → статический сервер на VPS, папка ~/ig-public). Видео: MP4 H.264 + AAC,
+  ≤ 15 мин, 9:16; картинки только JPEG.
+- Проверено 18.11 с VPS (чтение): аккаунт отдаётся, `content_publishing_limit` 0/100 за сутки.
 
 ## Что нужно от Михаила (стоп-точки)
 
-1. Ключи `INSTAGRAM_ACCESS_TOKEN`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_USER_ID` в `/etc/ai-sdr/.env` прода.
+1. Ключи `INSTAGRAM_ACCESS_TOKEN`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_USER_ID=17841407097628413` в `/etc/ai-sdr/.env` прода.
+1а. Согласие на публичную папку `files.aidigitalservice.ru` на VPS (новое имя в туннеле Cloudflare).
 2. Проверка из прода: доходит ли graph.facebook.com; если нет — Worker в Cloudflare.
 3. merge, push, deploy, миграция.
 4. Первая живая публикация — его кнопкой.
