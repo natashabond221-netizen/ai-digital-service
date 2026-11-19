@@ -35,7 +35,7 @@ REPLY_MAX = 900            # лимит Instagram 1000, с запасом (мо�
 SEND_MAX = 1000
 FIXES = 2
 REMIND_BEFORE = timedelta(minutes=15)
-KEYWORD_RE = re.compile(r"ассистент|асистент|assistant", re.IGNORECASE)
+KEYWORD_RE = re.compile(r"^\W*(ассистент|асистент|assistant)\W*$", re.IGNORECASE)  # сообщение целиком
 PRICE_RE = re.compile(r"₽|\d[\d\s]*\s?(руб|тыс)", re.IGNORECASE)
 TAG_RE = re.compile(r"\bigdm ([0-9a-f]{8})\b")
 TZ_KEYS = ("business", "pain", "take", "need", "questions", "package")
@@ -49,14 +49,14 @@ COMPOSE_SYSTEM = """Ты пишешь в директ Instagram ОТ ЛИЦА М
 2) Ответ клиенту в директ:
 - на «вы», живо, без канцелярита; 1 смайлик максимум; до 700 знаков;
 - если клиент уже назвал бизнес и что отнимает время: коротко перескажи его рутину его словами, дай 2–3 конкретных «что ассистент делал бы у вас» и ОБЯЗАТЕЛЬНО предложи созвон на 15 минут с 2 вариантами времени — будни, 08:00–19:00 МСК, можно сегодня, но не раньше чем через час от текущего времени. Уточняющие вопросы оставь на созвон;
-- если клиент ещё не назвал бизнес или рутину — одним вопросом спроси именно это, созвон пока не предлагай;
+- если клиент ещё не назвал бизнес или рутину — одним вопросом спроси именно это, созвон пока не предлагай, а "tz" верни null (ТЗ из ничего не сочиняй);
 - если клиент сам назвал или принял время — подтверди его («записал, созвонимся …») и укажи в call_at;
 - ЦЕН НЕ НАЗЫВАЙ, даже если спрашивает: вежливо ответь, что стоимость обсуждаем при утверждении коммерческого предложения по техническому заданию;
 - не пиши «Михаил свяжется», «по контакту, который вы оставили» — ты и есть Михаил, а связь здесь, в директе;
 - ничего не выдумывай: ни кейсов, ни цифр, ни сроков, ни функций, которых нет в сведениях ниже.
 
 Ответ строго JSON, без пояснений вокруг:
-{"tz": {"business": "...", "pain": "...", "take": ["..."], "need": ["..."], "questions": ["..."], "package": "..."},
+{"tz": {"business": "...", "pain": "...", "take": ["..."], "need": ["..."], "questions": ["..."], "package": "..."} или null,
  "reply": "текст клиенту",
  "call_at": "2026-11-20T14:00:00+03:00" или null — только если клиент сам назвал/принял время}
 
@@ -66,9 +66,10 @@ COMPOSE_SYSTEM = """Ты пишешь в директ Instagram ОТ ЛИЦА М
 CHECK_SYSTEM = """Ты проверяешь ответ в директ Instagram перед отправкой клиенту. Замечание пиши ТОЛЬКО если нарушен пункт чек-листа; стиль, формулировки и мелочи не трогай. Если всё в порядке — ok: true и пустой список.
 1. Ответ опирается на слова клиента: если клиент назвал бизнес и рутину — они пересказаны; если не назвал — ответ спрашивает об этом.
 2. Если бизнес и рутина известны и клиент ещё не назвал время — ответ предлагает созвон с 2 вариантами времени.
-3. В ответе НЕТ цен — это правильно: цены клиенту не называем, стоимость обсуждаем при утверждении КП по ТЗ. Не требуй цену.
-4. Нет выдуманных кейсов, цифр, сроков и функций сверх сведений о компании.
-5. Ответ от первого лица Михаила в мужском роде; нет «Михаил свяжется» и «контакт, который вы оставили».
+3. ТЗ (если есть) не выдумано сверх слов клиента; нет ТЗ, пока клиент не рассказал о бизнесе, — это правильно.
+4. В ответе НЕТ цен — это правильно: цены клиенту не называем, стоимость обсуждаем при утверждении КП по ТЗ. Не требуй цену.
+5. Нет выдуманных кейсов, цифр, сроков и функций сверх сведений о компании.
+6. Ответ от первого лица Михаила в мужском роде; нет «Михаил свяжется» и «контакт, который вы оставили».
 Ответ строго JSON: {"ok": true|false, "issues": ["что нарушено — коротко"]}
 
 Сведения о компании:
@@ -186,7 +187,8 @@ async def _thread(t: dict, our_id: str, since: datetime, now: datetime, router: 
     incoming = [m for m in fresh if m["from_id"] != our_id]
     with session_module.SessionLocal() as db:
         th = db.get(IgDmThread, conv)
-        greet = th.stage == "new" and not th.we_wrote and th.greeted_at is None
+        # 19.11: «мы ещё не писали» не годится — у живых клиентов бывает история (пересланный пост).
+        greet = th.greeted_at is None
         username, stage = th.username, th.stage
     if greet and any(KEYWORD_RE.search(m["text"]) for m in incoming):
         await mcp_ig.call_tool("ig_dm_greet", {"conversation_id": conv})
@@ -236,7 +238,7 @@ def code_issues(reply: str, tz: Any) -> list[str]:
         issues.append(f"ответ длиннее {REPLY_MAX} знаков — сократи")
     if PRICE_RE.search(reply):
         issues.append("в ответе клиенту цена — цену не называем: стоимость обсуждаем при утверждении КП по ТЗ")
-    missing = [k for k in TZ_KEYS if not (tz or {}).get(k)] if isinstance(tz, dict) else list(TZ_KEYS)
+    missing = [k for k in TZ_KEYS if not tz.get(k)] if isinstance(tz, dict) else []   # null — клиент ещё молчит о бизнесе
     if missing:
         issues.append("ТЗ не заполнено: " + ", ".join(missing))
     return issues
@@ -282,7 +284,6 @@ async def _draft(conv: str, msgs: list[dict], our_id: str, last: dict, said: str
     reply = str(out.get("reply") or "")[:SEND_MAX]
     tz = out.get("tz") if isinstance(out.get("tz"), dict) else old_tz
     call_at = _call_at(out.get("call_at"), now)
-    _close_pending(conv, "superseded")
     with session_module.SessionLocal() as db:
         d = IgDmDraft(conversation_id=conv, last_in_id=last["id"], last_in_at=last["created_time"],
                       incoming=said, draft=reply, check=issues, steps=steps, status="draft")
@@ -295,6 +296,10 @@ async def _draft(conv: str, msgs: list[dict], our_id: str, last: dict, said: str
             th.stage = "answered"
         db.commit()
         draft_id = str(d.id)
+        for old in db.scalars(select(IgDmDraft).where(IgDmDraft.conversation_id == conv, IgDmDraft.id != d.id,
+                                                      IgDmDraft.status.in_(("draft", "failed")))):
+            old.status = "superseded"   # клиент дописал — старый черновик не нужен
+        db.commit()
     if call_at:
         await notify(f"📞 Лид готов к созвону: @{username}\nКогда: {fmt_when(call_at)}\n"
                      f"Бизнес: {(tz or {}).get('business', '—')}\nБоль: {(tz or {}).get('pain', '—')}\n\n"
@@ -322,7 +327,8 @@ def preview_text(d: IgDmDraft, th: IgDmThread) -> str:
         return "\n".join(f"  • {x}" for x in v) if isinstance(v, list) else f"  {v}"
     tz_text = (f"Бизнес: {tz.get('business', '—')}\nБоль: {tz.get('pain', '—')}\n"
                f"Что забираем:\n{items(tz.get('take', '—'))}\nНужно от клиента:\n{items(tz.get('need', '—'))}\n"
-               f"Вопросы на созвон:\n{items(tz.get('questions', '—'))}\nПакет: {tz.get('package', '—')}") if tz else "—"
+               f"Вопросы на созвон:\n{items(tz.get('questions', '—'))}\nПакет: {tz.get('package', '—')}") if tz else \
+        "будет, когда клиент расскажет о бизнесе"
     warn = f"\n\n⚠ проверка: {'; '.join(d.check)}" if d.check else ""
     return (f"💬 @{th.username} — ответ на согласование (igdm {str(d.id)[:8]})\n\n"
             f"Клиент: «{d.incoming[:600]}»\n\n📋 ТЗ:\n{tz_text}\n\n✉️ Ответ клиенту:\n{d.draft}{warn}\n\n"
@@ -380,6 +386,7 @@ async def handle_callback(cb: dict) -> None:
     username = _set_status(draft_id, ("draft", "failed"), "approved")
     if username is None:
         await _answer_callback(cb.get("id", ""), "Уже отправлено или снято")
+        await notify(f"ℹ️ Этот ответ (igdm {draft_id[:8]}) уже не ждёт решения: {_status_ru(draft_id)}.")
         return
     await _answer_callback(cb.get("id", ""), "Отправляю")
     try:
@@ -389,6 +396,17 @@ async def handle_callback(cb: dict) -> None:
         await notify(f"❌ Не отправлено @{username}: {exc}", None if expired else _buttons(draft_id, retry=True))
         return
     await notify(f"✅ Отправлено @{username}.")
+
+
+STATUS_RU = {"sent": "уже отправлен", "sending": "отправляется", "approved": "отправляется",
+             "skipped": "пропущен — вы ответили сами или нажали «Пропустить»",
+             "superseded": "клиент дописал, ниже новый черновик", "expired": "окно Meta 24 ч закрыто"}
+
+
+def _status_ru(draft_id: str) -> str:
+    with session_module.SessionLocal() as db:
+        d = db.get(IgDmDraft, uuid.UUID(draft_id))
+        return STATUS_RU.get(d.status, d.status) if d else "не найден"
 
 
 async def handle_reply(msg: dict) -> bool:
@@ -440,7 +458,12 @@ async def _remind(now: datetime) -> int:
 async def direct_loop() -> None:
     """Раз в минуту проход по директу. Только в процессе с замком и при включённом флаге."""
     from backend.core.single_process import lock_for
-    if not settings.ig_direct_enabled or lock_for("ig_direct") is None:
+    if not settings.ig_direct_enabled:
+        return
+    # Замок держим в переменной всю жизнь цикла: выброшенный объект закрывает файл и отпускает
+    # замок — 19.11 так цикл шёл во всех 4 процессах (четыре «📩», черновик снимал сам себя).
+    lock = lock_for("ig_direct")
+    if lock is None:
         return
     logger.info("директ: цикл в этом процессе")
     while True:

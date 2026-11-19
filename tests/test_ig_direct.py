@@ -157,12 +157,29 @@ def test_повторное_ассистент_не_повторяет_прив�
     assert [t for _, t in meta.sent] == [ig_direct.GREETING]
 
 
-def test_ассистент_но_мы_уже_писали_приветствия_нет(factory, meta, tg):
-    meta.say("c1", "us", "Добрый день!", T0 - timedelta(days=3))
+def test_ассистент_с_историей_переписки_приветствие_есть(factory, meta, tg):
+    """19.11, живой тест: у @ai_digital_service_1.0 была история (пересланный пост) — приветствия не было."""
+    meta.say("c1", "us", "[вложение]", T0 - timedelta(hours=3))
     baseline(factory)
     meta.say("c1", "client", "Ассистент", T0 - timedelta(minutes=1))
+    out = run()
+    assert out["greeted"] == 1 and meta.sent == [("igsid-c1", ig_direct.GREETING)]
+
+
+def test_слово_внутри_фразы_не_приветствие(factory, meta, tg):
+    baseline(factory)
+    meta.say("c1", "client", "А ассистент сможет считать сметы?", T0 - timedelta(minutes=1))
     out = run(Router(draft(), OK))
     assert out["greeted"] == 0 and out["drafts"] == 1 and meta.sent == []
+
+
+def test_без_сведений_о_бизнесе_тз_не_сочиняется(factory, meta, tg):
+    baseline(factory)
+    meta.say("c1", "client", "Здравствуйте", T0 - timedelta(minutes=1))
+    run(Router(draft(reply="Здравствуйте! Чем занимается ваш бизнес?", tz=None), OK))
+    assert "будет, когда клиент расскажет о бизнесе" in tg[-1][0] and "⚠" not in tg[-1][0]
+    with factory() as s:
+        assert s.get(IgDmThread, "c1").tz is None
 
 
 # 4 --------------------------------------------------------------------------------------------
@@ -252,6 +269,13 @@ def test_пропустить(factory, meta, tg):
     assert meta.sent == []
 
 
+def test_кнопка_по_снятому_черновику_объясняет(factory, meta, tg):
+    did = _pending(factory, meta, tg)
+    asyncio.run(ig_direct.handle_callback(cb(f"igdm:no:{did}")))
+    asyncio.run(ig_direct.handle_callback(cb(f"igdm:ok:{did}")))
+    assert meta.sent == [] and "уже не ждёт решения" in tg[-1][0] and "Пропустить" in tg[-1][0]
+
+
 def test_правка_ответом_новый_текст(factory, meta, tg):
     _pending(factory, meta, tg)
     preview = tg[-1][0]
@@ -324,6 +348,34 @@ def test_клиент_назвал_время_лид_готов_и_напоми�
 def test_цикл_выключен_флагом(monkeypatch):
     monkeypatch.setattr(settings, "ig_direct_enabled", False)
     asyncio.run(asyncio.wait_for(ig_direct.direct_loop(), 1))
+
+
+def test_цикл_держит_замок_пока_работает(monkeypatch):
+    """19.11: замок выбрасывался сразу — цикл шёл в 4 процессах, черновик снимал сам себя."""
+    import gc
+    import weakref
+
+    class Lock:
+        pass
+    refs = []
+
+    def lock_for(_name):
+        lk = Lock()
+        refs.append(weakref.ref(lk))
+        return lk
+    import backend.core.single_process as sp
+    monkeypatch.setattr(sp, "lock_for", lock_for)
+    monkeypatch.setattr(settings, "ig_direct_enabled", True)
+    alive = []
+
+    async def once(**_kw):
+        gc.collect()
+        alive.append(refs[0]() is not None)
+        raise asyncio.CancelledError
+    monkeypatch.setattr(ig_direct, "run_once", once)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(ig_direct.direct_loop())
+    assert alive == [True]
 
 
 def test_старт_бэкенда_с_включённым_флагом_не_падает(monkeypatch):
