@@ -1,15 +1,19 @@
-"""MCP-сервер `aids-instagram` — публикация в Instagram (спека 2026-11-18).
+"""MCP-сервер `aids-instagram` — публикация (спека 2026-11-18) и директ (спека 2026-11-19).
 
 Human-in-the-loop: публикация видна всем и не отматывается. `ig_publish` берёт в работу только
 пост в статусе `approved` — его ставит кнопка «✅ Опубликовать» Михаила. Проверка здесь, а не только
 в обработчике кнопки: ошибка в вызывающем коде не опубликует пост без кнопки. Переход
 approved → publishing атомарный — двойное нажатие не публикует дважды.
+
+Директ — те же правила: `ig_dm_send` отправляет только черновик в статусе `approved` (кнопка
+«✅ Отправить»). Без кнопки уходит один текст — утверждённое Михаилом приветствие `GREETING`
+(`ig_dm_greet`, один раз на переписку, где мы ещё не писали).
 """
 from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from loguru import logger
@@ -18,10 +22,26 @@ from sqlalchemy import update
 
 import backend.db.session as session_module
 from backend.core.settings import settings
-from backend.db.models import IgPost
+from backend.db.models import IgDmDraft, IgDmThread, IgPost
 from backend.services.instagram_graph import GraphError, InstagramGraph
 
 server = MCPServer("aids-instagram")
+
+# Утверждён Михаилом 19.11 — уходит без кнопки. Правка текста = правка кода и ревью.
+GREETING = ("Здравствуйте! 👋 Спасибо, что написали. Я делаю ИИ-ассистентов для разных ниш бизнеса. "
+            "Расскажите коротко, чем занимается ваш бизнес и что отнимает больше всего вашего времени? ⏳ "
+            "Покажу на вашем примере, как это можно делегировать ассистенту 🤖")
+WINDOW = timedelta(hours=24)   # Meta: ответить можно в течение 24 ч после сообщения клиента
+
+
+def utcnow() -> datetime:
+    """Текущее время (точка подмены в тестах)."""
+    return datetime.now(timezone.utc)
+
+
+def aware(at: datetime) -> datetime:
+    """SQLite отдаёт время без зоны — считаем его UTC."""
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
 class ToolFailed(RuntimeError):
@@ -96,4 +116,83 @@ def _finish(pid: uuid.UUID, steps: list[dict[str, Any]], **fields: Any) -> None:
         post.steps = [*(post.steps or []), *steps]
         for k, v in fields.items():
             setattr(post, k, v)
+        db.commit()
+
+
+# --- директ (этап 2) -----------------------------------------------------------------------------
+
+
+@server.tool()
+async def ig_dm_threads(since: str) -> dict[str, Any]:
+    """Переписки директа, обновлённые после `since` (ISO), с последними сообщениями. Только чтение."""
+    try:
+        threads = await _graph().dm_conversations(datetime.fromisoformat(since))
+    except GraphError as exc:
+        raise ValueError(str(exc)) from exc
+    return {"our_id": settings.instagram_user_id,
+            "threads": [{**t, "updated_time": t["updated_time"].isoformat(),
+                         "messages": [{**m, "created_time": m["created_time"].isoformat()} for m in t["messages"]]}
+                        for t in threads]}
+
+
+@server.tool()
+async def ig_dm_greet(conversation_id: str) -> dict[str, Any]:
+    """Приветствие GREETING клиенту. СООБЩЕНИЕ ЛИДУ без кнопки — только утверждённый текст,
+    один раз и только в переписке, где мы ещё не писали."""
+    graph = _graph()
+    with session_module.SessionLocal() as db:
+        taken = db.execute(update(IgDmThread).where(
+            IgDmThread.conversation_id == conversation_id, IgDmThread.greeted_at.is_(None),
+            IgDmThread.we_wrote.is_(False)).values(greeted_at=utcnow(), stage="greeted")).rowcount
+        db.commit()
+        if not taken:
+            raise ValueError("приветствие уже было или мы уже писали в этой переписке")
+        igsid = db.get(IgDmThread, conversation_id).igsid
+    try:
+        mid = await graph.dm_send(igsid, GREETING)
+    except GraphError as exc:
+        with session_module.SessionLocal() as db:   # не ушло — следующий проход попробует снова
+            db.execute(update(IgDmThread).where(IgDmThread.conversation_id == conversation_id)
+                       .values(greeted_at=None, stage="new"))
+            db.commit()
+        raise ValueError(str(exc)) from exc
+    logger.info("aids-instagram: приветствие в {} ушло", conversation_id[:12])
+    return {"conversation_id": conversation_id, "message_id": mid}
+
+
+@server.tool()
+async def ig_dm_send(draft_id: str) -> dict[str, Any]:
+    """Отправляет черновик ответа. СООБЩЕНИЕ ЛИДУ: только одобренный кнопкой Михаила (status=approved)."""
+    did = uuid.UUID(draft_id)
+    graph = _graph()
+    with session_module.SessionLocal() as db:
+        taken = db.execute(update(IgDmDraft).where(IgDmDraft.id == did, IgDmDraft.status == "approved")
+                           .values(status="sending", error=None)).rowcount
+        db.commit()
+        if not taken:
+            raise ValueError("ответ не одобрен Михаилом или уже отправляется")
+        d = db.get(IgDmDraft, did)
+        text, last_in_at = d.draft, aware(d.last_in_at)
+        igsid = db.get(IgDmThread, d.conversation_id).igsid
+    if utcnow() - last_in_at > WINDOW:
+        _finish_dm(did, [], status="expired", error="окно Meta 24 ч закрыто")
+        raise ValueError("окно Meta 24 ч с последнего сообщения клиента закрыто — ответьте в приложении Instagram")
+    steps: list[dict[str, Any]] = []
+    graph.log = steps.append
+    try:
+        mid = await graph.dm_send(igsid, text)
+    except GraphError as exc:
+        _finish_dm(did, steps, status="failed", error=str(exc))
+        raise ValueError(str(exc)) from exc
+    _finish_dm(did, steps, status="sent", ig_message_id=mid, sent_at=utcnow())
+    return {"draft_id": draft_id, "message_id": mid}
+
+
+def _finish_dm(did: uuid.UUID, steps: list[dict[str, Any]], **fields: Any) -> None:
+    """Итог отправки и журнал шагов — в строку черновика."""
+    with session_module.SessionLocal() as db:
+        d = db.get(IgDmDraft, did)
+        d.steps = [*(d.steps or []), *steps]
+        for k, v in fields.items():
+            setattr(d, k, v)
         db.commit()

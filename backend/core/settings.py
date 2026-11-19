@@ -263,6 +263,9 @@ class Settings(BaseSettings):
     instagram_app_secret: str | None = None
     instagram_user_id: str | None = None
     meta_graph_base_url: str = "https://graph.facebook.com"
+    # Instagram этап 2 (спека 2026-11-19): директ раз в минуту — приветствие на «АССИСТЕНТ»,
+    # черновик ответа с ТЗ Михаилу на кнопку. Выключено — цикл не стартует. Откат = выключить.
+    ig_direct_enabled: bool = False
 
     # Вход в панель app.aidigitalservice.ru страницей вместо basic auth (14.11: iPhone с VPN
     # окно пароля не проходит). Cookie `aisdr_panel` = PANEL_COOKIE_SECRET — тот же секрет

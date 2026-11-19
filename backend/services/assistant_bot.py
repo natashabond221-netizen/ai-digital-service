@@ -95,6 +95,9 @@ async def handle_admin_message(msg: dict) -> bool:
     from backend.services.ig_telegram import handle_caption_reply
     if await handle_caption_reply(msg):   # ответ на превью поста Instagram = новая подпись
         return True
+    from backend.services.ig_direct import handle_reply as handle_dm_reply
+    if await handle_dm_reply(msg):        # ответ на черновик директа = новый текст ответа
+        return True
     if settings.assistant_enabled:
         await _assistant_message(chat, msg)
         return True

@@ -39,6 +39,12 @@ def test_без_публичного_адреса_не_отправляет(tmp_
         ig_push.build_payload("reel", "x", [str(tmp_path / "1.mp4")], cfg)
 
 
+def test_адрес_папки_по_умолчанию(tmp_path, monkeypatch):
+    for k in ig_push.KEYS:
+        monkeypatch.delenv(k, raising=False)
+    assert ig_push.load_settings(tmp_path / "нет.env")["IG_PUBLIC_BASE"] == "https://files.aidigitalservice.ru"
+
+
 def test_env_читает_только_свои_ключи(tmp_path, monkeypatch):
     for k in ig_push.KEYS:
         monkeypatch.delenv(k, raising=False)
