@@ -7,7 +7,7 @@ approved → publishing атомарный — двойное нажатие н�
 
 Директ — те же правила: `ig_dm_send` отправляет только черновик в статусе `approved` (кнопка
 «✅ Отправить»). Без кнопки уходит один текст — утверждённое Михаилом приветствие `GREETING`
-(`ig_dm_greet`, один раз на переписку, где мы ещё не писали).
+(`ig_dm_greet`, один раз на переписку, в ответ на сообщение «АССИСТЕНТ»).
 """
 from __future__ import annotations
 
@@ -138,15 +138,15 @@ async def ig_dm_threads(since: str) -> dict[str, Any]:
 @server.tool()
 async def ig_dm_greet(conversation_id: str) -> dict[str, Any]:
     """Приветствие GREETING клиенту. СООБЩЕНИЕ ЛИДУ без кнопки — только утверждённый текст,
-    один раз и только в переписке, где мы ещё не писали."""
+    один раз на переписку."""
     graph = _graph()
     with session_module.SessionLocal() as db:
         taken = db.execute(update(IgDmThread).where(
-            IgDmThread.conversation_id == conversation_id, IgDmThread.greeted_at.is_(None),
-            IgDmThread.we_wrote.is_(False)).values(greeted_at=utcnow(), stage="greeted")).rowcount
+            IgDmThread.conversation_id == conversation_id, IgDmThread.greeted_at.is_(None))
+            .values(greeted_at=utcnow(), stage="greeted")).rowcount
         db.commit()
         if not taken:
-            raise ValueError("приветствие уже было или мы уже писали в этой переписке")
+            raise ValueError("приветствие в этой переписке уже было")
         igsid = db.get(IgDmThread, conversation_id).igsid
     try:
         mid = await graph.dm_send(igsid, GREETING)

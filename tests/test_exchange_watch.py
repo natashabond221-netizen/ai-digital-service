@@ -209,6 +209,35 @@ def test_цикл_выключен_флагом(monkeypatch):
     asyncio.run(asyncio.wait_for(ew.watch_loop(), 1))   # сразу возвращается
 
 
+def test_цикл_держит_замок_пока_работает(monkeypatch):
+    """19.11: замок выбрасывался сразу — цикл шёл в нескольких процессах, заказы приходили повторно."""
+    import gc
+    import weakref
+
+    import backend.core.single_process as sp
+
+    class Lock:
+        pass
+    refs = []
+
+    def lock_for(_name):
+        lk = Lock()
+        refs.append(weakref.ref(lk))
+        return lk
+    monkeypatch.setattr(sp, "lock_for", lock_for)
+    monkeypatch.setattr(settings, "exchange_watch_enabled", True)
+    alive = []
+
+    async def once(*_a, **_kw):
+        gc.collect()
+        alive.append(refs[0]() is not None)
+        raise asyncio.CancelledError
+    monkeypatch.setattr(ew, "run_once", once)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(ew.watch_loop())
+    assert alive == [True]
+
+
 def test_старт_бэкенда_с_включённым_флагом_не_падает(monkeypatch):
     """16.11: NameError asyncio в _start_exchange_watch уронил прод при EXCHANGE_WATCH_ENABLED=true."""
     import backend.main as main
