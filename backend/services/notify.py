@@ -50,6 +50,7 @@ async def send_telegram_message(
     *, buttons: list[list[dict]] | None = None,
     token: str | None = None,
     parse_mode: str | None = None,
+    topic: str | None = None,
 ) -> bool:
     """Шлёт сообщение в КОНКРЕТНЫЙ чат. False если не настроен/упал.
 
@@ -65,6 +66,8 @@ async def send_telegram_message(
             `{"text": ..., "url": ...}`.
         token: бот, от имени которого пишем. По умолчанию — бот Студии.
         parse_mode: «HTML» — разметка (блок <pre> копируется касанием); по умолчанию — текст.
+        topic: тема группы Михаила (exchange/cold/instagram/assistant), если пишем в рабочий чат;
+            в другие чаты игнорируется (спека 2026-11-19-bot-topics).
 
     Returns:
         True если Telegram принял сообщение.
@@ -87,6 +90,11 @@ async def send_telegram_message(
         payload["reply_markup"] = {"inline_keyboard": buttons}
     if parse_mode:
         payload["parse_mode"] = parse_mode
+    if token is None:   # темы — только у бота Студии в рабочем чате Михаила
+        from backend.services.tg_topics import thread_for
+        thread = await thread_for(chat_id, topic)
+        if thread is not None:
+            payload["message_thread_id"] = thread
     try:
         async with telegram_client(10.0) as client:
             r = await client.post(url, json=payload)
@@ -97,6 +105,25 @@ async def send_telegram_message(
     except httpx.HTTPError as e:
         logger.warning("Telegram отправка упала: {}", e)
         return False
+
+
+async def create_forum_topic(chat_id: str | int, name: str) -> int | None:
+    """Новая тема в группе-форуме ботом Студии. Returns: message_thread_id или None (нет прав/тем)."""
+    bot = studio_bot_token()
+    if not bot:
+        return None
+    try:
+        async with telegram_client(10.0) as client:
+            r = await client.post(f"{settings.telegram_base_url.rstrip('/')}/bot{bot}/createForumTopic",
+                                  json={"chat_id": chat_id, "name": name})
+        body = r.json() if r.content else {}
+        if r.status_code != 200 or not body.get("ok"):
+            logger.warning("Telegram createForumTopic {}: {}", r.status_code, r.text[:200])
+            return None
+        return int(body["result"]["message_thread_id"])
+    except (httpx.HTTPError, ValueError, KeyError) as e:
+        logger.warning("Telegram createForumTopic упал: {}", e)
+        return None
 
 
 async def send_telegram_alert(message: str) -> bool:

@@ -34,7 +34,7 @@ def _ask_and_answer(factory, meta, tg, monkeypatch, answer="без правок"
     asyncio.run(ig_kp.handle_callback(cb(f"igkp:ask:{did}")))
     ask = tg[-1][0]
     monkeypatch.setattr(ig_direct, "_router", lambda: router or Router(KP, OK))
-    assert asyncio.run(ig_kp.handle_reply({"chat": {"id": 777}, "text": answer,
+    assert asyncio.run(ig_kp.handle_reply({"chat": {"id": 777}, "from": {"id": 777}, "text": answer,
                                            "reply_to_message": {"text": ask}}))
     return did
 
@@ -108,7 +108,7 @@ def test_правки_к_готовому_кп_та_же_ссылка(factory, m
     with factory() as s:
         token = s.get(IgDmThread, "c1").kp_token
     monkeypatch.setattr(ig_direct, "_router", lambda: Router({**KP, "title": "Новый заголовок"}, OK))
-    asyncio.run(ig_kp.handle_reply({"chat": {"id": 777}, "text": "добавь отчёт раз в неделю",
+    asyncio.run(ig_kp.handle_reply({"chat": {"id": 777}, "from": {"id": 777}, "text": "добавь отчёт раз в неделю",
                                     "reply_to_message": {"text": preview}}))
     with factory() as s:
         th = s.get(IgDmThread, "c1")

@@ -355,15 +355,16 @@ def finish(job_id: uuid.UUID, body: FinishIn, background: BackgroundTasks,
         background.add_task(notify_mikhail,
                             f"✉️ Дожим готов: {name} — {REASONS.get(fu.get('reason'), '')}.\n\n"
                             f"Тема: {fu['draft']['subject']}\n\n{fu['draft']['body']}\n\n"
-                            f"Отправить — кнопкой в карточке: {PANEL_URL}")
+                            f"Отправить — кнопкой в карточке: {PANEL_URL}", topic="cold")
     elif ok and job.kind == "niches":
         text, buttons = niches_message(job)
-        background.add_task(notify_mikhail, text, buttons)
+        background.add_task(notify_mikhail, text, buttons, topic="cold")
     elif ok and job.kind == "letters":
         background.add_task(notify_mikhail,
-                            f"✍️ Письмо готово: {name}. Проверьте и отправьте в карточке: {PANEL_URL}")
+                            f"✍️ Письмо готово: {name}. Проверьте и отправьте в карточке: {PANEL_URL}",
+                            topic="cold")
     elif not ok and not (previous and previous.status == "failed" and previous.error == job.error):
         background.add_task(notify_mikhail,
-                            f"⚠️ Исполнитель не справился: {name} ({job.kind}) — {job.error}")
+                            f"⚠️ Исполнитель не справился: {name} ({job.kind}) — {job.error}", topic="cold")
     logger.info("runner: задача {} {} — {}", job.id, job.status, job.error or "ок")
     return {"status": job.status}

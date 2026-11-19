@@ -280,7 +280,7 @@ def test_кнопка_по_снятому_черновику_объясняет(
 def test_правка_ответом_новый_текст(factory, meta, tg):
     _pending(factory, meta, tg)
     preview = tg[-1][0]
-    handled = asyncio.run(ig_direct.handle_reply({"chat": {"id": 777}, "text": "Здравствуйте! Мой текст.",
+    handled = asyncio.run(ig_direct.handle_reply({"chat": {"id": 777}, "from": {"id": 777}, "text": "Здравствуйте! Мой текст.",
                                                   "reply_to_message": {"text": preview}}))
     assert handled
     with factory() as s:
@@ -290,7 +290,7 @@ def test_правка_ответом_новый_текст(factory, meta, tg):
 
 
 def test_чужой_ответ_не_наш(factory, meta, tg):
-    assert not asyncio.run(ig_direct.handle_reply({"chat": {"id": 777}, "text": "привет",
+    assert not asyncio.run(ig_direct.handle_reply({"chat": {"id": 777}, "from": {"id": 777}, "text": "привет",
                                                    "reply_to_message": {"text": "другое"}}))
 
 

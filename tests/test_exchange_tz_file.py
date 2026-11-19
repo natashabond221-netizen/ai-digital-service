@@ -79,7 +79,7 @@ def test_заказ_по_сообщению_на_которое_ответили
 def test_отклик_с_тз_в_промпте(f, monkeypatch):
     msgs = []
 
-    async def _send(chat, text, *, buttons=None, parse_mode=None):
+    async def _send(chat, text, *, buttons=None, parse_mode=None, topic=None):
         msgs.append(text)
         return True
     monkeypatch.setattr(ew, "send_telegram_message", _send)
@@ -108,13 +108,14 @@ def test_бот_файл_ответом_на_заказ(f, monkeypatch):
     monkeypatch.setattr(ew, "make_draft", _draft)
     monkeypatch.setattr(assistant_bot, "send_telegram_message", _send)
     monkeypatch.setattr(assistant_bot, "admin_chat", lambda: "7")
+    monkeypatch.setattr(settings, "alerts_telegram_chat_id", "7")   # tg_topics.is_mikhail
     monkeypatch.setattr(settings, "assistant_enabled", True)
     reply_to = {"reply_markup": {"inline_keyboard": [[{"text": "✍️ Отклик", "callback_data": "ex:d:777001"}]]}}
     doc = {"file_id": "F1", "file_name": "Тз бот.txt", "file_size": 2000}
-    asyncio.run(assistant_bot.handle_admin_message({"chat": {"id": 7}, "document": doc, "reply_to_message": reply_to}))
+    asyncio.run(assistant_bot.handle_admin_message({"chat": {"id": 7}, "from": {"id": 7}, "document": doc, "reply_to_message": reply_to}))
     assert got == [("777001", "7", "Склады и 500 км")] and said[0].startswith("📄 Читаю ТЗ")
     # файл не ответом на заказ — подсказка, ничего не запускаем
-    asyncio.run(assistant_bot.handle_admin_message({"chat": {"id": 7}, "document": doc}))
+    asyncio.run(assistant_bot.handle_admin_message({"chat": {"id": 7}, "from": {"id": 7}, "document": doc}))
     assert len(got) == 1 and "ответом на сообщение" in said[-1]
 
 
@@ -144,10 +145,11 @@ def test_бот_предупреждает_про_большое_тз(f, monkeyp
     monkeypatch.setattr(ew, "make_draft", _draft)
     monkeypatch.setattr(assistant_bot, "send_telegram_message", _send)
     monkeypatch.setattr(assistant_bot, "admin_chat", lambda: "7")
+    monkeypatch.setattr(settings, "alerts_telegram_chat_id", "7")   # tg_topics.is_mikhail
     monkeypatch.setattr(settings, "assistant_enabled", True)
     reply_to = {"reply_markup": {"inline_keyboard": [[{"text": "✍️ Отклик", "callback_data": "ex:d:777001"}]]}}
     doc = {"file_id": "F1", "file_name": "tz.txt", "file_size": 60000}
-    asyncio.run(assistant_bot.handle_admin_message({"chat": {"id": 7}, "document": doc, "reply_to_message": reply_to}))
+    asyncio.run(assistant_bot.handle_admin_message({"chat": {"id": 7}, "from": {"id": 7}, "document": doc, "reply_to_message": reply_to}))
     assert "начало и конец" in said[0]
 
 
@@ -170,6 +172,7 @@ def test_файл_перетащен_без_ответа_после_просьб
     monkeypatch.setattr(ew, "download_file", _download)
     monkeypatch.setattr(assistant_bot, "send_telegram_message", _send)
     monkeypatch.setattr(assistant_bot, "admin_chat", lambda: "7")
+    monkeypatch.setattr(settings, "alerts_telegram_chat_id", "7")   # tg_topics.is_mikhail
     monkeypatch.setattr(settings, "assistant_enabled", True)
     monkeypatch.setattr(ew, "send_telegram_message", _send)
     with f() as s:
@@ -179,7 +182,7 @@ def test_файл_перетащен_без_ответа_после_просьб
     asyncio.run(ew.make_draft("777001", chat="7"))                    # бот просит файл и запоминает заказ
     assert "перетащите" in said[-1]
     monkeypatch.setattr(ew, "make_draft", _draft)
-    doc = {"chat": {"id": 7}, "document": {"file_id": "F1", "file_name": "ТЗ скрипт.docx", "file_size": 2000}}
+    doc = {"chat": {"id": 7}, "from": {"id": 7}, "document": {"file_id": "F1", "file_name": "ТЗ скрипт.docx", "file_size": 2000}}
     doc["document"]["file_name"] = "tz.txt"
     asyncio.run(assistant_bot.handle_admin_message(doc))
     assert got == [("777001", "Источники: 5 сайтов")]

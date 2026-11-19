@@ -55,7 +55,7 @@ def alerts(monkeypatch):
     import backend.services.prospect_telegram as pt
     sent: list[str] = []
 
-    async def _alert(text, buttons=None):
+    async def _alert(text, buttons=None, topic=None):
         sent.append(text)
         return True
 

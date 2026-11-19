@@ -28,6 +28,7 @@ from backend.db.models import IgDmCursor, IgDmDraft, IgDmThread
 from backend.mcp import instagram as mcp_ig
 from backend.mcp.instagram import GREETING, aware  # noqa: F401 — GREETING читают тесты и бот
 from backend.services.prospect_telegram import _answer_callback
+from backend.services.tg_topics import is_mikhail, work_chat
 
 MSK = ZoneInfo("Europe/Moscow")
 INTERVAL_S = 60
@@ -92,14 +93,14 @@ def utcnow() -> datetime:
 
 
 def admin_chat() -> str:
-    """Чат Михаила — тот же, что у ассистента."""
-    return str(settings.alerts_telegram_chat_id or "")
+    """Рабочий чат Михаила (группа с темами или личный)."""
+    return work_chat()
 
 
 async def notify(text: str, buttons: list[list[dict]] | None = None) -> bool:
     """Сообщение Михаилу ботом Студии (точка подмены в тестах)."""
     from backend.services.assistant_bot import notify_mikhail
-    return await notify_mikhail(text[:4000], buttons)
+    return await notify_mikhail(text[:4000], buttons, topic="instagram")
 
 
 def _router() -> Any:
@@ -403,8 +404,7 @@ async def handle_callback(cb: dict) -> None:
     """Кнопки igdm:ok / igdm:no под черновиком. Только из чата Михаила."""
     from_id = str((cb.get("from") or {}).get("id") or "")
     msg_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "")
-    admin = admin_chat()
-    if not admin or admin not in (from_id, msg_chat):
+    if not is_mikhail(from_id, msg_chat):
         logger.warning("директ: кнопка не из чата Михаила ({})", from_id)
         await _answer_callback(cb.get("id", ""), "Нет доступа")
         return
@@ -451,7 +451,7 @@ async def handle_reply(msg: dict) -> bool:
     replied = (msg.get("reply_to_message") or {}).get("text") or ""
     m = TAG_RE.search(replied) if replied.startswith("💬") else None
     text = (msg.get("text") or "").strip()
-    if not m or not text or str((msg.get("chat") or {}).get("id") or "") != admin_chat():
+    if not m or not text or not is_mikhail((msg.get("from") or {}).get("id"), (msg.get("chat") or {}).get("id")):
         return False
     if len(text) > SEND_MAX:
         await notify(f"Текст длиннее {SEND_MAX} знаков — Instagram его не примет. Сократите и пришлите ещё раз.")

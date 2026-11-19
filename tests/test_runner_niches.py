@@ -58,7 +58,7 @@ def test_итог_ниш_по_схеме_и_михаилу_с_кнопками(c
     import backend.api.runner as runner
     sent = []
 
-    async def _notify(text, buttons=None):
+    async def _notify(text, buttons=None, topic=None):
         sent.append((text, buttons))
     monkeypatch.setattr(runner, "notify_mikhail", _notify)
     jid = _niches_job(db_factory, status="running")

@@ -144,6 +144,7 @@ def test_бот_озвучивает_ответ_но_не_план(f, monkeypatc
     monkeypatch.setattr(av, "maybe_send_voice", fake_voice)
     monkeypatch.setattr(assistant_bot, "send_telegram_message", fake_send)
     monkeypatch.setattr(assistant_bot, "admin_chat", lambda: "7")
+    monkeypatch.setattr(settings, "alerts_telegram_chat_id", "7")   # tg_topics.is_mikhail
     monkeypatch.setattr(settings, "assistant_enabled", True)
     answers = [{"task_id": "t1", "reply": "Ответ.", "approval": False},
                {"task_id": "t2", "reply": "План с ценой", "approval": True}]
@@ -152,7 +153,7 @@ def test_бот_озвучивает_ответ_но_не_план(f, monkeypatc
         return answers.pop(0)
     monkeypatch.setattr(assistant_bot.graph, "handle_text", fake_handle)
     for text in ("что нового", "найди 10 мебельных"):
-        asyncio.run(assistant_bot.handle_admin_message({"chat": {"id": 7}, "text": text}))
+        asyncio.run(assistant_bot.handle_admin_message({"chat": {"id": 7}, "from": {"id": 7}, "text": text}))
     assert said == ["Ответ."]
 
 
