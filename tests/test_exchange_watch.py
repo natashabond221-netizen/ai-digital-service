@@ -99,7 +99,7 @@ class Router:
 def sent(monkeypatch):
     out = []
 
-    async def _notify(text, buttons=None):
+    async def _notify(text, buttons=None, topic=None):
         out.append((text, buttons))
     import backend.services.assistant_bot as bot
     monkeypatch.setattr(bot, "notify_mikhail", _notify)
@@ -163,7 +163,7 @@ def test_отклик_по_кнопке_текст_блоком_и_подска�
         s.commit()
     msgs = []
 
-    async def _send(chat, text, *, buttons=None, parse_mode=None):
+    async def _send(chat, text, *, buttons=None, parse_mode=None, topic=None):
         msgs.append((text, buttons, parse_mode))
         return True
     monkeypatch.setattr(ew, "send_telegram_message", _send)
@@ -273,7 +273,7 @@ def _order(f, platform="Kwork"):
 def _capture(monkeypatch):
     msgs = []
 
-    async def _send(chat, text, *, buttons=None, parse_mode=None):
+    async def _send(chat, text, *, buttons=None, parse_mode=None, topic=None):
         msgs.append((text, buttons, parse_mode))
         return True
     monkeypatch.setattr(ew, "send_telegram_message", _send)

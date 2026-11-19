@@ -18,6 +18,7 @@ from backend.db.session import SessionLocal
 from backend.services.prospect_tracking import record
 from backend.services.notify import (send_telegram_alert, send_telegram_message,
                                      studio_bot_token, telegram_client)
+from backend.services.tg_topics import is_mikhail, work_chat
 
 PANEL_URL = "https://app.aidigitalservice.ru/"
 _PREFIX = "pr"  # callback_data: pr:<uuid>:<hooks через запятую>:<заход> | pr:<uuid>:skip
@@ -68,8 +69,8 @@ async def notify_new_prospect(prospect_id: uuid.UUID) -> None:
         if p is None:
             return
         text, buttons = build_summary(p)
-    chat = settings.alerts_telegram_chat_id
-    if chat and studio_bot_token() and await send_telegram_message(chat, text, buttons=buttons):
+    chat = work_chat()
+    if chat and studio_bot_token() and await send_telegram_message(chat, text, buttons=buttons, topic="cold"):
         return
     # Бот Студии не настроен или Михаил ему не писал — хотя бы резюме без кнопок.
     await send_telegram_alert(text + f"\n\nВыбор — во вкладке «🧭 Разборы»: {PANEL_URL}")
@@ -102,9 +103,7 @@ async def handle_callback(cb: dict) -> bool:
         return False
     from_id = str((cb.get("from") or {}).get("id") or "")
     msg_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "")
-    admin = str(settings.alerts_telegram_chat_id or "")
-    # Служебный чат бывает группой: тогда совпадает чат сообщения, а не отправитель.
-    if not admin or admin not in (from_id, msg_chat):
+    if not is_mikhail(from_id, msg_chat):   # tg_topics: отправитель Михаил и чат рабочий
         logger.warning("prospect telegram: нажатие не из админского чата ({})", from_id)
         await _answer_callback(cb.get("id", ""), "Нет доступа")
         return True
@@ -130,7 +129,7 @@ async def handle_callback(cb: dict) -> bool:
         else:
             answer = "Такой зацепки или захода в разборе нет"
     await _answer_callback(cb.get("id", ""), answer)
-    await send_telegram_message(settings.alerts_telegram_chat_id, "✅ " + answer)
+    await send_telegram_message(work_chat(), "✅ " + answer)
     return True
 
 
@@ -153,5 +152,6 @@ async def notify_prospect_reply(email: str | None, text: str) -> bool:
         name = p.name
     # 16.11: ботом Студии в чат Михаила, как всё остальное ассистента (было — бот алертов).
     from backend.services.assistant_bot import notify_mikhail
-    await notify_mikhail(f"📩 Ответ от заказчика: {name} ({email})\n\n{text[:3000]}\n\nКарточка: {PANEL_URL}")
+    await notify_mikhail(f"📩 Ответ от заказчика: {name} ({email})\n\n{text[:3000]}\n\nКарточка: {PANEL_URL}",
+                         topic="cold")
     return True

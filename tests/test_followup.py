@@ -97,7 +97,7 @@ def client(f, monkeypatch):
     import backend.api.runner as runner
     sent: list[str] = []
 
-    async def _notify(text, buttons=None):
+    async def _notify(text, buttons=None, topic=None):
         sent.append(text)
     monkeypatch.setattr(runner, "notify_mikhail", _notify)
     c = TestClient(app)

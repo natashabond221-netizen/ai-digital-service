@@ -24,6 +24,7 @@ from backend.services.morning_report import build_morning_report
 from backend.services.notify import send_telegram_alert, send_telegram_message, studio_bot_token, telegram_client
 from backend.services.prospect_telegram import _answer_callback
 from backend.services.prospect_tracking import MSK
+from backend.services.tg_topics import is_mikhail, work_chat
 
 PANEL_URL = "https://app.aidigitalservice.ru/"
 REPORT_WORDS = ("отчёт", "отчет", "за вчера", "воронк")
@@ -63,18 +64,22 @@ VOICE_MAX_S = 180
 
 
 def admin_chat() -> str:
-    """Чат Михаила — тот же, куда приходят кнопки разборов."""
-    return str(settings.alerts_telegram_chat_id or "")
+    """Рабочий чат Михаила: группа с темами (ASSISTANT_CHAT_ID) или личный — как раньше."""
+    return work_chat()
 
 
-async def notify_mikhail(text: str, buttons: list[list[dict]] | None = None) -> bool:
+async def notify_mikhail(text: str, buttons: list[list[dict]] | None = None, topic: str | None = None) -> bool:
     """Сообщение Михаилу ботом Студии; нет бота или чата — служебным алертом.
+
+    Args:
+        topic: тема группы (exchange/cold/instagram/assistant); ответ на действие Михаила
+            сам уходит в тему, откуда спросили.
 
     Returns:
         True — ушло ботом Студии.
     """
     chat = admin_chat()
-    if chat and studio_bot_token() and await send_telegram_message(chat, text, buttons=buttons):
+    if chat and studio_bot_token() and await send_telegram_message(chat, text, buttons=buttons, topic=topic):
         return True
     await send_telegram_alert(text)
     return False
@@ -87,7 +92,7 @@ async def handle_admin_message(msg: dict) -> bool:
         msg: объект message из апдейта Telegram.
     """
     chat = str((msg.get("chat") or {}).get("id") or "")
-    if not chat or chat != admin_chat():
+    if not chat or not is_mikhail((msg.get("from") or {}).get("id"), chat):
         return False
     if msg.get("document"):
         await _tz_document(chat, msg)
@@ -268,11 +273,11 @@ async def handle_assistant_callback(cb: dict) -> None:
     """Кнопки «✅ Утверждаю» / «✖️ Отмена» под планом. Только из чата Михаила."""
     from_id = str((cb.get("from") or {}).get("id") or "")
     msg_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "")
-    admin = admin_chat()
-    if not admin or admin not in (from_id, msg_chat):
+    if not is_mikhail(from_id, msg_chat):
         logger.warning("ассистент: кнопка не из чата Михаила ({})", from_id)
         await _answer_callback(cb.get("id", ""), "Нет доступа")
         return
+    admin = admin_chat()
     parts = (cb.get("data") or "").split(":")
     if len(parts) == 4 and parts[1] == "nf" and parts[3].isdigit():
         await _niche_button(cb, admin, parts[2], int(parts[3]))
@@ -320,11 +325,11 @@ async def handle_exchange_callback(cb: dict) -> None:
     """«✍️ Отклик» под заказом биржи: черновик Sonnet (платный вызов — по кнопке Михаила)."""
     from_id = str((cb.get("from") or {}).get("id") or "")
     msg_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "")
-    admin = admin_chat()
-    if not admin or admin not in (from_id, msg_chat):
+    if not is_mikhail(from_id, msg_chat):
         logger.warning("биржи: кнопка не из чата Михаила ({})", from_id)
         await _answer_callback(cb.get("id", ""), "Нет доступа")
         return
+    admin = admin_chat()
     parts = (cb.get("data") or "").split(":", 2)
     if len(parts) != 3 or parts[1] != "d" or not parts[2]:
         await _answer_callback(cb.get("id", ""), "Кнопка устарела")

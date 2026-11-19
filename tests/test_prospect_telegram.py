@@ -32,7 +32,7 @@ def env(monkeypatch):
     monkeypatch.setattr(pt, "studio_bot_token", lambda: "tok")
     sent, alerts, answers = [], [], []
 
-    async def _send(chat, text, buttons=None, token=None):
+    async def _send(chat, text, buttons=None, token=None, topic=None):
         sent.append((chat, text, buttons)); return True
 
     async def _alert(text):
@@ -106,7 +106,7 @@ def test_ответ_заказчика_приходит_в_telegram(env, monkeyp
     import backend.services.assistant_bot as bot
     got = []
 
-    async def _notify(text, buttons=None):
+    async def _notify(text, buttons=None, topic=None):
         got.append(text)
     monkeypatch.setattr(bot, "notify_mikhail", _notify)
     assert asyncio.run(pt.notify_prospect_reply("mr.mebel@MAIL.ru", "Да, интересно, звоните")) is True

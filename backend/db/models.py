@@ -874,6 +874,16 @@ class IgDmDraft(Base):
     ig_message_id: Mapped[str | None] = mapped_column(String(255))
 
 
+class TgTopic(Base):
+    """Тема группы-форума бота Михаила: ключ (exchange/cold/instagram/assistant) → message_thread_id."""
+
+    __tablename__ = "tg_topics"
+
+    chat_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    key: Mapped[str] = mapped_column(String(16), primary_key=True)
+    thread_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
 class IgDmCursor(Base):
     """Отметка опроса директа: переписки, обновлённые позже, — новые. Одна строка (id=1)."""
 

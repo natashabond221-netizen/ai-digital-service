@@ -268,7 +268,7 @@ async def run_once(fetch: Fetch = http_fetch, router: Any = None) -> int:
                     logger.warning("биржи: оценка {} не вышла: {}", oid, exc)
                 db.commit()
             text, buttons = message(order)
-            await notify_mikhail(text, buttons)
+            await notify_mikhail(text, buttons, topic="exchange")
             order.notified = True
             db.commit()
             sent += 1

@@ -23,6 +23,7 @@ from backend.core.settings import settings
 from backend.db.models import IgDmDraft, IgDmThread
 from backend.mcp import instagram as mcp_ig
 from backend.services import ig_direct
+from backend.services.tg_topics import is_mikhail
 
 TAG_RE = re.compile(r"\bigkp ([0-9a-f]{8})\b")
 NO_NOTES = re.compile(r"^\s*без\s+правок\W*$", re.IGNORECASE)
@@ -174,8 +175,7 @@ async def handle_callback(cb: dict) -> None:
     """Кнопки igkp:ask / igkp:send / igkp:no. Только из чата Михаила."""
     from_id = str((cb.get("from") or {}).get("id") or "")
     msg_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "")
-    admin = ig_direct.admin_chat()
-    if not admin or admin not in (from_id, msg_chat):
+    if not is_mikhail(from_id, msg_chat):
         await ig_direct._answer_callback(cb.get("id", ""), "Нет доступа")
         return
     parts = (cb.get("data") or "").split(":")
@@ -229,7 +229,7 @@ async def handle_reply(msg: dict) -> bool:
     """Ответ Михаила на «📄 КП…» (правки после созвона) или на «🧾 КП готово» (доработка). True — наше."""
     replied = (msg.get("reply_to_message") or {}).get("text") or ""
     m = TAG_RE.search(replied) if replied[:1] in ("📄", "🧾") else None
-    if not m or str((msg.get("chat") or {}).get("id") or "") != ig_direct.admin_chat():
+    if not m or not is_mikhail((msg.get("from") or {}).get("id"), (msg.get("chat") or {}).get("id")):
         return False
     text = (msg.get("text") or "").strip()
     voice = (msg.get("voice") or msg.get("audio") or {}).get("file_id")

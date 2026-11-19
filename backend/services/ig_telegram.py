@@ -19,6 +19,7 @@ from backend.db.models import IgPost
 from backend.mcp import instagram as mcp_ig
 from backend.services.notify import send_telegram_message
 from backend.services.prospect_telegram import _answer_callback
+from backend.services.tg_topics import is_mikhail, work_chat
 
 TAG_RE = re.compile(r"\big ([0-9a-f]{8})\b")
 KIND_RU = {"reel": "Рилс", "carousel": "Карусель", "image": "Фото"}
@@ -27,8 +28,8 @@ _tasks: set[asyncio.Task] = set()   # ссылки на фоновые публ�
 
 
 def admin_chat() -> str:
-    """Чат Михаила — тот же, что у ассистента."""
-    return str(settings.alerts_telegram_chat_id or "")
+    """Рабочий чат Михаила (группа с темами или личный)."""
+    return work_chat()
 
 
 def draft_text(post: IgPost) -> str:
@@ -53,7 +54,7 @@ async def send_draft(post_id: str) -> bool:
     with session_module.SessionLocal() as db:
         post = db.get(IgPost, uuid.UUID(post_id))
         text = draft_text(post)
-    return await send_telegram_message(admin_chat(), text, buttons=_buttons(post_id))
+    return await send_telegram_message(admin_chat(), text, buttons=_buttons(post_id), topic="instagram")
 
 
 def _set_status(post_id: str, allowed: tuple[str, ...], new: str) -> bool:
@@ -87,8 +88,7 @@ async def handle_ig_callback(cb: dict) -> None:
     """Кнопки ig:pub / ig:no под постом. Только из чата Михаила."""
     from_id = str((cb.get("from") or {}).get("id") or "")
     msg_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "")
-    admin = admin_chat()
-    if not admin or admin not in (from_id, msg_chat):
+    if not is_mikhail(from_id, msg_chat):
         logger.warning("instagram: кнопка не из чата Михаила ({})", from_id)
         await _answer_callback(cb.get("id", ""), "Нет доступа")
         return

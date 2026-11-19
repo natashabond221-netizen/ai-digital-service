@@ -130,6 +130,29 @@ async def telegram_webhook(
 
 
 async def handle_update(update: dict) -> None:
+    """Апдейт Telegram: ответ уходит в ту тему группы Михаила, откуда пришёл (спека 2026-11-19-bot-topics).
+
+    `/id` в группе от Михаила — id группы для ASSISTANT_CHAT_ID.
+    """
+    from backend.services import tg_topics
+    src = update.get("message") or (update.get("callback_query") or {}).get("message") or {}
+    thread = src.get("message_thread_id") if src.get("is_topic_message") else None
+    token = tg_topics.incoming.set(thread)
+    try:
+        msg = update.get("message") or {}
+        chat = msg.get("chat") or {}
+        if ((msg.get("text") or "").strip().split("@")[0] == "/id" and chat.get("type") in ("group", "supergroup")
+                and str((msg.get("from") or {}).get("id") or "") == tg_topics.mikhail_id()):
+            await send_telegram_message(
+                chat["id"], f"id этой группы: {chat['id']}\n\nДобавьте в /etc/ai-sdr/.env строку "
+                            f"ASSISTANT_CHAT_ID={chat['id']} и пересоздайте backend — я создам темы сам.")
+            return
+        await _handle_update(update)
+    finally:
+        tg_topics.incoming.reset(token)
+
+
+async def _handle_update(update: dict) -> None:
     """Обрабатывает один апдейт: `/start` с параметром и без.
 
     Вынесено из вебхука, чтобы тем же кодом работал long polling — на
