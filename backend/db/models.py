@@ -837,6 +837,12 @@ class IgDmThread(Base):
     tz: Mapped[dict | None] = mapped_column(JSONB)
     call_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     call_reminded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # КП по ТЗ после созвона (спека 2026-11-19-instagram-kp-design.md): поля шаблона, правки
+    # Михаила, токен публичной ссылки api…/kp/<токен>.
+    kp_token: Mapped[str | None] = mapped_column(String(32), unique=True)
+    kp: Mapped[dict | None] = mapped_column(JSONB)
+    kp_notes: Mapped[str | None] = mapped_column(Text)
+    kp_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
                                                  server_default=func.now())
 

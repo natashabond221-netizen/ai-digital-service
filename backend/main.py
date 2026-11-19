@@ -18,6 +18,7 @@ from backend.api.hunter import router as hunter_router
 from backend.api.inbound import router as inbound_router
 from backend.api.leads import router as leads_router
 from backend.api.instagram import router as instagram_router
+from backend.api.kp import router as kp_router
 from backend.api.prospects import router as prospects_router
 from backend.api.runner import router as runner_router
 from backend.api.panel_login import router as panel_login_router
@@ -159,6 +160,7 @@ app.add_middleware(
 app.include_router(hunter_router)
 app.include_router(assistant_panel_router)  # /leads/assistant — до leads_router (/leads/{inn})
 app.include_router(instagram_router)  # /leads/instagram — до leads_router (/leads/{inn})
+app.include_router(kp_router)  # /kp/<токен> — КП по ссылке из директа Instagram
 app.include_router(prospects_router)  # до leads_router: /leads/prospects раньше /leads/{inn}
 app.include_router(runner_router)  # исполнитель очереди: только Bearer KP_RUNNER_TOKEN
 app.include_router(panel_login_router)  # вход в панель app.* страницей (nginx пускает по cookie)

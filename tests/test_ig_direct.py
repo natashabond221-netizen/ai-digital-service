@@ -87,6 +87,7 @@ def tg(monkeypatch):
         out.append((text, buttons))
         return True
     monkeypatch.setattr(ig_direct, "notify", notify)
+    monkeypatch.setattr(ig_direct, "_warned", set())   # о чём уже предупредили — у каждого теста своё
 
     async def answer(_cb_id, _text=""):
         return None
