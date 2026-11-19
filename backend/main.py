@@ -116,6 +116,20 @@ async def _start_exchange_watch() -> None:
         app.state.exchange_task = asyncio.create_task(watch_loop())
 
 
+@app.on_event("startup")
+async def _start_ig_direct() -> None:
+    """Директ Instagram раз в минуту (этап 2, спека 2026-11-19, флаг IG_DIRECT_ENABLED, по умолчанию выкл).
+
+    Цикл берёт замок — из процессов бэкенда работает один. Импорты локальные, как у бирж (урок 16.11).
+    """
+    import asyncio
+
+    from backend.core.settings import settings
+    from backend.services import ig_direct
+    if settings.ig_direct_enabled:
+        app.state.ig_direct_task = asyncio.create_task(ig_direct.direct_loop())
+
+
 @app.on_event("shutdown")
 async def _stop_telegram_polling() -> None:
     """Гасит опрос при остановке, чтобы не висел лишний коннект."""

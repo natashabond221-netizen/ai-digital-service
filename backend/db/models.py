@@ -818,6 +818,65 @@ class IgPost(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class IgDmThread(Base):
+    """Переписка в директе Instagram (спека 2026-11-19): этап воронки и ТЗ по боли клиента.
+
+    stage: new → greeted (приветствие на «АССИСТЕНТ») → answered (ТЗ готово) → call_booked.
+    last_seen_id — последнее обработанное сообщение (новые считаются после него).
+    """
+
+    __tablename__ = "ig_dm_threads"
+
+    conversation_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    igsid: Mapped[str] = mapped_column(String(64), nullable=False)
+    username: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    stage: Mapped[str] = mapped_column(String(16), nullable=False, default="new")
+    we_wrote: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    greeted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_id: Mapped[str | None] = mapped_column(String(255))
+    tz: Mapped[dict | None] = mapped_column(JSONB)
+    call_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    call_reminded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                 server_default=func.now())
+
+
+class IgDmDraft(Base):
+    """Черновик ответа в директ на кнопку Михаила (спека 2026-11-19).
+
+    status: draft → approved (кнопка «Отправить») → sending → sent | failed;
+    skipped (Михаил ответил сам / «Пропустить»), superseded (клиент дописал), expired (окно 24 ч).
+    last_in_id unique — один черновик на одно сообщение клиента. steps — вход → модель → проверка → вызов.
+    """
+
+    __tablename__ = "ig_dm_drafts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                 server_default=func.now())
+    conversation_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    last_in_id: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    last_in_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    incoming: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    draft: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    check: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft", index=True)
+    edited: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    steps: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ig_message_id: Mapped[str | None] = mapped_column(String(255))
+
+
+class IgDmCursor(Base):
+    """Отметка опроса директа: переписки, обновлённые позже, — новые. Одна строка (id=1)."""
+
+    __tablename__ = "ig_dm_cursor"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class AssistantStep(Base):
     """Шаг графа ассистента: Input → Reasoning → Tool Call → Output (принцип обсервации)."""
 

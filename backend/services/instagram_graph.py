@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -30,6 +32,14 @@ def _http(timeout: float) -> httpx.AsyncClient:
     С хоста прода curl отвечает 400 (18.11) — доступ есть, прокси не нужен.
     """
     return httpx.AsyncClient(timeout=timeout, transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"))
+
+
+_PAGES: dict[tuple[str, str], tuple[str, str]] = {}   # (ключ, ig) → (id страницы, ключ страницы)
+
+
+def _ts(raw: str) -> datetime:
+    """«2026-11-19T04:33:58+0000» → время с зоной."""
+    return datetime.strptime(raw, "%Y-%m-%dT%H:%M:%S%z")
 
 
 class GraphError(RuntimeError):
@@ -53,15 +63,20 @@ class InstagramGraph:
         self.base = f"{base_url.rstrip('/')}/{API_VERSION}"
         self.log = log or (lambda _s: None)
 
-    async def _call(self, method: str, path: str, **params: Any) -> dict[str, Any]:
+    async def _call(self, method: str, path: str, _token: str | None = None, _log_result: bool = True,
+                    **params: Any) -> dict[str, Any]:
         """Один запрос к Graph API с журналом шага.
+
+        Args:
+            _token: ключ страницы вместо ключа пользователя (директ).
+            _log_result: False — тело ответа в журнал не пишется (в нём ключ страницы).
 
         Raises:
             GraphError: сеть недоступна или Graph вернул ошибку.
         """
         started = time.monotonic()
         safe = {k: v for k, v in params.items() if k != "access_token"}
-        params["access_token"] = self.token
+        params["access_token"] = _token or self.token
         try:
             async with _http(60.0) as client:
                 if method == "GET":
@@ -78,8 +93,67 @@ class InstagramGraph:
             text = err.get("error_user_msg") or err.get("message") or r.text[:300]
             self.log({"call": f"{method} {path}", "args": safe, "error": text, "ms": ms})
             raise GraphError(f"Graph API {r.status_code}: {text}")
-        self.log({"call": f"{method} {path}", "args": safe, "result": body, "ms": ms})
+        self.log({"call": f"{method} {path}", "args": safe, "result": body if _log_result else "…", "ms": ms})
         return body
+
+    # --- директ (этап 2, спека 2026-11-19) ---------------------------------------------------
+
+    async def page(self) -> tuple[str, str]:
+        """id страницы Facebook, к которой привязан аккаунт, и её ключ (директ ходит с ним).
+
+        Ключ страницы от бессрочного ключа системного пользователя тоже бессрочный — держим в памяти.
+
+        Raises:
+            GraphError: страница с этим аккаунтом Instagram не найдена.
+        """
+        key = (self.token, self.ig)
+        if key not in _PAGES:
+            body = await self._call("GET", "me/accounts", _log_result=False,
+                                    fields="id,access_token,instagram_business_account")
+            for p in body.get("data", []):
+                if (p.get("instagram_business_account") or {}).get("id") == self.ig:
+                    _PAGES[key] = (str(p["id"]), str(p["access_token"]))
+                    break
+            else:
+                raise GraphError("не нашёл страницу Facebook, привязанную к аккаунту Instagram")
+        return _PAGES[key]
+
+    async def dm_conversations(self, since: datetime) -> list[dict[str, Any]]:
+        """Переписки директа, обновлённые позже `since`, с последними 20 сообщениями (старые первыми).
+
+        Returns:
+            [{id, updated_time, messages: [{id, from_id, username, text, created_time}]}]
+        """
+        page_id, page_token = await self.page()
+        body = await self._call(
+            "GET", f"{page_id}/conversations", _token=page_token, _log_result=False,  # в paging — ключ страницы
+            platform="instagram", limit=25,
+            fields="id,updated_time,messages.limit(20){id,from,message,created_time,attachments}")
+        out = []
+        for c in body.get("data", []):
+            updated = _ts(c["updated_time"])
+            if updated <= since:
+                continue
+            msgs = []
+            for m in reversed((c.get("messages") or {}).get("data", [])):
+                frm = m.get("from") or {}
+                text = m.get("message") or ("[вложение]" if m.get("attachments") else "")
+                msgs.append({"id": m["id"], "from_id": str(frm.get("id", "")), "username": frm.get("username", ""),
+                             "text": text, "created_time": _ts(m["created_time"])})
+            out.append({"id": c["id"], "updated_time": updated, "messages": msgs})
+        return out
+
+    async def dm_send(self, igsid: str, text: str) -> str:
+        """Текст в директ (ответ в окне 24 ч). Вызывающий код решает, МОЖНО ли (кнопка Михаила).
+
+        Returns:
+            id отправленного сообщения.
+        """
+        page_id, page_token = await self.page()
+        body = await self._call("POST", f"{page_id}/messages", _token=page_token, messaging_type="RESPONSE",
+                                recipient=json.dumps({"id": igsid}),
+                                message=json.dumps({"text": text}, ensure_ascii=False))
+        return str(body.get("message_id", ""))
 
     async def account(self) -> dict[str, Any]:
         """Логин, подписчики, число публикаций — проверка ключа без побочных эффектов."""

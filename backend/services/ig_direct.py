@@ -1,0 +1,437 @@
+"""Директ Instagram, этап 2 (спека docs/superpowers/specs/2026-11-19-instagram-direct-design.md).
+
+Раз в минуту — новые сообщения через MCP `aids-instagram`:
+- «АССИСТЕНТ» первым сообщением → утверждённое приветствие сразу (`ig_dm_greet`);
+- любое другое сообщение клиента → ТЗ по боли и черновик ответа (Haiku) → проверка (код + Haiku,
+  до 2 исправлений — урок откликов Kwork «не по ТЗ») → Михаилу с кнопками «✅ Отправить / ✖️ Пропустить»;
+  правка — ответом на сообщение. Клиенту уходит только после кнопки (`ig_dm_send` берёт approved);
+- клиент назвал время → «📞 Лид готов к созвону», напоминание за 15 минут.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from loguru import logger
+from sqlalchemy import select
+
+import backend.db.session as session_module
+from backend.core.settings import settings
+from backend.db.models import IgDmCursor, IgDmDraft, IgDmThread
+from backend.mcp import instagram as mcp_ig
+from backend.mcp.instagram import GREETING, aware  # noqa: F401 — GREETING читают тесты и бот
+from backend.services.prospect_telegram import _answer_callback
+
+MSK = ZoneInfo("Europe/Moscow")
+INTERVAL_S = 60
+REPLY_MAX = 900            # лимит Instagram 1000, с запасом
+SEND_MAX = 1000
+FIXES = 2
+REMIND_BEFORE = timedelta(minutes=15)
+KEYWORD_RE = re.compile(r"ассистент|асистент|assistant", re.IGNORECASE)
+PRICE_RE = re.compile(r"₽|\d[\d\s]*\s?(руб|тыс)", re.IGNORECASE)
+TAG_RE = re.compile(r"\bigdm ([0-9a-f]{8})\b")
+TZ_KEYS = ("business", "pain", "take", "need", "questions", "package")
+WEEKDAYS = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
+KNOWLEDGE = Path(__file__).resolve().parents[1] / "config" / "consultant" / "ai_digital_service.yaml"
+
+COMPOSE_SYSTEM = """Ты ведёшь директ Instagram от имени Михаила Горбунова (AI Digital Service — ИИ-ассистенты и автоматизация для бизнеса). Клиент пришёл с рилса или карусели; цель переписки — понять его рутину и договориться о созвоне на 15 минут.
+
+Сделай две вещи:
+1) ТЗ для Михаила (клиент его не увидит): бизнес и ниша; боль — цитатой словами клиента; что забираем на ассистента (2–4 пункта); что нужно от клиента (доступы, данные); вопросы на созвон; подходящий пакет из сведений ниже (можно с ценой — это для Михаила).
+2) Ответ клиенту в директ:
+- на «вы», живо, без канцелярита, 1–2 смайлика максимум; до 900 знаков;
+- покажи, что понял его рутину — перескажи его словами; 2–3 конкретных «что ассистент делал бы у вас»;
+- предложи созвон на 15 минут и 2 варианта времени: будни, 08:00–19:00 МСК, можно сегодня, но не раньше чем через час от текущего времени;
+- если клиент чего-то не сказал (чем занимается бизнес, что отнимает время) — спроси одним вопросом вместо созвона;
+- ЦЕН НЕ НАЗЫВАЙ, даже если спрашивает: вежливо ответь, что стоимость обсуждаем при утверждении коммерческого предложения по техническому заданию;
+- ничего не выдумывай: ни кейсов, ни цифр, ни сроков, которых нет в сведениях ниже;
+- если клиент согласился на конкретное время — подтверди его и укажи в call_at.
+
+Ответ строго JSON, без пояснений вокруг:
+{"tz": {"business": "...", "pain": "...", "take": ["..."], "need": ["..."], "questions": ["..."], "package": "..."},
+ "reply": "текст клиенту",
+ "call_at": "2026-11-20T14:00:00+03:00" или null — только если клиент сам назвал/принял время}
+
+Сведения о компании (только из них):
+"""
+
+CHECK_SYSTEM = """Ты проверяешь ответ в директ Instagram перед отправкой клиенту. Строго по чек-листу:
+1. Ответ опирается на то, что написал клиент: его бизнес и рутина названы его словами (если клиент их не назвал — ответ об этом спрашивает).
+2. Нет фактов, кейсов, цифр, сроков и цен, которых нет в сведениях о компании; цен нет вообще.
+3. ТЗ по существу заполнено по всем пунктам и не противоречит словам клиента.
+4. Нет обещаний результата, нет давления, тон вежливый.
+Ответ строго JSON: {"ok": true|false, "issues": ["что не так — коротко, по-русски"]}
+"""
+
+
+def utcnow() -> datetime:
+    """Текущее время (точка подмены в тестах)."""
+    return datetime.now(timezone.utc)
+
+
+def admin_chat() -> str:
+    """Чат Михаила — тот же, что у ассистента."""
+    return str(settings.alerts_telegram_chat_id or "")
+
+
+async def notify(text: str, buttons: list[list[dict]] | None = None) -> bool:
+    """Сообщение Михаилу ботом Студии (точка подмены в тестах)."""
+    from backend.services.assistant_bot import notify_mikhail
+    return await notify_mikhail(text[:4000], buttons)
+
+
+def _router() -> Any:
+    from backend.core.llm_router import LLMRouter
+    return LLMRouter()
+
+
+def fmt_when(at: datetime) -> str:
+    """«пт 20.11 14:00 МСК»."""
+    local = at.astimezone(MSK)
+    return f"{WEEKDAYS[local.weekday()]} {local:%d.%m %H:%M} МСК"
+
+
+# --- проход ------------------------------------------------------------------------------------
+
+async def run_once(now: datetime | None = None, router: Any = None) -> dict[str, int]:
+    """Один проход: напоминания о созвонах, новые сообщения → приветствие или черновик.
+
+    Первый проход только ставит отметку — старые переписки не трогаем. Сбой переписки не двигает
+    отметку: на следующем проходе она обработается снова (дубли отсекает last_seen_id).
+
+    Returns:
+        {greeted, drafts, reminders}
+    """
+    now = now or utcnow()
+    out = {"greeted": 0, "drafts": 0, "reminders": 0}
+    out["reminders"] = await _remind(now)
+    with session_module.SessionLocal() as db:
+        cursor = db.get(IgDmCursor, 1)
+        if cursor is None:
+            db.add(IgDmCursor(id=1, since=now))
+            db.commit()
+            logger.info("директ: первый проход — отметка {}", now)
+            return out
+        since = aware(cursor.since)
+    try:
+        data = await mcp_ig.call_tool("ig_dm_threads", {"since": since.isoformat()})
+    except mcp_ig.ToolFailed as exc:
+        logger.warning("директ: переписки не получены: {}", exc)
+        return out
+    router = router or _router()
+    newest, failed = since, False
+    for t in sorted(data["threads"], key=lambda x: x["updated_time"]):
+        try:
+            kind = await _thread(t, data["our_id"], since, now, router)
+        except Exception as exc:  # noqa: BLE001 — одна переписка не роняет проход
+            logger.warning("директ: переписка {} не обработана: {}", t["id"][:12], exc)
+            failed = True
+            continue
+        if kind:
+            out[kind] += 1
+        newest = max(newest, datetime.fromisoformat(t["updated_time"]))
+    if not failed and newest > since:
+        with session_module.SessionLocal() as db:
+            db.get(IgDmCursor, 1).since = newest
+            db.commit()
+    return out
+
+
+async def _thread(t: dict, our_id: str, since: datetime, now: datetime, router: Any) -> str | None:
+    """Одна обновлённая переписка. Returns: «greeted», «drafts» или None."""
+    msgs = [{**m, "created_time": datetime.fromisoformat(m["created_time"])} for m in t["messages"]]
+    client = next((m for m in msgs if m["from_id"] != our_id), None)
+    if client is None:
+        return None
+    conv = t["id"]
+    with session_module.SessionLocal() as db:
+        th = db.get(IgDmThread, conv)
+        if th is None:
+            th = IgDmThread(conversation_id=conv, igsid=client["from_id"], username=client["username"] or "",
+                            stage="new", we_wrote=any(m["from_id"] == our_id for m in msgs))
+            db.add(th)
+            db.commit()
+        seen = th.last_seen_id
+    ids = [m["id"] for m in msgs]
+    fresh = msgs[ids.index(seen) + 1:] if seen in ids else [m for m in msgs if m["created_time"] > since]
+    if not fresh:
+        return None
+    last = msgs[-1]
+    if last["from_id"] == our_id:
+        # Последнее слово наше: Михаил ответил с телефона или ушло наше — ждущий черновик не нужен.
+        _close_pending(conv, "skipped")
+        _seen(conv, last["id"])
+        return None
+    incoming = [m for m in fresh if m["from_id"] != our_id]
+    with session_module.SessionLocal() as db:
+        th = db.get(IgDmThread, conv)
+        greet = th.stage == "new" and not th.we_wrote and th.greeted_at is None
+        username, stage = th.username, th.stage
+    if greet and any(KEYWORD_RE.search(m["text"]) for m in incoming):
+        await mcp_ig.call_tool("ig_dm_greet", {"conversation_id": conv})
+        await notify(f"🤖 @{username} написал «АССИСТЕНТ» — приветствие отправлено.")
+        _seen(conv, last["id"])
+        return "greeted"
+    said = "\n".join(m["text"] for m in incoming)[:800]
+    what = "готовлю ТЗ и ответ" if stage == "greeted" else "готовлю ответ"
+    await notify(f"📩 @{username} {'ответил' if stage == 'greeted' else 'написал'}:\n«{said}»\n\n{what}…")
+    await _draft(conv, msgs, our_id, last, said, now, router)
+    _seen(conv, last["id"])
+    return "drafts"
+
+
+def _seen(conv: str, msg_id: str) -> None:
+    with session_module.SessionLocal() as db:
+        th = db.get(IgDmThread, conv)
+        th.last_seen_id, th.updated_at = msg_id, utcnow()
+        db.commit()
+
+
+def _close_pending(conv: str, status: str) -> None:
+    """Ждущие решения черновики переписки → status (skipped / superseded)."""
+    with session_module.SessionLocal() as db:
+        for d in db.scalars(select(IgDmDraft).where(IgDmDraft.conversation_id == conv,
+                                                    IgDmDraft.status.in_(("draft", "failed")))):
+            d.status = status
+        db.commit()
+
+
+# --- черновик и проверка ---------------------------------------------------------------------
+
+def _parse(raw: str) -> dict:
+    """JSON из ответа модели (бывает обёрнут в ```)."""
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("модель ответила не JSON")
+    return json.loads(raw[start:end + 1])
+
+
+def code_issues(reply: str, tz: Any) -> list[str]:
+    """Проверки, которые надёжнее сделать кодом: длина, цена, полнота ТЗ."""
+    issues = []
+    if not reply.strip():
+        issues.append("пустой ответ клиенту")
+    if len(reply) > REPLY_MAX:
+        issues.append(f"ответ длиннее {REPLY_MAX} знаков — сократи")
+    if PRICE_RE.search(reply):
+        issues.append("в ответе клиенту цена — цену не называем: стоимость обсуждаем при утверждении КП по ТЗ")
+    missing = [k for k in TZ_KEYS if not (tz or {}).get(k)] if isinstance(tz, dict) else list(TZ_KEYS)
+    if missing:
+        issues.append("ТЗ не заполнено: " + ", ".join(missing))
+    return issues
+
+
+def _history(msgs: list[dict], our_id: str) -> str:
+    return "\n".join(f"{'Михаил' if m['from_id'] == our_id else 'Клиент'} "
+                     f"({m['created_time'].astimezone(MSK):%d.%m %H:%M}): {m['text']}" for m in msgs[-20:])
+
+
+async def _draft(conv: str, msgs: list[dict], our_id: str, last: dict, said: str, now: datetime,
+                 router: Any) -> None:
+    """ТЗ + ответ (Haiku) → проверка → до 2 исправлений → черновик в базу и Михаилу с кнопками."""
+    with session_module.SessionLocal() as db:
+        th = db.get(IgDmThread, conv)
+        old_tz, username = th.tz, th.username
+    system = COMPOSE_SYSTEM + KNOWLEDGE.read_text(encoding="utf-8")
+    prompt = (f"Сейчас: {fmt_when(now)}\nПереписка (старые сверху):\n{_history(msgs, our_id)}\n\n"
+              f"ТЗ, собранное раньше: {json.dumps(old_tz, ensure_ascii=False) if old_tz else 'нет'}")
+    steps: list[dict[str, Any]] = [{"input": prompt[-3000:]}]
+    issues: list[str] = []
+    out: dict = {}
+    for attempt in range(FIXES + 1):
+        ask = prompt if attempt == 0 else (
+            f"{prompt}\n\nТвой прошлый вариант:\n{json.dumps(out, ensure_ascii=False)}\n\n"
+            "Замечания проверки — исправь все:\n- " + "\n- ".join(issues))
+        out = _parse(await router.acomplete(prompt=ask, task_type="assistant", max_tokens=1500,
+                                            system_prompt=system, raise_on_exhausted=True,
+                                            metadata={"task": "ig_dm_draft"}))
+        steps.append({"model": "compose", "attempt": attempt, "output": out})
+        issues = code_issues(str(out.get("reply") or ""), out.get("tz"))
+        if not issues:
+            verdict = _parse(await router.acomplete(
+                prompt=f"Клиент написал:\n{_history(msgs, our_id)}\n\nТЗ: {json.dumps(out.get('tz'), ensure_ascii=False)}"
+                       f"\n\nОтвет клиенту:\n{out.get('reply')}",
+                task_type="assistant", max_tokens=500, raise_on_exhausted=True,
+                system_prompt=CHECK_SYSTEM + KNOWLEDGE.read_text(encoding="utf-8"),
+                metadata={"task": "ig_dm_check"}))
+            steps.append({"model": "check", "attempt": attempt, "output": verdict})
+            issues = [] if verdict.get("ok") else [str(i) for i in verdict.get("issues") or ["проверка не пройдена"]]
+        if not issues:
+            break
+    reply = str(out.get("reply") or "")[:SEND_MAX]
+    tz = out.get("tz") if isinstance(out.get("tz"), dict) else old_tz
+    call_at = _call_at(out.get("call_at"), now)
+    _close_pending(conv, "superseded")
+    with session_module.SessionLocal() as db:
+        d = IgDmDraft(conversation_id=conv, last_in_id=last["id"], last_in_at=last["created_time"],
+                      incoming=said, draft=reply, check=issues, steps=steps, status="draft")
+        db.add(d)
+        th = db.get(IgDmThread, conv)
+        th.tz = tz
+        if call_at:
+            th.stage, th.call_at, th.call_reminded = "call_booked", call_at, False
+        elif th.stage in ("new", "greeted"):
+            th.stage = "answered"
+        db.commit()
+        draft_id = str(d.id)
+    if call_at:
+        await notify(f"📞 Лид готов к созвону: @{username}\nКогда: {fmt_when(call_at)}\n"
+                     f"Бизнес: {(tz or {}).get('business', '—')}\nБоль: {(tz or {}).get('pain', '—')}\n\n"
+                     "Подтверждение клиенту — в черновике ниже, отправьте кнопкой.")
+    await send_preview(draft_id)
+
+
+def _call_at(raw: Any, now: datetime) -> datetime | None:
+    """Время созвона от модели: только будущее и только с зоной."""
+    if not raw:
+        return None
+    try:
+        at = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None
+    at = at if at.tzinfo else at.replace(tzinfo=MSK)
+    return at.astimezone(timezone.utc) if at > now else None
+
+
+def preview_text(d: IgDmDraft, th: IgDmThread) -> str:
+    """Сообщение Михаилу: что написал клиент, ТЗ, ответ, замечания проверки, метка для правки."""
+    tz = th.tz or {}
+
+    def items(v: Any) -> str:
+        return "\n".join(f"  • {x}" for x in v) if isinstance(v, list) else f"  {v}"
+    tz_text = (f"Бизнес: {tz.get('business', '—')}\nБоль: {tz.get('pain', '—')}\n"
+               f"Что забираем:\n{items(tz.get('take', '—'))}\nНужно от клиента:\n{items(tz.get('need', '—'))}\n"
+               f"Вопросы на созвон:\n{items(tz.get('questions', '—'))}\nПакет: {tz.get('package', '—')}") if tz else "—"
+    warn = f"\n\n⚠ проверка: {'; '.join(d.check)}" if d.check else ""
+    return (f"💬 @{th.username} — ответ на согласование (igdm {str(d.id)[:8]})\n\n"
+            f"Клиент: «{d.incoming[:600]}»\n\n📋 ТЗ:\n{tz_text}\n\n✉️ Ответ клиенту:\n{d.draft}{warn}\n\n"
+            "Поправить — ответьте на это сообщение новым текстом ответа.")
+
+
+def _buttons(draft_id: str, retry: bool = False) -> list[list[dict]]:
+    first = "🔁 Ещё раз" if retry else "✅ Отправить"
+    return [[{"text": first, "callback_data": f"igdm:ok:{draft_id}"},
+             {"text": "✖️ Пропустить", "callback_data": f"igdm:no:{draft_id}"}]]
+
+
+async def send_preview(draft_id: str) -> bool:
+    """Черновик Михаилу с кнопками."""
+    with session_module.SessionLocal() as db:
+        d = db.get(IgDmDraft, uuid.UUID(draft_id))
+        text = preview_text(d, db.get(IgDmThread, d.conversation_id))
+    return await notify(text, _buttons(draft_id))
+
+
+# --- кнопки и правка -------------------------------------------------------------------------
+
+def _set_status(draft_id: str, allowed: tuple[str, ...], new: str) -> str | None:
+    """Меняет статус, если черновик в одном из allowed. Returns: логин клиента или None."""
+    with session_module.SessionLocal() as db:
+        d = db.get(IgDmDraft, uuid.UUID(draft_id))
+        if d is None or d.status not in allowed:
+            return None
+        d.status = new
+        db.commit()
+        return db.get(IgDmThread, d.conversation_id).username
+
+
+async def handle_callback(cb: dict) -> None:
+    """Кнопки igdm:ok / igdm:no под черновиком. Только из чата Михаила."""
+    from_id = str((cb.get("from") or {}).get("id") or "")
+    msg_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "")
+    admin = admin_chat()
+    if not admin or admin not in (from_id, msg_chat):
+        logger.warning("директ: кнопка не из чата Михаила ({})", from_id)
+        await _answer_callback(cb.get("id", ""), "Нет доступа")
+        return
+    parts = (cb.get("data") or "").split(":")
+    try:
+        if len(parts) != 3 or parts[1] not in ("ok", "no"):
+            raise ValueError
+        draft_id = str(uuid.UUID(parts[2]))
+    except ValueError:
+        await _answer_callback(cb.get("id", ""), "Кнопка устарела")
+        return
+    if parts[1] == "no":
+        done = _set_status(draft_id, ("draft", "failed"), "skipped")
+        await _answer_callback(cb.get("id", ""), "Пропустил" if done is not None else "Уже не ждёт решения")
+        return
+    username = _set_status(draft_id, ("draft", "failed"), "approved")
+    if username is None:
+        await _answer_callback(cb.get("id", ""), "Уже отправлено или снято")
+        return
+    await _answer_callback(cb.get("id", ""), "Отправляю")
+    try:
+        await mcp_ig.call_tool("ig_dm_send", {"draft_id": draft_id})
+    except mcp_ig.ToolFailed as exc:
+        expired = "24" in str(exc)
+        await notify(f"❌ Не отправлено @{username}: {exc}", None if expired else _buttons(draft_id, retry=True))
+        return
+    await notify(f"✅ Отправлено @{username}.")
+
+
+async def handle_reply(msg: dict) -> bool:
+    """Ответ Михаила на черновик новым текстом = новый черновик. True — сообщение было наше."""
+    replied = (msg.get("reply_to_message") or {}).get("text") or ""
+    m = TAG_RE.search(replied) if replied.startswith("💬") else None
+    text = (msg.get("text") or "").strip()
+    if not m or not text or str((msg.get("chat") or {}).get("id") or "") != admin_chat():
+        return False
+    if len(text) > SEND_MAX:
+        await notify(f"Текст длиннее {SEND_MAX} знаков — Instagram его не примет. Сократите и пришлите ещё раз.")
+        return True
+    with session_module.SessionLocal() as db:
+        d = next((x for x in db.scalars(select(IgDmDraft).where(IgDmDraft.status.in_(("draft", "failed"))))
+                  if str(x.id).startswith(m.group(1))), None)
+        if d is None:
+            await notify("Этот ответ уже отправлен или снят — текст не меняю.")
+            return True
+        d.draft, d.edited, d.check = text, True, []
+        db.commit()
+        draft_id = str(d.id)
+    await notify("✏️ Текст ответа обновил:")
+    await send_preview(draft_id)
+    return True
+
+
+# --- напоминания и цикл ----------------------------------------------------------------------
+
+async def _remind(now: datetime) -> int:
+    """За 15 минут до созвона — напоминание Михаилу, один раз."""
+    sent = 0
+    with session_module.SessionLocal() as db:
+        rows = db.scalars(select(IgDmThread).where(IgDmThread.call_at.is_not(None),
+                                                   IgDmThread.call_reminded.is_(False))).all()
+        for th in rows:
+            at = aware(th.call_at)
+            if not (at - REMIND_BEFORE <= now < at + timedelta(hours=1)):
+                continue
+            mins = max(0, int((at - now).total_seconds() // 60))
+            tz = th.tz or {}
+            await notify(f"📞 Через {mins} мин созвон с @{th.username} ({fmt_when(at)})\n"
+                         f"Бизнес: {tz.get('business', '—')}\nБоль: {tz.get('pain', '—')}")
+            th.call_reminded = True
+            db.commit()
+            sent += 1
+    return sent
+
+
+async def direct_loop() -> None:
+    """Раз в минуту проход по директу. Только в процессе с замком и при включённом флаге."""
+    from backend.core.single_process import lock_for
+    if not settings.ig_direct_enabled or lock_for("ig_direct") is None:
+        return
+    logger.info("директ: цикл в этом процессе")
+    while True:
+        try:
+            await run_once()
+        except Exception as exc:  # noqa: BLE001 — сбой прохода не роняет цикл
+            logger.warning("директ: проход упал: {}", exc)
+        await asyncio.sleep(INTERVAL_S)
