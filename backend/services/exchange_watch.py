@@ -543,7 +543,12 @@ async def _shorten(router: Any, draft: str, limit: int) -> str:
 async def watch_loop() -> None:
     """Раз в 10 минут проход по биржам. Только в процессе с замком и при включённом флаге."""
     from backend.core.single_process import lock_for
-    if not settings.exchange_watch_enabled or lock_for("exchange_watch") is None:
+    if not settings.exchange_watch_enabled:
+        return
+    # Замок держим в переменной всю жизнь цикла: выброшенный объект закрывает файл и отпускает
+    # замок — цикл шёл в нескольких процессах, заказы иногда приходили повторно (найдено 19.11).
+    lock = lock_for("exchange_watch")
+    if lock is None:
         return
     logger.info("биржи: цикл в этом процессе")
     while True:
