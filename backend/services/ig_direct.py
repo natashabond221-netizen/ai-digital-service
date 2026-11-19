@@ -147,8 +147,11 @@ async def run_once(now: datetime | None = None, router: Any = None) -> dict[str,
             kind = await _thread(t, data["our_id"], since, now, router)
         except Exception as exc:  # noqa: BLE001 — одна переписка не роняет проход
             logger.warning("директ: переписка {} не обработана: {}", t["id"][:12], exc)
-            failed = True
-            continue
+            if await _refused(t, data["our_id"], exc):
+                kind = None       # Meta отказала — повтор не поможет, Михаил уже знает
+            else:
+                failed = True
+                continue
         if kind:
             out[kind] += 1
         newest = max(newest, datetime.fromisoformat(t["updated_time"]))
@@ -201,6 +204,36 @@ async def _thread(t: dict, our_id: str, since: datetime, now: datetime, router: 
     await _draft(conv, msgs, our_id, last, said, now, router)
     _seen(conv, last["id"])
     return "drafts"
+
+
+_warned: set[str] = set()   # о каком сообщении Михаил уже знает (сбой, который повторится)
+
+
+async def _refused(t: dict, our_id: str, exc: Exception) -> bool:
+    """Сбой обработки → Михаилу один раз на сообщение. Отказ Meta (Graph 400) → помечаем прочитанным.
+
+    19.11: отказ «вне окна» повторялся каждую минуту, а Михаил ничего не знал.
+
+    Returns:
+        True — повторять не нужно (Meta отказала, переписка помечена прочитанной).
+    """
+    last = t["messages"][-1] if t["messages"] else None
+    if last is None:
+        return False
+    client = next((m for m in reversed(t["messages"]) if m["from_id"] != our_id), None)
+    refused = "Graph API 400" in str(exc)
+    key = f"{t['id']}:{last['id']}"
+    if key not in _warned:
+        _warned.add(key)
+        who = f"@{client['username']}" if client else "клиенту"
+        said = f"\n\nКлиент: «{client['text'][:500]}»" if client else ""
+        tail = "Ответьте вручную в приложении Instagram." if refused else "Попробую снова через минуту."
+        await notify(f"⚠ Директ: не смог ответить {who} — {str(exc)[:300]}{said}\n\n{tail}")
+    if refused:
+        with session_module.SessionLocal() as db:
+            if db.get(IgDmThread, t["id"]) is not None:
+                _seen(t["id"], last["id"])
+    return refused
 
 
 def _seen(conv: str, msg_id: str) -> None:
@@ -335,18 +368,22 @@ def preview_text(d: IgDmDraft, th: IgDmThread) -> str:
             "Поправить — ответьте на это сообщение новым текстом ответа.")
 
 
-def _buttons(draft_id: str, retry: bool = False) -> list[list[dict]]:
+def _buttons(draft_id: str, retry: bool = False, kp: bool = False) -> list[list[dict]]:
     first = "🔁 Ещё раз" if retry else "✅ Отправить"
-    return [[{"text": first, "callback_data": f"igdm:ok:{draft_id}"},
+    rows = [[{"text": first, "callback_data": f"igdm:ok:{draft_id}"},
              {"text": "✖️ Пропустить", "callback_data": f"igdm:no:{draft_id}"}]]
+    if kp:   # КП по ТЗ после созвона (спека 2026-11-19-instagram-kp-design.md) — только когда ТЗ есть
+        rows.append([{"text": "📄 КП по ТЗ", "callback_data": f"igkp:ask:{draft_id}"}])
+    return rows
 
 
 async def send_preview(draft_id: str) -> bool:
     """Черновик Михаилу с кнопками."""
     with session_module.SessionLocal() as db:
         d = db.get(IgDmDraft, uuid.UUID(draft_id))
-        text = preview_text(d, db.get(IgDmThread, d.conversation_id))
-    return await notify(text, _buttons(draft_id))
+        th = db.get(IgDmThread, d.conversation_id)
+        text, has_tz = preview_text(d, th), bool(th.tz)
+    return await notify(text, _buttons(draft_id, kp=has_tz))
 
 
 # --- кнопки и правка -------------------------------------------------------------------------

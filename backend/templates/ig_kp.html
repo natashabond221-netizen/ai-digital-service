@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{{ company }} — предложение AI Digital Service</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<style>
+  /* Стиль — как у КП скилла /b2b-kp (.claude/skills/b2b-kp/templates/kp.html), фирменная палитра. */
+  :root {
+    --violet: #7c3aed; --violet-2: #8b5cf6;
+    --ink: #1a1030; --muted: #5b5270; --line: #e6e0f5; --soft: #f6f3ff; --bg: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 Manrope, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 780px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1, h2 { font-family: "Space Grotesk", sans-serif; letter-spacing: -0.02em; line-height: 1.2; }
+  h1 { font-size: 30px; margin: 6px 0 8px; }
+  h2 { font-size: 20px; margin: 36px 0 10px; }
+  .eyebrow { text-transform: uppercase; letter-spacing: .16em; font-size: 12px; font-weight: 700; color: var(--violet-2); }
+  .lead { color: var(--muted); font-size: 16px; }
+  .quote { border-left: 3px solid var(--violet); background: var(--soft); padding: 10px 14px; margin: 10px 0; border-radius: 0 10px 10px 0; }
+  .note { color: var(--muted); font-size: 13px; }
+  .price { font-family: "Space Grotesk", sans-serif; font-size: 26px; color: var(--violet); margin-top: 8px; }
+  .cta { margin-top: 36px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 22px; }
+  a { color: var(--violet); }
+  footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
+  @media print { main { padding: 0; } h2 { break-after: avoid; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="eyebrow">AI Digital Service · для {{ company }}</div>
+  <h1>{{ kp.title }}</h1>
+  <p class="lead">{{ kp.lead }}</p>
+
+  <h2>Ваша задача</h2>
+  <div class="quote">{{ kp.task }}</div>
+
+  <h2>Что получаете</h2>
+  <p>{{ kp.result }}</p>
+
+  <h2>Как сделаем</h2>
+  <ul>
+  {% for s in kp.stages %}<li>{{ s }}</li>
+  {% endfor %}
+  </ul>
+  <p><strong>Входит:</strong> {{ kp.includes | join("; ") }}{% if kp.excludes %} · <strong>не входит:</strong> {{ kp.excludes }}{% endif %}</p>
+
+  <h2>Почему сработает у вас</h2>
+  <p>{{ kp.why }}</p>
+
+  <h2>Как измерим</h2>
+  <p>{{ kp.measure }}</p>
+  <div class="price">{{ kp.price }}</div>
+  <p class="note">{{ kp.price_note }}</p>
+
+  <h2>Что нужно от вас</h2>
+  <ul>
+  {% for n in kp.need %}<li>{{ n }}</li>
+  {% endfor %}
+  </ul>
+
+  <div class="cta">
+    <strong>{{ kp.next_step }}</strong><br>
+    Попробовать нашего AI-консультанта самому: <a href="https://aidigitalservice.ru">aidigitalservice.ru</a>
+  </div>
+
+  <footer>Михаил Горбунов · AI Digital Service · 8 (919) 499-70-07 · Instagram @gobunovmikhail<br>
+  Предложение действительно 30 дней. Сроки и состав фиксируются в техническом задании.</footer>
+</main>
+</body>
+</html>
